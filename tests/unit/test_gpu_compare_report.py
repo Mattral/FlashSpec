@@ -1,0 +1,261 @@
+"""The pre-registered Modal rules and the Modal bundle ingest.
+
+The committed 0.3.0 Colab bundle (``benchmarks/results/gpu/3c43e08``) is the
+fixture: it is copied into ``tmp_path`` and only the copies are edited.
+These tests assert relations (a run equals itself, a perturbation crosses
+the threshold), never a measured value.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from gpu_runs import runner
+from scripts import gpu_compare_report as report
+from scripts.ingest_gpu_bundle import BundleError
+from scripts.ingest_modal_bundle import ingest_modal, validate_modal_bundle
+from tests.unit.test_gpu_bundle import _TOY_YAML
+
+_COLAB = Path("benchmarks/results/gpu")
+_REFERENCE = _COLAB / report.COLAB_REFERENCE
+
+
+def _copy_run(destination: Path) -> Path:
+    shutil.copytree(_REFERENCE, destination)
+    return destination
+
+
+def _edit(folder: Path, method: str, change: Any) -> None:  # noqa: ANN401
+    for path in folder.glob(f"results/*_{method}_*.json"):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        change(doc)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_spread_is_the_largest_pairwise_compiled_hf_difference() -> None:
+    """S is recomputed from the stored Colab bundles and is the max over its pairs."""
+    result = report.spread(_COLAB)
+    assert len(result["pairs"]) == 4 * 3
+    assert result["S"] == max(row["rel"] for row in result["pairs"])
+    assert result["S"] > 0
+
+
+def test_rel_is_symmetric() -> None:
+    """``rel`` uses the smaller value as the denominator."""
+    assert report.rel(2.0, 1.0) == report.rel(1.0, 2.0) == 1.0
+
+
+def test_rule_a_on_the_reference_run() -> None:
+    """The 0.3.0 bundle is a valid run: 20 files, compile effective, composite-g6-f2."""
+    result = report.rule_a(report.load_run(_REFERENCE))
+    assert result["valid"], result["problems"]
+    assert len(result["cells"]) == 4
+    faster = sum(cell["faster"] for cell in result["cells"].values())
+    assert result["faster_cells"] == faster
+    assert result["verdict"].startswith(
+        "faster than compiled HF" if faster == 4 else f"faster in {faster} of 4"
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "change", "needle"),
+    [
+        (
+            "flashspec_compiled",
+            lambda d: d["drafter_strategy"].update(resolved="composite-g4"),
+            "strategy",
+        ),
+        ("flashspec_compiled", lambda d: d["compile"].update(effective=False), "compile"),
+        ("hf_greedy_compiled", lambda d: d["compile"].update(effective=False), "compile"),
+    ],
+)
+def test_rule_a_invalid_runs(tmp_path: Path, method: str, change: Any, needle: str) -> None:  # noqa: ANN401
+    """A run outside the pre-registered conditions gets no verdict."""
+    folder = _copy_run(tmp_path / "run")
+    _edit(folder, method, change)
+    result = report.rule_a(report.load_run(folder))
+    assert not result["valid"]
+    assert result["verdict"] == "invalid run: no verdict"
+    assert any(needle in problem for problem in result["problems"])
+
+
+def test_rule_a_missing_file(tmp_path: Path) -> None:
+    """A missing result file makes the run invalid."""
+    folder = _copy_run(tmp_path / "run")
+    next(folder.glob("results/*_hf_assisted_*.json")).unlink()
+    assert not report.rule_a(report.load_run(folder))["valid"]
+
+
+def test_rule_b_reference_is_consistent_with_itself() -> None:
+    """Zero difference, same side of 1, every output identical."""
+    docs = report.load_run(_REFERENCE)
+    result = report.rule_b(docs, docs, report.spread(_COLAB)["S"])
+    assert result["consistent"]
+    for row in result["cells"].values():
+        assert row["rel_flashspec_compiled"] == 0
+        for same, total in row["identical_outputs"].values():
+            assert same == total
+
+
+def test_rule_b_detects_a_shift_beyond_s(tmp_path: Path) -> None:
+    """Scaling FlashSpec's median beyond S makes the control inconsistent."""
+    s = report.spread(_COLAB)["S"]
+    folder = _copy_run(tmp_path / "run")
+
+    def scale(doc: dict[str, Any]) -> None:
+        doc["metrics"]["tokens_per_second_median"] *= 1 + 2 * s
+
+    _edit(folder, "flashspec_compiled", scale)
+    reference = report.load_run(_REFERENCE)
+    result = report.rule_b(report.load_run(folder), reference, s)
+    assert not result["consistent"]
+
+
+def test_evaluate_with_some_runs_pending(tmp_path: Path) -> None:
+    """Ingested labels are evaluated; the rest are listed as pending."""
+    modal = tmp_path / "gpu_modal"
+    _copy_run(modal / "t4-control-1" / "abc1234")
+    _copy_run(modal / "t4-control-2" / "abc1234")
+    _copy_run(modal / "a100" / "abc1234")
+    result = report.evaluate(modal, _COLAB)
+    assert result["pending"] == ["h100"]
+    assert result["run_to_run"]["largest"] == 0
+    assert set(result["cross_gpu"]) == {"a100"}
+    for row in result["cross_gpu"]["a100"]["ratio_to_baseline"].values():
+        assert set(row.values()) == {1.0}
+    text = report.render(result)
+    assert "Rule A" in text and "Pending (not ingested): h100" in text
+
+
+def test_evaluate_refuses_two_commits_under_one_label(tmp_path: Path) -> None:
+    """One label holds one run."""
+    modal = tmp_path / "gpu_modal"
+    _copy_run(modal / "a100" / "abc1234")
+    _copy_run(modal / "a100" / "def5678")
+    with pytest.raises(ValueError, match="more than one commit"):
+        report.evaluate(modal, _COLAB)
+
+
+# ---- ingest ---------------------------------------------------------------------------------
+
+
+def _head() -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _modal_bundle(tmp_path: Path, label: str, *, gpu_seen: str = "Fixture GPU") -> Path:
+    """Build a toy CPU bundle relabelled as a pre-registered Modal run (a fixture)."""
+    toy = tmp_path / "toy.yaml"
+    toy.write_text(_TOY_YAML, encoding="utf-8")
+    source, code = runner.build(Path(".").resolve(), str(toy), "local-test", tmp_path / "out")
+    assert code == 0
+    with zipfile.ZipFile(source) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    manifest = json.loads(members.pop("manifest.json"))
+    for name in list(members):
+        if name.startswith("results/"):
+            doc = json.loads(members[name])
+            doc["measurement_kind"] = "end_to_end"
+            doc["dataset"] = "mt_bench"
+            doc["hardware"] = {**doc["hardware"], "gpu": "Fixture GPU"}
+            members[name] = json.dumps(doc).encode()
+    environment = json.loads(members["diagnostics/modal_env.json"])
+    environment.update(label=label, cuda={"device_name": gpu_seen})
+    members["diagnostics/modal_env.json"] = json.dumps(environment).encode()
+    config = runner.RUNS[label][0] if label in runner.RUNS else "x.yaml"
+    stored = subprocess.run(
+        ["git", "show", f"HEAD:{config}"], capture_output=True, check=False
+    ).stdout
+    manifest["tracked_files_modified"] = False
+    manifest["configs"] = [
+        {
+            "path": config,
+            "sha256": hashlib.sha256(stored).hexdigest(),
+            "status": "ok",
+            "files": [],
+        }
+    ]
+    manifest["files"] = {name: hashlib.sha256(data).hexdigest() for name, data in members.items()}
+    path = tmp_path / f"{label}.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_modal_bundle_is_accepted_and_unpacked_by_label(tmp_path: Path) -> None:
+    """The label names the folder; a second ingest of the same run is refused."""
+    bundle = _modal_bundle(tmp_path, "a100")
+    label, manifest, _docs = validate_modal_bundle(bundle, base=_head())
+    assert label == "a100"
+    destination = tmp_path / "gpu_modal"
+    written = ingest_modal([bundle], destination=destination, base=_head())
+    assert written == [destination / "a100" / str(manifest["git_commit"])]
+    assert (written[0] / "diagnostics" / "modal_env.json").is_file()
+    with pytest.raises(BundleError, match="never overwritten"):
+        ingest_modal([bundle], destination=destination, base=_head())
+
+
+@pytest.mark.parametrize(
+    ("label", "kwargs", "needle"),
+    [
+        ("not-a-run", {}, "not in RUNS"),
+        ("h100", {"gpu_seen": "Other GPU"}, "environment record saw"),
+    ],
+)
+def test_modal_bundle_rejections(
+    tmp_path: Path,
+    label: str,
+    kwargs: dict[str, str],
+    needle: str,
+) -> None:
+    """Unknown labels and GPU mismatches are refused, and nothing is written."""
+    bundle = _modal_bundle(tmp_path, label, **kwargs)
+    destination = tmp_path / "gpu_modal"
+    with pytest.raises(BundleError, match=needle):
+        ingest_modal([bundle], destination=destination, base=_head())
+    assert not destination.exists()
+
+
+def test_dry_run_writes_nothing(tmp_path: Path) -> None:
+    """A dry run returns the target and writes nothing."""
+    bundle = _modal_bundle(tmp_path, "t4-control-1")
+    destination = tmp_path / "gpu_modal"
+    targets = ingest_modal([bundle], destination=destination, base=_head(), dry_run=True)
+    assert targets[0].parent.name == "t4-control-1"
+    assert not destination.exists()
+
+
+def _readme_headline() -> dict[str, float]:
+    """Read the README status table's "vs compiled HF" column, keyed like Rule A cells."""
+    text = Path("README.md").read_text(encoding="utf-8")
+    block = text.split("<!-- BEGIN GENERATED: status", 1)[1].split("<!-- END GENERATED: status", 1)[
+        0
+    ]
+    cells: dict[str, float] = {}
+    for line in block.splitlines():
+        parts = [part.strip() for part in line.strip().strip("|").split("|")]
+        if len(parts) == 12 and parts[0] in report.DATASETS:
+            cells[f"{parts[0]} {parts[1]}"] = float(parts[4].strip("*"))
+    return cells
+
+
+def test_rule_a_ratios_on_the_reference_run_match_the_readme_headline() -> None:
+    """Every cell has a ratio, and it is the README's "vs compiled HF" cell for 3c43e08."""
+    result = report.rule_a(report.load_run(_REFERENCE))
+    ratios = {name: cell["speedup_vs_compiled_hf_median"] for name, cell in result["cells"].items()}
+    assert len(ratios) == 4
+    assert all(value is not None for value in ratios.values())
+    assert "Measured at git `3c43e08`" in Path("README.md").read_text(encoding="utf-8")
+    assert _readme_headline() == ratios
