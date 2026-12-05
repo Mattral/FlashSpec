@@ -519,8 +519,12 @@ def _sum_identity(rows: list[list[int] | None]) -> tuple[int, int]:
     return sum(row[0] for row in present), sum(row[1] for row in present)
 
 
-def render_summary(report: dict[str, Any]) -> str:
-    """README block: the report's numbers at :data:`SIG` significant figures, with caveats."""
+def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None) -> str:
+    """README block: the report's numbers at :data:`SIG` significant figures, with caveats.
+
+    ``figure`` is :func:`scripts.modal_figure.figure_data`; when given, the block
+    references the figure and carries its generated caption.
+    """
     info = report.get("informational") or {}
     hosts = info.get("hosts") or {}
     of_medians = info.get("ratio_of_medians") or {}
@@ -585,6 +589,10 @@ def render_summary(report: dict[str, Any]) -> str:
             "statistics point in different directions, so this cell is not evidence either way."
         )
         lines.append("")
+    if figure is not None:
+        from scripts.modal_figure import markdown
+
+        lines.append(markdown(figure))
     rule_b = report.get("rule_b") or {}
     if rule_b:
         failed = [label for label, result in rule_b.items() if not result["consistent"]]
@@ -731,11 +739,13 @@ def render_summary(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_readme(report: dict[str, Any], readme: Path = README) -> None:
+def write_readme(
+    report: dict[str, Any], readme: Path = README, figure: dict[str, Any] | None = None
+) -> None:
     """Replace the README block between the ``modal-gpus`` markers with the summary."""
     text = readme.read_text(encoding="utf-8")
     readme.write_text(
-        _replace_block(text, render_summary(report), SUMMARY_BEGIN, SUMMARY_END),
+        _replace_block(text, render_summary(report, figure), SUMMARY_BEGIN, SUMMARY_END),
         encoding="utf-8",
     )
 
@@ -756,7 +766,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.markdown is not None:
         args.markdown.write_text(text, encoding="utf-8")
     if args.readme:
-        write_readme(report)
+        from scripts.modal_figure import figure_data
+
+        write_readme(report, figure=figure_data(args.modal_root, args.colab_root))
         print(f"Regenerated the modal-gpus block in {README}")
     print(text, end="")
     return 0

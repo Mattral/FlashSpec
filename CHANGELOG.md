@@ -31,6 +31,10 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   only within Modal, as ranges over both T4 runs, and not with the Colab T4.
   The report also shows the ratio of median throughputs as an informational
   column outside Rule A; in one H100 cell it falls below 1.
+- `scripts/modal_figure.py` draws `docs/images/modal_gpus.png` from the stored JSONs
+  (Rule A ratio and ratio of medians per cell, and compiled FlashSpec tok/s, for
+  the Colab T4 and each Modal run). The PNG carries a digest of the plotted data,
+  and a test fails when it no longer matches the stored runs.
 
 ## [0.3.2] — 2026-10-29 — Per-call acceptance rate
 

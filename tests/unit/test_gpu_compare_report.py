@@ -20,6 +20,7 @@ import pytest
 
 from gpu_runs import runner
 from scripts import gpu_compare_report as report
+from scripts import modal_figure
 from scripts.ingest_gpu_bundle import BundleError
 from scripts.ingest_modal_bundle import ingest_modal, validate_modal_bundle
 from tests.unit.test_gpu_bundle import _TOY_YAML
@@ -323,4 +324,92 @@ def test_committed_report_and_readme_block_match_the_script() -> None:
     assert Path("benchmarks/results/gpu_modal/report.md").read_text("utf-8") == report.render(fresh)
     readme = Path("README.md").read_text(encoding="utf-8")
     block = readme.split(report.SUMMARY_BEGIN, 1)[1].split(report.SUMMARY_END, 1)[0]
-    assert block == "\n" + report.render_summary(fresh)
+    assert block == "\n" + report.render_summary(fresh, modal_figure.figure_data())
+
+
+def test_committed_figure_matches_the_stored_runs() -> None:
+    """The PNG's embedded digest is the digest of what the script plots from the stored JSONs.
+
+    Regenerate with ``python scripts/modal_figure.py`` when a run is added.
+    """
+    data = modal_figure.figure_data()
+    chunks = modal_figure.png_text(modal_figure.FIGURE)
+    assert chunks.get(modal_figure.DIGEST_KEY) == modal_figure.data_digest(data)
+    readme = Path("README.md").read_text(encoding="utf-8")
+    block = readme.split(report.SUMMARY_BEGIN, 1)[1].split(report.SUMMARY_END, 1)[0]
+    assert modal_figure.RAW_URL in block
+    assert modal_figure.caption(data) in block
+
+
+def test_figure_plots_the_stored_rule_a_and_tok_s_values() -> None:
+    """Every plotted value is the field Rule A, the report and the README read."""
+    data = modal_figure.figure_data()
+    fresh = report.evaluate()
+    labels = [run["label"] for run in data["runs"]]
+    assert labels[0].startswith("Colab T4") and sorted(labels[1:]) == sorted(fresh["rule_a"])
+    assert data["rule_b_failed"] == sorted(
+        label for label, result in fresh["rule_b"].items() if not result["consistent"]
+    )
+    colab = report.load_run(report.COLAB_ROOT / report.COLAB_REFERENCE)
+    for run in data["runs"]:
+        docs = (
+            colab
+            if run["source"] == "colab"
+            else report.load_run(report._run_folders(report.MODAL_ROOT)[run["label"]])
+        )
+        for cell in report._cells():
+            name = report._cell_name(cell)
+            point = run["cells"][name]
+            assert point["median_of_ratios"] == report._ratio(docs, cell)
+            assert point["flashspec_compiled_tps_median"] == report._tps(
+                docs, cell, "flashspec_compiled"
+            )
+            if run["source"] == "modal":
+                info = fresh["informational"]["ratio_of_medians"][run["label"]][name]
+                assert point["ratio_of_medians"] == info["ratio_of_medians"]
+    assert data["n_samples"] == sorted(
+        {int(doc["n_samples"]) for doc in colab.values() if "n_samples" in doc}
+    )
+
+
+def test_figure_caption_follows_the_data() -> None:
+    """Caption numbers come from the data: prompt counts and whether hosts repeat."""
+    data: dict[str, Any] = {
+        "n_samples": [7],
+        "modal_hosts_distinct": False,
+        "modal_commits": ["abc1234"],
+        "rule_b_failed": [],
+    }
+    text = modal_figure.caption(data)
+    assert "7 prompts per set" in text
+    assert "did not all land on different hosts" in text
+    assert "`abc1234`" in text
+    assert "Rule B failed" not in text
+    data["modal_hosts_distinct"] = True
+    data["rule_b_failed"] = ["t4-control-1"]
+    text = modal_figure.caption(data)
+    assert "each Modal run landed on a different host" in text
+    assert "Rule B failed" in text
+
+
+def test_png_text_reads_text_chunks_and_rejects_other_files(tmp_path: Path) -> None:
+    """The staleness check reads tEXt chunks without matplotlib."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = zlib.crc32(kind + body) & 0xFFFFFFFF
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+    png = tmp_path / "x.png"
+    png.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+        + chunk(b"tEXt", b"key\x00value")
+        + chunk(b"IEND", b"")
+    )
+    assert modal_figure.png_text(png) == {"key": "value"}
+    other = tmp_path / "x.txt"
+    other.write_text("not a png", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a PNG"):
+        modal_figure.png_text(other)
