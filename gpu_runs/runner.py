@@ -306,6 +306,19 @@ def _snapshots(models: tuple[str, ...]) -> dict[str, str | None]:
     return revisions
 
 
+def _safe_cpu_identity() -> dict[str, Any]:
+    """Run :func:`_cpu_identity`; on any error record nulls and the error, never raise."""
+    try:
+        return {**_cpu_identity(), "cpu_probe_error": None}
+    except Exception as exc:  # noqa: BLE001 - a probe failure must not stop a paid run
+        return {
+            "cpu_model": None,
+            "cpu_model_source": None,
+            "cpu_info": None,
+            "cpu_probe_error": f"{type(exc).__name__}: {exc}",
+        }
+
+
 def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]:
     """Describe the machine and container for ``diagnostics/modal_env.json``.
 
@@ -341,7 +354,7 @@ def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]
         cuda = {"available": False}
     return {
         "label": label,
-        **_cpu_identity(),
+        **_safe_cpu_identity(),
         "cpu_count": os.cpu_count(),
         "gcc": _gcc(),
         "platform": platform.platform(),

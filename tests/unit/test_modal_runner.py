@@ -259,3 +259,25 @@ def test_cpu_identity_without_cpuinfo(tmp_path: Path, monkeypatch: pytest.Monkey
         "cpu_model_source": None,
         "cpu_info": {"lscpu_model_name": None},
     }
+
+
+def test_host_environment_survives_a_failing_cpu_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any exception in the CPU probe becomes nulls plus the error text, never a raise."""
+
+    def broken(cpuinfo: Path = Path("/proc/cpuinfo")) -> dict[str, object]:
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(runner, "_cpu_identity", broken)
+    record = runner.host_environment("t4-control-1")
+    assert record["cpu_model"] is None
+    assert record["cpu_model_source"] is None
+    assert record["cpu_info"] is None
+    assert record["cpu_probe_error"] == "RuntimeError: probe exploded"
+    assert record["label"] == "t4-control-1"
+
+
+def test_host_environment_records_no_probe_error_when_the_probe_works() -> None:
+    """The error field is present and null on the normal path."""
+    record = runner.host_environment("t4-control-1")
+    assert record["cpu_probe_error"] is None
+    assert isinstance(record["cpu_info"], dict)

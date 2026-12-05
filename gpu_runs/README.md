@@ -28,8 +28,9 @@ H200 instead.
 
 ## The pinned commit
 
-Runs use the merge commit on `main` of the PR that added these files. The
-launcher refuses to start unless:
+Runs are pinned to the merge commit of #62, not #61. The configs say "the merge commit of the PR that added this file", which means #61 (`75ef4bd`). The ledger's commit column gives the commit each run used.
+
+The launcher refuses to start unless:
 
 - the commit is on `origin/main`;
 - `flashspec/`, `benchmarks/` (except `configs/`, `results/` and `README.md`)
