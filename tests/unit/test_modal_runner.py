@@ -197,3 +197,87 @@ def test_smoke_check_without_cuda_imports_the_harness_and_fails_overall() -> Non
     assert set(result["checks"]) == {"harness_import"}
     assert result["checks"]["harness_import"]["ok"] is True
     assert result["ok"] is False
+
+
+_CPUINFO = """processor\t: 0
+vendor_id\t: GenuineIntel
+cpu family\t: 6
+model\t\t: 85
+model name\t: {name}
+stepping\t: 7
+cpu MHz\t\t: 2500.000
+flags\t\t: fpu sse avx2 avx512f
+
+processor\t: 1
+model name\t: second processor, ignored
+"""
+
+
+@pytest.mark.parametrize(
+    ("lscpu", "proc_name", "model", "source"),
+    [
+        ("Real CPU", "Real CPU", "Real CPU", "lscpu"),
+        ("unknown", "Proc CPU", "Proc CPU", "/proc/cpuinfo"),
+        ("unknown", "unknown", None, None),
+        (None, "Proc CPU", "Proc CPU", "/proc/cpuinfo"),
+    ],
+)
+def test_cpu_identity_falls_back_and_keeps_the_raw_fields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lscpu: str | None,
+    proc_name: str,
+    model: str | None,
+    source: str | None,
+) -> None:
+    """A sandbox that says "unknown" still leaves family, model and stepping on record."""
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(_CPUINFO.format(name=proc_name), encoding="utf-8")
+    monkeypatch.setattr(runner, "_lscpu_model", lambda: lscpu)
+    identity = runner._cpu_identity(cpuinfo)
+    assert identity["cpu_model"] == model
+    assert identity["cpu_model_source"] == source
+    info = identity["cpu_info"]
+    assert info["lscpu_model_name"] == lscpu
+    assert (info["vendor_id"], info["cpu family"], info["model"], info["stepping"]) == (
+        "GenuineIntel",
+        "6",
+        "85",
+        "7",
+    )
+    assert info["model name"] == proc_name
+    assert info["avx512f"] is True
+    assert info["flags_count"] == 4
+
+
+def test_cpu_identity_without_cpuinfo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing /proc/cpuinfo is recorded as nothing, not an error."""
+    monkeypatch.setattr(runner, "_lscpu_model", lambda: None)
+    identity = runner._cpu_identity(tmp_path / "absent")
+    assert identity == {
+        "cpu_model": None,
+        "cpu_model_source": None,
+        "cpu_info": {"lscpu_model_name": None},
+    }
+
+
+def test_host_environment_survives_a_failing_cpu_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any exception in the CPU probe becomes nulls plus the error text, never a raise."""
+
+    def broken(cpuinfo: Path = Path("/proc/cpuinfo")) -> dict[str, object]:
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(runner, "_cpu_identity", broken)
+    record = runner.host_environment("t4-control-1")
+    assert record["cpu_model"] is None
+    assert record["cpu_model_source"] is None
+    assert record["cpu_info"] is None
+    assert record["cpu_probe_error"] == "RuntimeError: probe exploded"
+    assert record["label"] == "t4-control-1"
+
+
+def test_host_environment_records_no_probe_error_when_the_probe_works() -> None:
+    """The error field is present and null on the normal path."""
+    record = runner.host_environment("t4-control-1")
+    assert record["cpu_probe_error"] is None
+    assert isinstance(record["cpu_info"], dict)

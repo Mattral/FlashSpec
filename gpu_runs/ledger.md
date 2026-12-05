@@ -18,5 +18,6 @@ Credits: about $19, expiring 2026-12-30 (from the user, not from the billing pag
 
 | # | date (UTC) | label | Modal app ID | GPU requested | GPU seen | commit | duration (s) | billed (USD, settled) | outcome | notes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-05 | t4-smoke | ap-Moll1vbQ4YFxuOhKe3KV3y | T4 | Tesla T4 | 75ef4bd | 32.1 | pending | ok (all smoke checks passed) | first image build in this app; no benchmark |
 
-Total settled: $0.00 (no runs yet).
+Total settled: $0.00 (1 run pending settlement).
