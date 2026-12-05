@@ -97,8 +97,7 @@ modal volume get flashspec-gpu-bundles <full commit>/<label>/<zip name> benchmar
 ```
 
 Then finish the run record by hand from `modal app list` and the zip, and
-note in the ledger that it was recovered. Volume storage is $0.09/GiB a
-month, with the first TiB free.
+note in the ledger that it was recovered.
 
 ## Where results go
 

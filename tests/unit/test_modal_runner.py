@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import shutil
 import subprocess
 import zipfile
@@ -51,6 +52,16 @@ def test_run_table() -> None:
         assert gpu in {"T4", "A100-40GB", "H100!"}
         assert 0 < timeout <= 5400
     assert runner.RUNS["t4-control-1"][0] == runner.RUNS["t4-control-2"][0]
+
+
+def test_every_timeout_is_at_least_1_5x_the_colab_release_run() -> None:
+    """Each cap leaves 50 % headroom over the 0.3.0 Colab T4 run's own total."""
+    log = Path("benchmarks/results/gpu/3c43e08/run.log").read_text(encoding="utf-8")
+    match = re.search(r"^Total: ([0-9.]+) s$", log, re.MULTILINE)
+    assert match is not None
+    total = float(match.group(1))
+    for label, (_config, _gpu, timeout) in runner.RUNS.items():
+        assert timeout >= 1.5 * total, label
 
 
 def _module_constant(path: Path, name: str) -> object:
