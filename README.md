@@ -308,6 +308,42 @@ Speedups are medians of per-prompt ratios against the method in the same run. Na
 
 Provenance, the earlier bundles, the older 0.1.5 runs, kernel microbenchmarks and how a run is recorded are in [docs/benchmarks.md](https://github.com/Mattral/FlashSpec/blob/main/docs/benchmarks.md). Every number above is a stored JSON value under [benchmarks/results/gpu/3c43e08](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/gpu/3c43e08). The 0.2.0 tables (model drafter, bundle `8d036d7`) are kept in the same folder layout.
 
+### Other GPUs on Modal
+
+The 0.3.0 release config was also run on Modal, twice on a T4, once on an A100 40 GB and once on an H100. The decision rules were written into the configs before any run. These results do not replace the Colab T4 tables above.
+
+<!-- BEGIN GENERATED: modal-gpus (scripts/gpu_compare_report.py) -->
+Measured on Modal at git `ed20144` (engine, harness and prompt sets byte-identical to 0.3.2) with the 0.3.0 release config unchanged: the same pair, fp16, batch 1, `composite-g6-f2`, 10 prompts per set, 128 new tokens. One run per GPU, two on the T4, and each run landed on a different host. Modal's sandbox masks the CPU model name, so the host column gives the vendor, family and model numbers and the clock it reported. Values are rounded to 3 significant figures; [report.json](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/gpu_modal/report.json) holds them in full, and the decision rules are in [qwen_modal_t4_control.yaml](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/qwen_modal_t4_control.yaml).
+
+Compiled FlashSpec against compiled HuggingFace `generate`, per cell: the pre-registered statistic (median of per-prompt ratios, Rule A), then in brackets the ratio of median throughputs (informational).
+
+| run | GPU | host | Rule A cells above 1 | humaneval greedy | humaneval T=0.7 | mt_bench greedy | mt_bench T=0.7 |
+|---|---|---|---|---|---|---|---|
+| t4-control-1 | Tesla T4 | GCP, ap-southeast; GenuineIntel family 6 model 85, 2000 MHz, 14 CPUs | 4 of 4 | 1.67 (1.68) | 1.54 (1.55) | 1.22 (1.22) | 1.25 (1.22) |
+| t4-control-2 | Tesla T4 | AWS, us-west; GenuineIntel family 6 model 85, 3127 MHz, 18 CPUs | 4 of 4 | 1.69 (1.68) | 1.53 (1.52) | 1.28 (1.28) | 1.27 (1.26) |
+| a100 | NVIDIA A100-SXM4-40GB | OCI, us-east; AuthenticAMD family 25 model 1, 3249 MHz, 18 CPUs | 4 of 4 | 1.43 (1.43) | 1.42 (1.43) | 1.09 (1.10) | 1.08 (1.08) |
+| h100 | NVIDIA H100 80GB HBM3 | cloud not reported, eu-south; GenuineIntel family 6 model 143, 2995 MHz, 18 CPUs | 4 of 4 | 1.18 (1.14) | 1.14 (1.14) | 1.04 (0.985) | 1.03 (1.03) |
+
+In h100 (NVIDIA H100 80GB HBM3), mt_bench greedy, the two statistics disagree: the median of per-prompt ratios is 1.04, but the median throughputs are 272 tok/s for compiled FlashSpec and 276 tok/s for compiled HF (ratio 0.985). Rule A counts the cell as above 1, but the two statistics point in different directions, so this cell is not evidence either way.
+
+**Rule B failed** for 2 of 2 Modal T4 runs. Rule B asked whether a Modal T4 reproduces the Colab 0.3.0 run (`3c43e08`) within S = 4.97%, the largest compiled-HF difference between earlier Colab T4 sessions. Median throughput differed from `3c43e08` by 4.47–10.2% for compiled FlashSpec and 4.03–9.57% for compiled HF (relative difference, |x − y| / min(x, y)); 11 of 16 values exceed S.
+
+The two Modal T4 runs differed from each other in median throughput by up to 15.5%: t4-control-1 (GCP, ap-southeast; GenuineIntel family 6 model 85, 2000 MHz, 14 CPUs) and t4-control-2 (AWS, us-west; GenuineIntel family 6 model 85, 3127 MHz, 18 CPUs). Their Rule A ratios differed by at most 5.41%, and 200 of 200 prompt outputs were identical between them.
+
+What that means: the Modal T4 numbers are not interchangeable with the Colab T4 tables above, and on Modal the host varies more from run to run than the Colab sessions did. GPUs are compared only within Modal, and each comparison is of a container (GPU and host CPU together), not of the GPU alone.
+
+Output identity with `3c43e08` over both Modal T4 runs: greedy 200/200 prompts for every method, FlashSpec at T = 0.7 80/80, HuggingFace at T = 0.7 0/120. The cause of the HuggingFace sampled difference is not identified: the harness code is unchanged between `3c43e08` and the measured commit, and the prompts, generation settings and method order recorded in the JSONs are the same.
+
+Median throughput over the Modal T4, as ranges across the four cells and both T4 runs as baseline (`t4-control-1` is the pre-registered one, `t4-control-2` is shown because the hosts differed). Each ratio compares one container with another, so at batch 1 it is partly a host-CPU comparison.
+
+| run | GPU | compiled FlashSpec | compiled HF | eager HF |
+|---|---|---|---|---|
+| a100 | NVIDIA A100-SXM4-40GB | 2.23–2.69× | 2.58–3.00× | 1.52–1.86× |
+| h100 | NVIDIA H100 80GB HBM3 | 3.40–4.61× | 4.93–5.76× | 2.45–3.02× |
+
+Caveats: 1 run on NVIDIA A100-SXM4-40GB; 1 run on NVIDIA H100 80GB HBM3; 2 runs on Tesla T4; 10 prompts per set; every run on a different host with the CPU model masked; one model pair at batch 1. These rows do not show that FlashSpec is faster than compiled HuggingFace on any of these GPUs in general, and the Llama-3-8B H100 figures elsewhere in the docs remain design targets.
+<!-- END GENERATED: modal-gpus -->
+
 ## How it works
 
 Each batch-1 step does four things:
@@ -330,7 +366,7 @@ With `compile` on, both models run on static KV caches and the fixed-shape decod
 
 FlashSpec is alpha, version 0.3.2.
 
-- **Measured scope.** One model pair (`Qwen/Qwen2.5-1.5B-Instruct` verified by `Qwen/Qwen2.5-0.5B-Instruct`), one Tesla T4, fp16, batch 1, 10 MT-Bench and 10 HumanEval prompts, run from `main` at git `3c43e08` with the defaults `compile="auto"` and `drafter_strategy="auto"` (which ran `composite-g6-f2`). No other GPU, model pair or batch size has been measured. Every H100 number in the docs is a design target.
+- **Measured scope.** One model pair (`Qwen/Qwen2.5-1.5B-Instruct` verified by `Qwen/Qwen2.5-0.5B-Instruct`), one Tesla T4, fp16, batch 1, 10 MT-Bench and 10 HumanEval prompts, run from `main` at git `3c43e08` with the defaults `compile="auto"` and `drafter_strategy="auto"` (which ran `composite-g6-f2`). The same config was later run on Modal, twice on a T4 and once each on an A100 and an H100 (section *Other GPUs on Modal* above). Each is a single run on a different host, and the two T4 runs did not agree within the Colab run-to-run spread (Rule B), so those rows are not compared with the Colab tables. No other model pair or batch size has been measured. The Llama-3-8B H100 numbers in the docs are design targets.
 - **The first call compiles.** On CUDA the first `generate` compiles the forwards and captures CUDA graphs, which can take minutes; later calls reuse them. The tables exclude that call.
 - **Batch > 1** uses the generic loop: each step forwards only the largest group of rows that share a context length.
 - **Single device.** One process and one GPU or CPU. The server has no streaming, no paged KV cache and no continuous batching.

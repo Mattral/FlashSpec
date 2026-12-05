@@ -1,0 +1,79 @@
+{
+  "bundle_format": 1,
+  "git_commit": "ed20144",
+  "tracked_files_modified": false,
+  "started_utc": "2026-12-05T09:13:31.831265+00:00",
+  "finished_utc": "2026-12-05T09:25:40.030315+00:00",
+  "duration_s": 728.19907295,
+  "configs": [
+    {
+      "path": "benchmarks/configs/qwen_modal_h100.yaml",
+      "sha256": "206a6c7413a61f6151d0881527e2fc5579dea7d0c4cb89bb8227f5ff1ccd4e55",
+      "status": "ok",
+      "files": [
+        "qwen_modal_h100_mt_bench_greedy_flashspec_ucb_ed20144.json",
+        "qwen_modal_h100_mt_bench_greedy_flashspec_compiled_ed20144.json",
+        "qwen_modal_h100_mt_bench_greedy_hf_greedy_ed20144.json",
+        "qwen_modal_h100_mt_bench_greedy_hf_greedy_compiled_ed20144.json",
+        "qwen_modal_h100_mt_bench_greedy_hf_assisted_ed20144.json",
+        "qwen_modal_h100_mt_bench_t0.7_flashspec_ucb_ed20144.json",
+        "qwen_modal_h100_mt_bench_t0.7_flashspec_compiled_ed20144.json",
+        "qwen_modal_h100_mt_bench_t0.7_hf_sample_ed20144.json",
+        "qwen_modal_h100_mt_bench_t0.7_hf_sample_compiled_ed20144.json",
+        "qwen_modal_h100_mt_bench_t0.7_hf_assisted_ed20144.json",
+        "qwen_modal_h100_humaneval_greedy_flashspec_ucb_ed20144.json",
+        "qwen_modal_h100_humaneval_greedy_flashspec_compiled_ed20144.json",
+        "qwen_modal_h100_humaneval_greedy_hf_greedy_ed20144.json",
+        "qwen_modal_h100_humaneval_greedy_hf_greedy_compiled_ed20144.json",
+        "qwen_modal_h100_humaneval_greedy_hf_assisted_ed20144.json",
+        "qwen_modal_h100_humaneval_t0.7_flashspec_ucb_ed20144.json",
+        "qwen_modal_h100_humaneval_t0.7_flashspec_compiled_ed20144.json",
+        "qwen_modal_h100_humaneval_t0.7_hf_sample_ed20144.json",
+        "qwen_modal_h100_humaneval_t0.7_hf_sample_compiled_ed20144.json",
+        "qwen_modal_h100_humaneval_t0.7_hf_assisted_ed20144.json"
+      ],
+      "duration_s": 726.73331812
+    }
+  ],
+  "hardware": {
+    "platform": "Linux",
+    "machine": "x86_64",
+    "python": "3.13.3",
+    "torch": "2.11.0+cu130",
+    "avx2": true,
+    "gpu": "NVIDIA H100 80GB HBM3",
+    "cuda": "13.0",
+    "gpu_count": 1
+  },
+  "versions": {
+    "python": "3.13.3",
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2",
+    "flashspec": "0.3.2"
+  },
+  "files": {
+    "results/qwen_modal_h100_humaneval_greedy_flashspec_compiled_ed20144.json": "9a0a54ecc6da89d2149c801a3e5d1a9bf0cbad2d19d251ac0fdb6ab972610aee",
+    "results/qwen_modal_h100_humaneval_greedy_flashspec_ucb_ed20144.json": "f2cb3b49b882d0c567bbdcff22b292bb2d3bb6cc5c6d9bad8304834a7475874f",
+    "results/qwen_modal_h100_humaneval_greedy_hf_assisted_ed20144.json": "234ca9eddf7876f498c1a0f1ae8f1260262c0bd78c585b3e9d0d5c3271cc57af",
+    "results/qwen_modal_h100_humaneval_greedy_hf_greedy_compiled_ed20144.json": "8662da80900fc5a84ec3850112cff931ed11b6fcf74d751a88c2dca67154cf0f",
+    "results/qwen_modal_h100_humaneval_greedy_hf_greedy_ed20144.json": "7fb2bf309c52cfd1685411e7638578489321d779d76a15357f8df0d3bb010c77",
+    "results/qwen_modal_h100_humaneval_t0.7_flashspec_compiled_ed20144.json": "008023ccd50cb9264820bdb4817a98ad431a288bdc3fa42d735f4d84b3e7ff2c",
+    "results/qwen_modal_h100_humaneval_t0.7_flashspec_ucb_ed20144.json": "b88e0523b2783516f57614aaec75508f4970a5ece7346228adb7b8617b4d0382",
+    "results/qwen_modal_h100_humaneval_t0.7_hf_assisted_ed20144.json": "0f0c2b33fbc54055bc83b7d0968e91acd3064fa4583810d4eac4b03fcad393dd",
+    "results/qwen_modal_h100_humaneval_t0.7_hf_sample_compiled_ed20144.json": "5a8d18763f27efa2f3e0ca77e6bc387655bbae9d97f043cbd990b0108754a1d1",
+    "results/qwen_modal_h100_humaneval_t0.7_hf_sample_ed20144.json": "6b7740a46f7cf9eb320f7be7581e70f397b7b2faff11cc8ae68158be6b76b7cd",
+    "results/qwen_modal_h100_mt_bench_greedy_flashspec_compiled_ed20144.json": "d4a2a386c33fa8701a6ce874c7f765c18463d5f06ecb1d4f7576c0d292ebca1c",
+    "results/qwen_modal_h100_mt_bench_greedy_flashspec_ucb_ed20144.json": "1d5a22dfc1d38ab51b5f9ebc5ebfbaba7dea49b5bf81d57c2fcc032938ba3495",
+    "results/qwen_modal_h100_mt_bench_greedy_hf_assisted_ed20144.json": "586b9c2ed59306a1fe6936cdc65faa06cea65fca5dfde041d083b0581faa43ff",
+    "results/qwen_modal_h100_mt_bench_greedy_hf_greedy_compiled_ed20144.json": "7bb27243634a18743296980059a77e2b10a8ff58b8fe29bc7cf0a8d6bd8ef59a",
+    "results/qwen_modal_h100_mt_bench_greedy_hf_greedy_ed20144.json": "594ab0353ef0355207e343958531c0f0149e5e9e78fc95302db35307585f489d",
+    "results/qwen_modal_h100_mt_bench_t0.7_flashspec_compiled_ed20144.json": "e5253b1718eb6200e1a18ba674e9c14526d6c290b29b2406a1109f69645c9d7f",
+    "results/qwen_modal_h100_mt_bench_t0.7_flashspec_ucb_ed20144.json": "8f2d296b97eba3d1420976ecb6db03e480856917a9c94840a04dd2a8c298e59a",
+    "results/qwen_modal_h100_mt_bench_t0.7_hf_assisted_ed20144.json": "4255b0fe595f14dae85e6d67cc4d69a38cc0e5fae9517e814915ef44b2b0231b",
+    "results/qwen_modal_h100_mt_bench_t0.7_hf_sample_compiled_ed20144.json": "cc966fe58dda4329d7605162b70ffa6340bd2d62da20881f0a3ad2c98d12f1aa",
+    "results/qwen_modal_h100_mt_bench_t0.7_hf_sample_ed20144.json": "3f8b7088529b52bfc71dedef4b9ad2206519e21e3d4dc146ce68e321c81bc757",
+    "diagnostics/modal_env.json": "9346dde8a682c1ea55fb79951a14adf7522376b86e59026ab50c874f58825d84",
+    "profile.txt": "b707aed37c9ed995d1e39c098b4c5fc0760cc00b20862c6aa61d526ea372de96",
+    "run.log": "fd950f715689ba563529a0c49dade7ac483b5bfabde0c3710db48080700e531e"
+  }
+}

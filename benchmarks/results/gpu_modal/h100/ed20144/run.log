@@ -1,0 +1,63 @@
+FlashSpec GPU bundle: commit ed20144, 1 config(s)
+
+=== benchmarks/configs/qwen_modal_h100.yaml ===
+Running qwen_modal_h100: dataset=mt_bench mode=greedy
+2026-12-05 09:13:35,978 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:13:35,990 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:13:35,990 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 09:13:36,004 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:13:36,015 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:13:36,019 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_sample: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+Skipping hf_sample_compiled: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+2026-12-05 09:19:41,689 WARNING torch._inductor.cudagraph_utils.__cudagraphs: CUDAGraph supports dynamic shapes by recording a new graph for each distinct input size. Recording too many CUDAGraphs may lead to extra overhead. We have observed 9 distinct sizes. Please consider the following options for better performance: a) padding inputs to a few fixed number of shapes; or b) set torch._inductor.config.triton.cudagraph_skip_dynamic_graphs=True. Set torch._inductor.config.triton.cudagraph_dynamic_shape_warn_limit=None to silence this warning.
+flashspec_ucb: 39.159988565413805 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 272.06769258022734 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy: 66.65153504357895 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy_compiled: 276.34221908464184 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 31.803105850400364 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+Running qwen_modal_h100: dataset=mt_bench mode=t0.7
+2026-12-05 09:19:54,082 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:19:54,094 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:19:54,094 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 09:19:54,097 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:19:54,108 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:19:54,109 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_greedy: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+Skipping hf_greedy_compiled: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+flashspec_ucb: 47.99513013526261 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 268.1269766790963 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample: 66.64743885827721 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample_compiled: 260.10524680087684 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 27.760627099828618 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+Running qwen_modal_h100: dataset=humaneval mode=greedy
+2026-12-05 09:22:09,153 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:22:09,163 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:22:09,164 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 09:22:09,167 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:22:09,177 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:22:09,178 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_sample: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+Skipping hf_sample_compiled: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+flashspec_ucb: 71.10421334431773 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 304.0838117834096 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy: 67.22681872155253 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy_compiled: 267.41787841487036 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 42.07125846116243 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+Running qwen_modal_h100: dataset=humaneval mode=t0.7
+2026-12-05 09:23:55,411 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:23:55,423 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:23:55,423 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 09:23:55,426 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 09:23:55,437 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 09:23:55,437 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_greedy: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+Skipping hf_greedy_compiled: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+flashspec_ucb: 69.97458430845927 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 297.00513890744827 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample: 67.52731714773816 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample_compiled: 260.54043327319505 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 42.56634370167133 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.0', 'gpu_count': 1}
+=== benchmarks/configs/qwen_modal_h100.yaml: ok in 726.73331812 s ===
+
+Total: 728.146594063 s

@@ -1,0 +1,20 @@
+{
+  "label": "a100",
+  "action": "measure",
+  "status": "ok",
+  "app_id": "ap-52HQfSysESfMzk3lKA4ZcO",
+  "gpu_requested": "A100-40GB",
+  "config": "benchmarks/configs/qwen_modal_a100.yaml",
+  "commit": "ed20144341f215574ed8f170515f39a218361a9a",
+  "volume": "flashspec-gpu-bundles",
+  "volume_folder": "ed20144341f215574ed8f170515f39a218361a9a/a100",
+  "started_utc": "2026-12-05T08:57:35.406275+00:00",
+  "function_call_id": "fc-01M92PRKX9V0JCS1HA49D6T3P2",
+  "finished_utc": "2026-12-05T09:13:01.229960+00:00",
+  "local_wall_seconds": 925.823518393001,
+  "container_seconds": 921.133087518,
+  "volume_path": "ed20144341f215574ed8f170515f39a218361a9a/a100/flashspec_gpu_bundle_ed20144_a100.zip",
+  "exit_code": 0,
+  "zip": "benchmarks/results/incoming/flashspec_gpu_bundle_ed20144_a100.zip",
+  "zip_sha256": "41e0a1627b949350da3561428f7f13313a7d60a56915f93d0b5a9262cb4c21a0"
+}

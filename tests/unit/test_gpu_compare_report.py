@@ -259,3 +259,68 @@ def test_rule_a_ratios_on_the_reference_run_match_the_readme_headline() -> None:
     assert all(value is not None for value in ratios.values())
     assert "Measured at git `3c43e08`" in Path("README.md").read_text(encoding="utf-8")
     assert _readme_headline() == ratios
+
+
+def test_ratio_of_medians_is_informational_and_outside_rule_a() -> None:
+    """It is compiled FlashSpec's median over compiled HF's; Rule A's output does not carry it."""
+    docs = report.load_run(_REFERENCE)
+    cells = report.ratio_of_medians(docs)
+    assert len(cells) == 4
+    for (dataset, mode), name in zip(
+        [(d, m) for d in report.DATASETS for m in report.MODES], cells, strict=True
+    ):
+        hf = "hf_greedy_compiled" if mode == "greedy" else "hf_sample_compiled"
+        flashspec = docs[(dataset, mode, "flashspec_compiled")]["metrics"]
+        baseline = docs[(dataset, mode, hf)]["metrics"]
+        expected = flashspec["tokens_per_second_median"] / baseline["tokens_per_second_median"]
+        assert cells[name]["ratio_of_medians"] == expected
+        assert cells[name]["disagree"] is False
+    result = report.rule_a(docs)
+    assert all("ratio_of_medians" not in cell for cell in result["cells"].values())
+
+
+def test_ratio_of_medians_flags_a_disagreement(tmp_path: Path) -> None:
+    """A cell whose median tok/s falls below compiled HF while Rule A's ratio stays above 1."""
+    folder = _copy_run(tmp_path / "run")
+
+    def slow_median(doc: dict[str, Any]) -> None:
+        if doc["decoding"]["mode"] == "greedy" and doc["dataset"] == "mt_bench":
+            doc["metrics"]["tokens_per_second_median"] = 1.0
+
+    _edit(folder, "flashspec_compiled", slow_median)
+    docs = report.load_run(folder)
+    cell = report.ratio_of_medians(docs)["mt_bench greedy"]
+    assert cell["disagree"] is True
+    assert report.rule_a(docs)["cells"]["mt_bench greedy"]["faster"] is True
+    summary = report.render_summary(
+        {
+            **report.evaluate(tmp_path / "empty", _COLAB),
+            "rule_a": {"t4-control-1": report.rule_a(docs)},
+            "informational": {"ratio_of_medians": {"t4-control-1": report.ratio_of_medians(docs)}},
+        }
+    )
+    assert "the two statistics disagree" in summary
+
+
+def test_summary_without_environment_records(tmp_path: Path) -> None:
+    """Runs without modal_env.json still render; hosts show as unknown, nothing raises."""
+    modal = tmp_path / "gpu_modal"
+    for label in ("t4-control-1", "t4-control-2", "a100", "h100"):
+        _copy_run(modal / label / "abc1234")
+    result = report.evaluate(modal, _COLAB)
+    text = report.render_summary(result)
+    assert "Rule B held for all 2 Modal T4 runs" in text
+    assert "200 of 200 prompt outputs were identical" in text
+    assert "1.00×" in text
+    assert "region not reported" in text
+
+
+def test_committed_report_and_readme_block_match_the_script() -> None:
+    """report.json and the README block are exactly what the script makes from the stored runs."""
+    fresh = report.evaluate()
+    stored = json.loads(Path("benchmarks/results/gpu_modal/report.json").read_text("utf-8"))
+    assert stored == json.loads(json.dumps(fresh))
+    assert Path("benchmarks/results/gpu_modal/report.md").read_text("utf-8") == report.render(fresh)
+    readme = Path("README.md").read_text(encoding="utf-8")
+    block = readme.split(report.SUMMARY_BEGIN, 1)[1].split(report.SUMMARY_END, 1)[0]
+    assert block == "\n" + report.render_summary(fresh)
