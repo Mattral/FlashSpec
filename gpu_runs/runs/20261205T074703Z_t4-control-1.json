@@ -1,0 +1,20 @@
+{
+  "label": "t4-control-1",
+  "action": "measure",
+  "status": "ok",
+  "app_id": "ap-WQRt0JamMaFXJ4B4o3SwYf",
+  "gpu_requested": "T4",
+  "config": "benchmarks/configs/qwen_modal_t4_control.yaml",
+  "commit": "ed20144341f215574ed8f170515f39a218361a9a",
+  "volume": "flashspec-gpu-bundles",
+  "volume_folder": "ed20144341f215574ed8f170515f39a218361a9a/t4-control-1",
+  "started_utc": "2026-12-05T07:47:03.542750+00:00",
+  "function_call_id": "fc-01M92JQF4PWGKTDRDNJS5SD006",
+  "finished_utc": "2026-12-05T08:14:05.901595+00:00",
+  "local_wall_seconds": 1622.3586649930003,
+  "container_seconds": 1613.178855991,
+  "volume_path": "ed20144341f215574ed8f170515f39a218361a9a/t4-control-1/flashspec_gpu_bundle_ed20144_t4-control-1.zip",
+  "exit_code": 0,
+  "zip": "benchmarks/results/incoming/flashspec_gpu_bundle_ed20144_t4-control-1.zip",
+  "zip_sha256": "1eb5fe3d1624f5d6e7c6612f21bdb425b3b5b9189b151232803c9fd2cb5a6644"
+}

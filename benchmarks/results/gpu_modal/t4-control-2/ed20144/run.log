@@ -1,0 +1,64 @@
+FlashSpec GPU bundle: commit ed20144, 1 config(s)
+
+=== benchmarks/configs/qwen_modal_t4_control.yaml ===
+Running qwen_modal_t4_control: dataset=mt_bench mode=greedy
+2026-12-05 08:35:36,964 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:35:36,980 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:35:36,981 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 08:35:36,999 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:35:37,015 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:35:37,020 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_sample: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+Skipping hf_sample_compiled: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+2026-12-05 08:36:11,280 WARNING torch._inductor.utils: Not enough SMs to use max_autotune_gemm mode
+2026-12-05 08:43:42,646 WARNING torch._inductor.cudagraph_utils.__cudagraphs: CUDAGraph supports dynamic shapes by recording a new graph for each distinct input size. Recording too many CUDAGraphs may lead to extra overhead. We have observed 9 distinct sizes. Please consider the following options for better performance: a) padding inputs to a few fixed number of shapes; or b) set torch._inductor.config.triton.cudagraph_skip_dynamic_graphs=True. Set torch._inductor.config.triton.cudagraph_dynamic_shape_warn_limit=None to silence this warning.
+flashspec_ucb: 28.788151333814444 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 68.7543800153987 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy: 27.247339028701035 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy_compiled: 53.646973141582755 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 20.532127881623225 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+Running qwen_modal_t4_control: dataset=mt_bench mode=t0.7
+2026-12-05 08:44:15,787 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:44:15,808 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:44:15,808 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 08:44:15,813 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:44:15,829 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:44:15,830 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_greedy: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+Skipping hf_greedy_compiled: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+flashspec_ucb: 28.94104335711549 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 66.35591282388772 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample: 27.006056917530195 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample_compiled: 52.65227794674733 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 16.298681674000616 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+Running qwen_modal_t4_control: dataset=humaneval mode=greedy
+2026-12-05 08:48:55,901 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:48:55,918 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:48:55,918 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 08:48:55,922 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:48:55,939 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:48:55,940 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_sample: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+Skipping hf_sample_compiled: temperature is 0, so it would be hf_greedy. No numbers were written for it.
+flashspec_ucb: 41.01568630019574 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 89.47419037854229 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy: 27.442666129214132 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_greedy_compiled: 53.39169642594776 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 21.50008028290621 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+Running qwen_modal_t4_control: dataset=humaneval mode=t0.7
+2026-12-05 08:53:00,076 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:53:00,095 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:53:00,096 INFO flashspec.engine.speculative: Compiled fast path off (compile=False).
+2026-12-05 08:53:00,100 WARNING flashspec.engine.drafter: Loading a single drafter. The bandit cannot adapt and will not beat a fixed drafter, because there is only one arm.
+2026-12-05 08:53:00,116 INFO flashspec.engine.speculative: Drafter strategy composite-g6-f2 (auto: one model drafter; batch-1 calls only, others use the model drafter; prompt lookup (NgramDrafter) added).
+2026-12-05 08:53:00,118 INFO flashspec.engine.speculative: Compiled fast path on (compile=auto: CUDA device cuda:0 and Triton 3.6.0 are available).
+Skipping hf_greedy: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+Skipping hf_greedy_compiled: this run samples at temperature 0.7; hf_sample is the matching baseline. No numbers were written for it.
+flashspec_ucb: 34.66024016677877 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+flashspec_compiled: 80.27630656779944 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample: 27.185920078772504 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_sample_compiled: 52.80718223788749 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+hf_assisted: 19.460010098545094 tok/s (median) on {'platform': 'Linux', 'machine': 'x86_64', 'python': '3.13.3', 'torch': '2.11.0+cu130', 'avx2': True, 'gpu': 'Tesla T4', 'cuda': '13.0', 'gpu_count': 1}
+=== benchmarks/configs/qwen_modal_t4_control.yaml: ok in 1302.329595684 s ===
+
+Total: 1303.768568517 s

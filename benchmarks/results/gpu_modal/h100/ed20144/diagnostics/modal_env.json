@@ -1,0 +1,60 @@
+{
+  "label": "h100",
+  "cpu_model": null,
+  "cpu_model_source": null,
+  "cpu_info": {
+    "lscpu_model_name": "unknown",
+    "vendor_id": "GenuineIntel",
+    "cpu family": "6",
+    "model": "143",
+    "model name": "unknown",
+    "stepping": "unknown",
+    "cpu MHz": "2995.174",
+    "cache size": "8192 KB",
+    "flags_count": 118,
+    "avx512f": true,
+    "amx_tile": false
+  },
+  "cpu_probe_error": null,
+  "cpu_count": 18,
+  "gcc": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+  "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.36",
+  "nvidia_smi": [
+    {
+      "name": "NVIDIA H100 80GB HBM3",
+      "driver_version": "620.70.06",
+      "memory.total": "81559",
+      "power.limit": "700.00",
+      "clocks.max.sm": "1980"
+    }
+  ],
+  "cuda": {
+    "available": true,
+    "torch_cuda": "13.0",
+    "device_name": "NVIDIA H100 80GB HBM3",
+    "capability": [
+      9,
+      0
+    ]
+  },
+  "versions": {
+    "torch": "2.11.0+cu130",
+    "triton": "3.6.0",
+    "transformers": "5.20.2",
+    "flashspec": "0.3.2",
+    "numpy": "2.5.5",
+    "pydantic": "2.14.4"
+  },
+  "python": "3.13.3",
+  "model_snapshots": {
+    "Qwen/Qwen2.5-1.5B-Instruct": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "Qwen/Qwen2.5-0.5B-Instruct": "7ae557604adf67be50417f59c2c2f167def9a775"
+  },
+  "modal": {
+    "MODAL_CLOUD_PROVIDER": "CLOUD_PROVIDER_UNSPECIFIED",
+    "MODAL_ENVIRONMENT": "main",
+    "MODAL_IMAGE_ID": "im-Vhr1Vw9susNuDCW95otNEU",
+    "MODAL_REGION": "eu-south",
+    "MODAL_TASK_ID": "ta-01M92QN7QC9Y2JG6M2MTXQ64MR"
+  }
+}

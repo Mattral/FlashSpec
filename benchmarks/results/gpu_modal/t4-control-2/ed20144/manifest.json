@@ -1,0 +1,79 @@
+{
+  "bundle_format": 1,
+  "git_commit": "ed20144",
+  "tracked_files_modified": false,
+  "started_utc": "2026-12-05T08:35:31.971894+00:00",
+  "finished_utc": "2026-12-05T08:57:15.820723+00:00",
+  "duration_s": 1303.848848357,
+  "configs": [
+    {
+      "path": "benchmarks/configs/qwen_modal_t4_control.yaml",
+      "sha256": "63f07acba7e715f8fcb43ac9aeaf1ba0c0dce5044586ba48f46b2360dc588337",
+      "status": "ok",
+      "files": [
+        "qwen_modal_t4_control_mt_bench_greedy_flashspec_ucb_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_greedy_flashspec_compiled_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_greedy_hf_greedy_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_greedy_hf_greedy_compiled_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_greedy_hf_assisted_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_t0.7_flashspec_ucb_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_t0.7_flashspec_compiled_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_t0.7_hf_sample_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_t0.7_hf_sample_compiled_ed20144.json",
+        "qwen_modal_t4_control_mt_bench_t0.7_hf_assisted_ed20144.json",
+        "qwen_modal_t4_control_humaneval_greedy_flashspec_ucb_ed20144.json",
+        "qwen_modal_t4_control_humaneval_greedy_flashspec_compiled_ed20144.json",
+        "qwen_modal_t4_control_humaneval_greedy_hf_greedy_ed20144.json",
+        "qwen_modal_t4_control_humaneval_greedy_hf_greedy_compiled_ed20144.json",
+        "qwen_modal_t4_control_humaneval_greedy_hf_assisted_ed20144.json",
+        "qwen_modal_t4_control_humaneval_t0.7_flashspec_ucb_ed20144.json",
+        "qwen_modal_t4_control_humaneval_t0.7_flashspec_compiled_ed20144.json",
+        "qwen_modal_t4_control_humaneval_t0.7_hf_sample_ed20144.json",
+        "qwen_modal_t4_control_humaneval_t0.7_hf_sample_compiled_ed20144.json",
+        "qwen_modal_t4_control_humaneval_t0.7_hf_assisted_ed20144.json"
+      ],
+      "duration_s": 1302.329595684
+    }
+  ],
+  "hardware": {
+    "platform": "Linux",
+    "machine": "x86_64",
+    "python": "3.13.3",
+    "torch": "2.11.0+cu130",
+    "avx2": true,
+    "gpu": "Tesla T4",
+    "cuda": "13.0",
+    "gpu_count": 1
+  },
+  "versions": {
+    "python": "3.13.3",
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2",
+    "flashspec": "0.3.2"
+  },
+  "files": {
+    "results/qwen_modal_t4_control_humaneval_greedy_flashspec_compiled_ed20144.json": "d74309b041de1ee4a7fe71bd8a571313e4aaf7966d34bec8e272acb6613d6ba6",
+    "results/qwen_modal_t4_control_humaneval_greedy_flashspec_ucb_ed20144.json": "ae9d7cc612b9e8736f6648ca63b0801dc7d36d07af66c24a9939e6dd6209a385",
+    "results/qwen_modal_t4_control_humaneval_greedy_hf_assisted_ed20144.json": "82c8bb260021a043a7f6c76e55fb7585aa5858c90d8c7c7c0f3e5f5426be7130",
+    "results/qwen_modal_t4_control_humaneval_greedy_hf_greedy_compiled_ed20144.json": "4f85d301843d15fe4da75b339caab44b70e7681dec0ad48048905c71ef8e8396",
+    "results/qwen_modal_t4_control_humaneval_greedy_hf_greedy_ed20144.json": "51bd22de8cb485177c6a5f1bfd50f38656f31c0b3aac837a4d67dbbfefd8c17c",
+    "results/qwen_modal_t4_control_humaneval_t0.7_flashspec_compiled_ed20144.json": "15c8e1c224a9cd12e580429b33e5c59fb37f18b63f3f23fff7ddca766bf374d2",
+    "results/qwen_modal_t4_control_humaneval_t0.7_flashspec_ucb_ed20144.json": "bc7593d20d07242644032813a89b24dc44f0cebd841bc8fe25394ef4435c78ae",
+    "results/qwen_modal_t4_control_humaneval_t0.7_hf_assisted_ed20144.json": "d73789c8d089c5abe78ee5b7869056c24d9425a71385d5f8d3deccecdb2ef306",
+    "results/qwen_modal_t4_control_humaneval_t0.7_hf_sample_compiled_ed20144.json": "104686abdf067a8df16ad94cd6c2aac2c593b295ce8ba97606417be2e0df599c",
+    "results/qwen_modal_t4_control_humaneval_t0.7_hf_sample_ed20144.json": "e7942235146af966060c227fb774dfb654c280e94ba9584dce514f3e79dc0188",
+    "results/qwen_modal_t4_control_mt_bench_greedy_flashspec_compiled_ed20144.json": "2bc40ece5d9140a41f7efca0a92a482bdcdd953cbb8a7d044ea57ed51813f339",
+    "results/qwen_modal_t4_control_mt_bench_greedy_flashspec_ucb_ed20144.json": "54213d74e026916736f57f1bab2eed165d98fb644ebd40a4fe5a49e143c6dbad",
+    "results/qwen_modal_t4_control_mt_bench_greedy_hf_assisted_ed20144.json": "4e82da9d7fc75b4f0d37e1d25d7893da73ba1d36f988400ff1d38a78037cf5e0",
+    "results/qwen_modal_t4_control_mt_bench_greedy_hf_greedy_compiled_ed20144.json": "76475670a65bb755bdfd37818c24f9beec567b530b6403bec1c64a7146edca5d",
+    "results/qwen_modal_t4_control_mt_bench_greedy_hf_greedy_ed20144.json": "240803d724940d47efe7cf12ea37f25dba0765531f8814eca2c84310a63ea583",
+    "results/qwen_modal_t4_control_mt_bench_t0.7_flashspec_compiled_ed20144.json": "5812f1f5c5f5d42aefaeaea931632dcaa42821758746f909aadc580038aa4f2d",
+    "results/qwen_modal_t4_control_mt_bench_t0.7_flashspec_ucb_ed20144.json": "dff140b5213406979faaf100daf27576dc2726d2b8be1a3587222bbc2d9195b6",
+    "results/qwen_modal_t4_control_mt_bench_t0.7_hf_assisted_ed20144.json": "4a62e96ed3a68577662abd7e5722aca2d7755426d130a8471db0a1143fe35230",
+    "results/qwen_modal_t4_control_mt_bench_t0.7_hf_sample_compiled_ed20144.json": "2fd6adb42be2eeddb2b85e84d204a1d0d97c13df64ff3d8cfd714290f20a7977",
+    "results/qwen_modal_t4_control_mt_bench_t0.7_hf_sample_ed20144.json": "a3155dbf94d9d839d277e5373d517b26afaa9b08b1643324c94e7e7b8088a7fd",
+    "diagnostics/modal_env.json": "0b03deb72a1c518ba40a15a4942ae45d5d4e7c90715f700babd04a13a7080a1b",
+    "profile.txt": "cf28b9760d3123e6844c4ee699fd6c72bd69c1006b4cc317e3b6941144b07ce4",
+    "run.log": "25f232f58e8034609fc60b3e12acdf305bf597c04f16d4f2e661dfa9d76c8ff3"
+  }
+}

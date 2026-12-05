@@ -1,0 +1,118 @@
+{
+  "label": "t4-smoke",
+  "action": "smoke",
+  "status": "ok",
+  "app_id": "ap-MqqGVgjyj1HI0TuLBgWpUS",
+  "gpu_requested": "T4",
+  "config": null,
+  "commit": "ed20144341f215574ed8f170515f39a218361a9a",
+  "volume": "flashspec-gpu-bundles",
+  "volume_folder": "ed20144341f215574ed8f170515f39a218361a9a/t4-smoke",
+  "started_utc": "2026-12-05T07:43:51.515923+00:00",
+  "function_call_id": "fc-01M92JHKM401347KVDGPBCGR6P",
+  "finished_utc": "2026-12-05T07:44:32.432131+00:00",
+  "local_wall_seconds": 40.91603150100036,
+  "container_seconds": 31.110896598,
+  "volume_path": "ed20144341f215574ed8f170515f39a218361a9a/t4-smoke/smoke.json",
+  "result": {
+    "commit": "ed20144341f215574ed8f170515f39a218361a9a",
+    "flashspec_version": "0.3.2",
+    "environment": {
+      "label": "t4-smoke",
+      "cpu_model": null,
+      "cpu_model_source": null,
+      "cpu_info": {
+        "lscpu_model_name": "unknown",
+        "vendor_id": "GenuineIntel",
+        "cpu family": "6",
+        "model": "85",
+        "model name": "unknown",
+        "stepping": "unknown",
+        "cpu MHz": "3100.099",
+        "cache size": "8192 KB",
+        "flags_count": 76,
+        "avx512f": true,
+        "amx_tile": false
+      },
+      "cpu_probe_error": null,
+      "cpu_count": 18,
+      "gcc": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+      "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.36",
+      "nvidia_smi": [
+        {
+          "name": "Tesla T4",
+          "driver_version": "620.70.06",
+          "memory.total": "15360",
+          "power.limit": "70.00",
+          "clocks.max.sm": "1590"
+        }
+      ],
+      "cuda": {
+        "available": true,
+        "torch_cuda": "13.0",
+        "device_name": "Tesla T4",
+        "capability": [
+          7,
+          5
+        ]
+      },
+      "versions": {
+        "torch": "2.11.0+cu130",
+        "triton": "3.6.0",
+        "transformers": "5.20.2",
+        "flashspec": "0.3.2",
+        "numpy": "2.5.5",
+        "pydantic": "2.14.4"
+      },
+      "python": "3.13.3",
+      "model_snapshots": {
+        "Qwen/Qwen2.5-1.5B-Instruct": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "Qwen/Qwen2.5-0.5B-Instruct": "7ae557604adf67be50417f59c2c2f167def9a775"
+      },
+      "modal": {
+        "MODAL_CLOUD_PROVIDER": "CLOUD_PROVIDER_AWS",
+        "MODAL_ENVIRONMENT": "main",
+        "MODAL_IMAGE_ID": "im-Vhr1Vw9susNuDCW95otNEU",
+        "MODAL_REGION": "eu-west",
+        "MODAL_TASK_ID": "ta-01M92JHMH5RPFB6PV1JD4YY8VR"
+      }
+    },
+    "smoke": {
+      "cuda_available": true,
+      "checks": {
+        "harness_import": {
+          "ok": true,
+          "file": "/work/FlashSpec/benchmarks/harness.py",
+          "seconds": 3.4077849859999993
+        },
+        "torch_compile": {
+          "ok": true,
+          "calls": 3,
+          "seconds": 5.185801440000002
+        },
+        "triton_launch": {
+          "ok": true,
+          "triton": "3.6.0",
+          "seconds": 0.32643292300000226
+        },
+        "model:Qwen/Qwen2.5-1.5B-Instruct": {
+          "ok": true,
+          "parameters": 1543714304,
+          "dtype": "torch.float16",
+          "peak_memory_bytes": 3104322560,
+          "seconds": 3.2574188490000004
+        },
+        "model:Qwen/Qwen2.5-0.5B-Instruct": {
+          "ok": true,
+          "parameters": 494032768,
+          "dtype": "torch.float16",
+          "peak_memory_bytes": 1012470784,
+          "seconds": 1.2317405060000013
+        }
+      },
+      "ok": true
+    },
+    "container_seconds": 31.110896598,
+    "volume_path": "ed20144341f215574ed8f170515f39a218361a9a/t4-smoke/smoke.json"
+  }
+}

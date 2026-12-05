@@ -20,6 +20,7 @@ import pytest
 
 from gpu_runs import runner
 from scripts import gpu_compare_report as report
+from scripts import modal_figure
 from scripts.ingest_gpu_bundle import BundleError
 from scripts.ingest_modal_bundle import ingest_modal, validate_modal_bundle
 from tests.unit.test_gpu_bundle import _TOY_YAML
@@ -259,3 +260,198 @@ def test_rule_a_ratios_on_the_reference_run_match_the_readme_headline() -> None:
     assert all(value is not None for value in ratios.values())
     assert "Measured at git `3c43e08`" in Path("README.md").read_text(encoding="utf-8")
     assert _readme_headline() == ratios
+
+
+def test_ratio_of_medians_is_informational_and_outside_rule_a() -> None:
+    """It is compiled FlashSpec's median over compiled HF's; Rule A's output does not carry it."""
+    docs = report.load_run(_REFERENCE)
+    cells = report.ratio_of_medians(docs)
+    assert len(cells) == 4
+    for (dataset, mode), name in zip(
+        [(d, m) for d in report.DATASETS for m in report.MODES], cells, strict=True
+    ):
+        hf = "hf_greedy_compiled" if mode == "greedy" else "hf_sample_compiled"
+        flashspec = docs[(dataset, mode, "flashspec_compiled")]["metrics"]
+        baseline = docs[(dataset, mode, hf)]["metrics"]
+        expected = flashspec["tokens_per_second_median"] / baseline["tokens_per_second_median"]
+        assert cells[name]["ratio_of_medians"] == expected
+        assert cells[name]["disagree"] is False
+    result = report.rule_a(docs)
+    assert all("ratio_of_medians" not in cell for cell in result["cells"].values())
+
+
+def test_ratio_of_medians_flags_a_disagreement(tmp_path: Path) -> None:
+    """A cell whose median tok/s falls below compiled HF while Rule A's ratio stays above 1."""
+    folder = _copy_run(tmp_path / "run")
+
+    def slow_median(doc: dict[str, Any]) -> None:
+        if doc["decoding"]["mode"] == "greedy" and doc["dataset"] == "mt_bench":
+            doc["metrics"]["tokens_per_second_median"] = 1.0
+
+    _edit(folder, "flashspec_compiled", slow_median)
+    docs = report.load_run(folder)
+    cell = report.ratio_of_medians(docs)["mt_bench greedy"]
+    assert cell["disagree"] is True
+    assert report.rule_a(docs)["cells"]["mt_bench greedy"]["faster"] is True
+    summary = report.render_summary(
+        {
+            **report.evaluate(tmp_path / "empty", _COLAB),
+            "rule_a": {"t4-control-1": report.rule_a(docs)},
+            "informational": {"ratio_of_medians": {"t4-control-1": report.ratio_of_medians(docs)}},
+        }
+    )
+    assert "the two statistics disagree" in summary
+
+
+def test_summary_without_environment_records(tmp_path: Path) -> None:
+    """Runs without modal_env.json still render; hosts show as unknown, nothing raises."""
+    modal = tmp_path / "gpu_modal"
+    for label in ("t4-control-1", "t4-control-2", "a100", "h100"):
+        _copy_run(modal / label / "abc1234")
+    result = report.evaluate(modal, _COLAB)
+    text = report.render_summary(result)
+    assert "Rule B held for all 2 Modal T4 runs" in text
+    assert "200 of 200 prompt outputs were identical" in text
+    assert "1.00×" in text
+    assert "region not reported" in text
+
+
+def test_committed_report_and_readme_block_match_the_script() -> None:
+    """report.json and the README block are exactly what the script makes from the stored runs."""
+    fresh = report.evaluate()
+    stored = json.loads(Path("benchmarks/results/gpu_modal/report.json").read_text("utf-8"))
+    assert stored == json.loads(json.dumps(fresh))
+    assert Path("benchmarks/results/gpu_modal/report.md").read_text("utf-8") == report.render(fresh)
+    readme = Path("README.md").read_text(encoding="utf-8")
+    block = readme.split(report.SUMMARY_BEGIN, 1)[1].split(report.SUMMARY_END, 1)[0]
+    assert block == "\n" + report.render_summary(fresh, modal_figure.figure_data())
+
+
+def test_committed_figure_matches_the_stored_runs() -> None:
+    """The PNG's embedded digest is the digest of what the script plots from the stored JSONs.
+
+    Regenerate with ``python scripts/modal_figure.py`` when a run is added.
+    """
+    data = modal_figure.figure_data()
+    chunks = modal_figure.png_text(modal_figure.FIGURE)
+    assert chunks.get(modal_figure.DIGEST_KEY) == modal_figure.data_digest(data)
+    readme = Path("README.md").read_text(encoding="utf-8")
+    block = readme.split(report.SUMMARY_BEGIN, 1)[1].split(report.SUMMARY_END, 1)[0]
+    assert modal_figure.RAW_URL in block
+    assert modal_figure.caption(data) in block
+
+
+def test_figure_plots_the_stored_rule_a_and_tok_s_values() -> None:
+    """Every plotted value is the field Rule A, the report and the README read."""
+    data = modal_figure.figure_data()
+    fresh = report.evaluate()
+    labels = [run["label"] for run in data["runs"]]
+    assert labels[0].startswith("Colab T4") and sorted(labels[1:]) == sorted(fresh["rule_a"])
+    assert data["rule_b_failed"] == sorted(
+        label for label, result in fresh["rule_b"].items() if not result["consistent"]
+    )
+    colab = report.load_run(report.COLAB_ROOT / report.COLAB_REFERENCE)
+    for run in data["runs"]:
+        docs = (
+            colab
+            if run["source"] == "colab"
+            else report.load_run(report._run_folders(report.MODAL_ROOT)[run["label"]])
+        )
+        for cell in report._cells():
+            name = report._cell_name(cell)
+            point = run["cells"][name]
+            assert point["median_of_ratios"] == report._ratio(docs, cell)
+            assert point["flashspec_compiled_tps_median"] == report._tps(
+                docs, cell, "flashspec_compiled"
+            )
+            if run["source"] == "modal":
+                info = fresh["informational"]["ratio_of_medians"][run["label"]][name]
+                assert point["ratio_of_medians"] == info["ratio_of_medians"]
+    assert data["n_samples"] == sorted(
+        {int(doc["n_samples"]) for doc in colab.values() if "n_samples" in doc}
+    )
+
+
+def test_figure_caption_follows_the_data() -> None:
+    """Caption numbers come from the data: prompt counts and whether hosts repeat."""
+    data: dict[str, Any] = {
+        "n_samples": [7],
+        "modal_hosts_distinct": False,
+        "modal_commits": ["abc1234"],
+        "rule_b_failed": [],
+    }
+    text = modal_figure.caption(data)
+    assert "7 prompts per set" in text
+    assert "did not all land on different hosts" in text
+    assert "`abc1234`" in text
+    assert "Rule B failed" not in text
+    data["modal_hosts_distinct"] = True
+    data["rule_b_failed"] = ["t4-control-1"]
+    text = modal_figure.caption(data)
+    assert "each Modal run landed on a different host" in text
+    assert "Rule B failed" in text
+
+
+def test_png_text_reads_text_chunks_and_rejects_other_files(tmp_path: Path) -> None:
+    """The staleness check reads tEXt chunks without matplotlib."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = zlib.crc32(kind + body) & 0xFFFFFFFF
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+    png = tmp_path / "x.png"
+    png.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+        + chunk(b"tEXt", b"key\x00value")
+        + chunk(b"IEND", b"")
+    )
+    assert modal_figure.png_text(png) == {"key": "value"}
+    other = tmp_path / "x.txt"
+    other.write_text("not a png", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a PNG"):
+        modal_figure.png_text(other)
+
+
+def test_summary_intro_and_caveats_follow_the_data() -> None:
+    """Prompt count, new tokens, runs per GPU and host distinctness come from the stored runs."""
+    import copy
+
+    fresh = json.loads(json.dumps(report.evaluate()))
+    text = report.render_summary(fresh)
+    setups = fresh["informational"]["setup"]
+    assert {n for s in setups.values() for n in s["n_samples"]} == {10}
+    assert "10 prompts per set, 128 new tokens" in text
+    assert "2 runs on Tesla T4" in text and "each run landed on a different host" in text
+    assert "every run on a different host" in text
+
+    changed = copy.deepcopy(fresh)
+    for label in changed["informational"]["setup"]:
+        changed["informational"]["setup"][label]["n_samples"] = [7]
+        changed["informational"]["setup"][label]["max_new_tokens"] = [64]
+        changed["informational"]["setup"][label]["strategy"] = ["model-g4"]
+    hosts = changed["informational"]["hosts"]
+    hosts["t4-control-2"] = dict(hosts["t4-control-1"])
+    del changed["rule_a"]["t4-control-2"]
+    text = report.render_summary(changed)
+    assert "7 prompts per set, 64 new tokens" in text and "`model-g4`" in text
+    assert "10 prompts" not in text and "128 new tokens" not in text
+    assert "1 run on Tesla T4" in text and "2 runs on Tesla T4" not in text
+    assert "each run landed on a different host" in text  # the duplicate host's run was dropped
+
+    changed["rule_a"]["t4-control-2"] = fresh["rule_a"]["t4-control-2"]
+    text = report.render_summary(changed)
+    assert "each run landed on a different host" not in text
+    assert "every run on a different host" not in text
+    assert "do not differ for every run" in text
+
+
+def test_hosts_distinct_needs_a_record_for_every_run() -> None:
+    """A run with no host record, or two runs with the same fields, are not distinct hosts."""
+    a = dict.fromkeys(report.HOST_FIELDS, "x")
+    b = {**a, "region": "y"}
+    assert report.hosts_distinct({"p": a, "q": b}, ["p", "q"])
+    assert not report.hosts_distinct({"p": a, "q": dict(a)}, ["p", "q"])
+    assert not report.hosts_distinct({"p": a}, ["p", "q"])

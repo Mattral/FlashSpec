@@ -42,11 +42,13 @@ move without them.
 - Batch sizes above 1 on a GPU. Only batch 1 has been measured.
 - The contextual bandit recorded as future work in the README. It is not
   implemented.
-- Llama-3-8B, or any larger target, is not scheduled, and neither is an
-  H100 run (it costs money). 0.2.0 and 0.3.0 were measured on one Tesla T4
-  only.
+- Llama-3-8B, or any larger target, is not scheduled, and neither is a
+  Llama H100 run (it costs money). 0.2.0 and 0.3.0 were measured on a Colab
+  Tesla T4. The 0.3.0 config was also run on Modal (two T4 runs, one A100,
+  one H100; README section *Other GPUs on Modal*). Repeat runs on the A100
+  and H100 are not scheduled.
 
 This repository has no self-hosted GPU runner, so it has no GPU
 workflow. The former GPU Tests and H100 benchmark workflows were removed.
 GPU measurements run by hand on a Colab T4 with
-`notebooks/04_gpu_measurement.ipynb`.
+`notebooks/04_gpu_measurement.ipynb`, or on Modal with `gpu_runs/`.

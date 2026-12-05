@@ -19,5 +19,10 @@ Credits: about $19, expiring 2026-12-30 (from the user, not from the billing pag
 | # | date (UTC) | label | Modal app ID | GPU requested | GPU seen | commit | duration (s) | billed (USD, settled) | outcome | notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 2026-12-05 | t4-smoke | ap-Moll1vbQ4YFxuOhKe3KV3y | T4 | Tesla T4 | 75ef4bd | 32.1 | pending | ok (all smoke checks passed) | first image build in this app; no benchmark |
+| 2 | 2026-12-05 | t4-smoke | ap-MqqGVgjyj1HI0TuLBgWpUS | T4 | Tesla T4 | ed20144 | 31.1 | pending | ok (all smoke checks passed) | second smoke after the CPU-identity fix (#62); no benchmark |
+| 3 | 2026-12-05 | t4-control-1 | ap-WQRt0JamMaFXJ4B4o3SwYf | T4 | Tesla T4 | ed20144 | 1613.2 | pending | ok (exit 0, ingested, Rule A valid) | GCP ap-southeast |
+| 4 | 2026-12-05 | t4-control-2 | ap-GjvfIXziR0GTtJ5yIl2Oy7 | T4 | Tesla T4 | ed20144 | 1322.3 | pending | ok (exit 0, ingested, Rule A valid) | AWS us-west |
+| 5 | 2026-12-05 | a100 | ap-52HQfSysESfMzk3lKA4ZcO | A100-40GB | NVIDIA A100-SXM4-40GB | ed20144 | 921.1 | pending | ok (exit 0, ingested, Rule A valid) | OCI us-east |
+| 6 | 2026-12-05 | h100 | ap-0BikYKTLhsqUDi7JHgzjdM | H100! | NVIDIA H100 80GB HBM3 | ed20144 | 744.9 | pending | ok (exit 0, ingested, Rule A valid) | cloud not reported, eu-south |
 
-Total settled: $0.00 (1 run pending settlement).
+Total settled: $0.00 (6 runs pending settlement).

@@ -1,0 +1,20 @@
+{
+  "label": "h100",
+  "action": "measure",
+  "status": "ok",
+  "app_id": "ap-0BikYKTLhsqUDi7JHgzjdM",
+  "gpu_requested": "H100!",
+  "config": "benchmarks/configs/qwen_modal_h100.yaml",
+  "commit": "ed20144341f215574ed8f170515f39a218361a9a",
+  "volume": "flashspec-gpu-bundles",
+  "volume_folder": "ed20144341f215574ed8f170515f39a218361a9a/h100",
+  "started_utc": "2026-12-05T09:13:12.793483+00:00",
+  "function_call_id": "fc-01M92QN79YP1J5R6M39KT5YRJP",
+  "finished_utc": "2026-12-05T09:25:47.931473+00:00",
+  "local_wall_seconds": 755.1377900200005,
+  "container_seconds": 744.891213049,
+  "volume_path": "ed20144341f215574ed8f170515f39a218361a9a/h100/flashspec_gpu_bundle_ed20144_h100.zip",
+  "exit_code": 0,
+  "zip": "benchmarks/results/incoming/flashspec_gpu_bundle_ed20144_h100.zip",
+  "zip_sha256": "d565dbb40bd2ec692d5ddcfb5de3dfe777b77d7fc5abe69f6d6b36f9b826ee41"
+}
