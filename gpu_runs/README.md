@@ -107,7 +107,13 @@ they are.
 
 ## What `diagnostics/modal_env.json` records
 
-The run label, the host CPU model (`lscpu`), the gcc version, the `nvidia-smi` rows (GPU name,
+The run label and the host CPU identity. Modal containers run under gVisor,
+where `lscpu` reported the model name as "unknown" in the first smoke. So
+`cpu_model` comes from `lscpu` when it gives a name, and otherwise from
+`/proc/cpuinfo`. Both raw values are kept in `cpu_info`, together with the
+vendor, family, model, stepping, microcode, MHz, cache size and the AVX-512
+and AMX flags, so the CPU can be identified even when neither source names
+it. The record also holds the gcc version, the `nvidia-smi` rows (GPU name,
 driver, memory, power limit, max SM clock), torch and CUDA availability, and the
 torch, Triton, transformers, flashspec, numpy and pydantic versions. It also
 holds the cached model snapshot revisions and these Modal variables:

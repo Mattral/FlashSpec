@@ -186,7 +186,22 @@ def _command(args: list[str]) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _cpu_model() -> str | None:
+#: Fields kept from the first processor block of ``/proc/cpuinfo``. Family,
+#: model and stepping identify the microarchitecture even when a sandbox
+#: (Modal runs gVisor) reports the model name as ``unknown``.
+_CPUINFO_FIELDS = (
+    "vendor_id",
+    "cpu family",
+    "model",
+    "model name",
+    "stepping",
+    "microcode",
+    "cpu MHz",
+    "cache size",
+)
+
+
+def _lscpu_model() -> str | None:
     text = _command(["lscpu"])
     if text:
         for line in text.splitlines():
@@ -194,6 +209,61 @@ def _cpu_model() -> str | None:
             if key.strip() == "Model name":
                 return value.strip()
     return None
+
+
+def _proc_cpuinfo(path: Path = Path("/proc/cpuinfo")) -> dict[str, Any]:
+    """Return the first processor block's identifying fields (empty if unreadable)."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    fields: dict[str, Any] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            if fields:
+                break
+            continue
+        key, separator, value = line.partition(":")
+        key = key.strip()
+        if not separator or key in fields:
+            continue
+        if key in _CPUINFO_FIELDS:
+            fields[key] = value.strip()
+        elif key == "flags":
+            flags = value.split()
+            fields["flags_count"] = len(flags)
+            fields["avx512f"] = "avx512f" in flags
+            fields["amx_tile"] = "amx_tile" in flags
+    return fields
+
+
+def _known(value: object) -> bool:
+    return isinstance(value, str) and value.strip().lower() not in {"", "unknown", "-"}
+
+
+def _cpu_identity(cpuinfo: Path = Path("/proc/cpuinfo")) -> dict[str, Any]:
+    """Name the host CPU: ``lscpu`` first, then ``/proc/cpuinfo``; keep both raw.
+
+    Returns
+    -------
+    dict
+        ``cpu_model`` (the first known name, else ``None``),
+        ``cpu_model_source`` (``"lscpu"``, ``"/proc/cpuinfo"`` or ``None``) and
+        ``cpu_info`` (the ``lscpu`` model name and the ``/proc/cpuinfo`` fields
+        as read, ``unknown`` included).
+    """
+    lscpu = _lscpu_model()
+    proc = _proc_cpuinfo(cpuinfo)
+    model, source = None, None
+    if _known(lscpu):
+        model, source = lscpu, "lscpu"
+    elif _known(proc.get("model name")):
+        model, source = proc["model name"], "/proc/cpuinfo"
+    return {
+        "cpu_model": model,
+        "cpu_model_source": source,
+        "cpu_info": {"lscpu_model_name": lscpu, **proc},
+    }
 
 
 def _nvidia_smi() -> list[dict[str, str]]:
@@ -249,8 +319,9 @@ def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]
     Returns
     -------
     dict
-        Label, CPU model, gcc version, ``nvidia-smi`` rows, versions, snapshots and the
-        allowlisted ``MODAL_*`` variables that identify the task. Only
+        Label, CPU identity (:func:`_cpu_identity`), gcc version,
+        ``nvidia-smi`` rows, versions, snapshots and the allowlisted
+        ``MODAL_*`` variables that identify the task. Only
         :data:`MODAL_FIELDS` are read: a container can also hold tokens,
         and this file is committed.
     """
@@ -270,7 +341,7 @@ def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]
         cuda = {"available": False}
     return {
         "label": label,
-        "cpu_model": _cpu_model(),
+        **_cpu_identity(),
         "cpu_count": os.cpu_count(),
         "gcc": _gcc(),
         "platform": platform.platform(),
