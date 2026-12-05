@@ -41,8 +41,8 @@ HumanEval cells, and by less on MT-Bench. With the eager path
 the 4 cells of the same run (generated table in the README). The 0.3.0 release
 config was later run once each on a Modal A100 and H100 and twice on a Modal T4
 (README section *Other GPUs on Modal*). Those are single runs on different
-hosts, and the two T4 runs did not agree within the Colab run-to-run
-spread, so they are not compared with this table. No other model pair or
+hosts, and neither Modal T4 run reproduced the Colab T4 within the Colab
+run-to-run spread (Rule B failed), so they are not compared with this table. No other model pair or
 batch size has been measured. The Llama-3-8B H100 numbers in the docs are
 design targets.
 

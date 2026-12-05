@@ -577,8 +577,8 @@ restate them.
 Each GPU has a single run of 10 prompts per set, every run landed on a
 different host, and the host CPU model is masked; at batch 1 the
 comparison is partly a comparison of host CPUs.
-The two T4 runs did not agree within the largest run-to-run spread of the
-Colab T4 runs, so the Modal rows are not compared with the Colab T4 and
+Neither Modal T4 run reproduced the Colab T4 run within the largest
+run-to-run spread of the earlier Colab T4 runs, so the Modal rows are not compared with the Colab T4 and
 GPUs are compared only within Modal.
 In one H100 cell the median of per-prompt ratios and the ratio of median
 throughputs fall on opposite sides of 1, so that cell is not evidence

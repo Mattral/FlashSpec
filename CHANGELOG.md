@@ -26,8 +26,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - Modal results for the 0.3.0 config from commit `ed20144`: two T4 runs, one
   A100 40 GB run and one H100 run under `benchmarks/results/gpu_modal/`, with
   `report.json` and `report.md` and a generated README section, *Other GPUs on
-  Modal*. Rule A holds in every cell of every run. Rule B failed: the two T4
-  runs differ by more than the Colab run-to-run spread, so GPUs are compared
+  Modal*. Rule A holds in every cell of every run. Rule B failed: neither Modal
+  T4 run reproduced the Colab T4 run within the Colab run-to-run spread, so GPUs are compared
   only within Modal, as ranges over both T4 runs, and not with the Colab T4.
   The report also shows the ratio of median throughputs as an informational
   column outside Rule A; in one H100 cell it falls below 1.
