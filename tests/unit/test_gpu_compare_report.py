@@ -235,3 +235,27 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     targets = ingest_modal([bundle], destination=destination, base=_head(), dry_run=True)
     assert targets[0].parent.name == "t4-control-1"
     assert not destination.exists()
+
+
+def _readme_headline() -> dict[str, float]:
+    """Read the README status table's "vs compiled HF" column, keyed like Rule A cells."""
+    text = Path("README.md").read_text(encoding="utf-8")
+    block = text.split("<!-- BEGIN GENERATED: status", 1)[1].split("<!-- END GENERATED: status", 1)[
+        0
+    ]
+    cells: dict[str, float] = {}
+    for line in block.splitlines():
+        parts = [part.strip() for part in line.strip().strip("|").split("|")]
+        if len(parts) == 12 and parts[0] in report.DATASETS:
+            cells[f"{parts[0]} {parts[1]}"] = float(parts[4].strip("*"))
+    return cells
+
+
+def test_rule_a_ratios_on_the_reference_run_match_the_readme_headline() -> None:
+    """Every cell has a ratio, and it is the README's "vs compiled HF" cell for 3c43e08."""
+    result = report.rule_a(report.load_run(_REFERENCE))
+    ratios = {name: cell["speedup_vs_compiled_hf_median"] for name, cell in result["cells"].items()}
+    assert len(ratios) == 4
+    assert all(value is not None for value in ratios.values())
+    assert "Measured at git `3c43e08`" in Path("README.md").read_text(encoding="utf-8")
+    assert _readme_headline() == ratios

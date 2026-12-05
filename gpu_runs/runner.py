@@ -16,6 +16,7 @@ snapshot revisions and the Modal task identifiers.
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.metadata
 import json
 import os
@@ -23,6 +24,8 @@ import platform
 import re
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -206,6 +209,11 @@ def _nvidia_smi() -> list[dict[str, str]]:
     ]
 
 
+def _gcc() -> str | None:
+    text = _command(["gcc", "--version"])
+    return text.splitlines()[0] if text else None
+
+
 def _version(package: str) -> str | None:
     try:
         return importlib.metadata.version(package)
@@ -241,7 +249,7 @@ def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]
     Returns
     -------
     dict
-        Label, CPU model, ``nvidia-smi`` rows, versions, snapshots and the
+        Label, CPU model, gcc version, ``nvidia-smi`` rows, versions, snapshots and the
         allowlisted ``MODAL_*`` variables that identify the task. Only
         :data:`MODAL_FIELDS` are read: a container can also hold tokens,
         and this file is committed.
@@ -264,6 +272,7 @@ def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]
         "label": label,
         "cpu_model": _cpu_model(),
         "cpu_count": os.cpu_count(),
+        "gcc": _gcc(),
         "platform": platform.platform(),
         "nvidia_smi": _nvidia_smi(),
         "cuda": cuda,
@@ -277,46 +286,150 @@ def host_environment(label: str, models: tuple[str, ...] = ()) -> dict[str, Any]
     }
 
 
-def smoke_check(models: tuple[str, ...], device: str = "cuda:0") -> dict[str, Any]:
-    """Load each model in fp16, run one forward, and report what happened.
+#: A one-kernel Triton module, written to a file at run time so the runner
+#: itself never imports Triton (it is Linux-only and optional).
+_TRITON_PROBE = """
+import triton
+import triton.language as tl
+
+
+@triton.jit
+def add_one(x_ptr, out_ptr, n, BLOCK: tl.constexpr):
+    offsets = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    mask = offsets < n
+    tl.store(out_ptr + offsets, tl.load(x_ptr + offsets, mask=mask) + 1, mask=mask)
+"""
+
+
+def _run_check(report: dict[str, Any], name: str, check: Callable[[], dict[str, Any]]) -> None:
+    """Run one smoke check; record ``ok``, the seconds and any error, never raise."""
+    started = time.perf_counter()
+    try:
+        result = check()
+    except Exception as exc:  # noqa: BLE001 - every failure is recorded, the next check runs
+        report["checks"][name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    else:
+        report["checks"][name] = {"ok": bool(result.pop("ok", True)), **result}
+    report["checks"][name]["seconds"] = time.perf_counter() - started
+
+
+def _harness_import(repo: Path) -> dict[str, Any]:
+    if str(repo) not in sys.path:
+        sys.path.insert(0, str(repo))
+    module = importlib.import_module("benchmarks.harness")
+    origin = Path(str(module.__file__)).resolve()
+    return {"ok": origin.is_relative_to(repo.resolve()), "file": str(origin)}
+
+
+def _torch_compile(device: str) -> dict[str, Any]:
+    import torch
+
+    def body(x: torch.Tensor) -> torch.Tensor:
+        return torch.sin(x) * 2 + 1
+
+    # The engine's compiled path uses mode "reduce-overhead" (CUDA graphs).
+    compiled = torch.compile(body, mode="reduce-overhead")
+    x = torch.randn(1024, device=device)
+    for _ in range(3):  # graphs are recorded after the warm-up calls
+        out = compiled(x)
+    torch.cuda.synchronize()
+    return {"ok": bool(torch.allclose(out, body(x))), "calls": 3}
+
+
+def _triton_launch(device: str) -> dict[str, Any]:
+    import importlib.util
+    import tempfile
+
+    import torch
+
+    folder = Path(tempfile.mkdtemp(prefix="fs_triton_probe_"))
+    source = folder / "fs_triton_probe.py"
+    source.write_text(_TRITON_PROBE, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("fs_triton_probe", source)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {source}")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    n = 1000
+    x = torch.arange(n, dtype=torch.float32, device=device)
+    out = torch.empty_like(x)
+    probe.add_one[(4,)](x, out, n, BLOCK=256)
+    torch.cuda.synchronize()
+    return {"ok": bool(torch.equal(out, x + 1)), "triton": _version("triton")}
+
+
+def smoke_check(
+    models: tuple[str, ...], repo: Path | None = None, device: str = "cuda:0"
+) -> dict[str, Any]:
+    """Check that the measurement path can start on this machine. Nothing here is a benchmark.
+
+    Checks, each recorded with ``ok``, seconds and any error (a failure does
+    not stop the next check):
+
+    - ``harness_import``: ``import benchmarks.harness`` from ``repo``;
+    - ``torch_compile``: a tiny function under ``torch.compile`` with mode
+      ``"reduce-overhead"`` (Inductor, Triton codegen, the host C compiler and
+      CUDA graphs) matches eager;
+    - ``triton_launch``: one hand-written Triton kernel launch gives x + 1;
+    - ``model:<id>``: each model loads in fp16, one forward, finite logits,
+      parameter count and peak memory.
+
+    The GPU checks run only when CUDA is available.
 
     Parameters
     ----------
     models : tuple of str
         Hub ids to load.
+    repo : Path or None
+        The checkout to import the harness from (skipped when ``None``).
     device : str
         Torch device.
 
     Returns
     -------
     dict
-        Per model: parameter count, whether the forward's logits were all
-        finite, and the peak memory in bytes. Nothing here is a benchmark.
+        ``cuda_available``, ``checks`` and ``ok`` (every check passed and
+        CUDA is available).
     """
+    import torch
+
+    report: dict[str, Any] = {"cuda_available": torch.cuda.is_available(), "checks": {}}
+    if repo is not None:
+        _run_check(report, "harness_import", lambda: _harness_import(repo))
+    if torch.cuda.is_available():
+        _run_check(report, "torch_compile", lambda: _torch_compile(device))
+        _run_check(report, "triton_launch", lambda: _triton_launch(device))
+        for model_id in models:
+            _run_check(
+                report, f"model:{model_id}", functools.partial(_load_model, model_id, device)
+            )
+    report["ok"] = report["cuda_available"] and all(
+        check["ok"] for check in report["checks"].values()
+    )
+    return report
+
+
+def _load_model(model_id: str, device: str) -> dict[str, Any]:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    report: dict[str, Any] = {"cuda_available": torch.cuda.is_available(), "models": {}}
-    if not torch.cuda.is_available():
-        return report
-    for model_id in models:
-        tokenizer = AutoTokenizer.from_pretrained(model_id)
-        # The same keyword the harness uses (benchmarks/harness.py), so the load path matches.
-        loaded: Any = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float16)
-        model = loaded.to(device)
-        ids = tokenizer("def add(a, b):", return_tensors="pt").input_ids.to(device)
-        torch.cuda.reset_peak_memory_stats()
-        with torch.no_grad():
-            logits = model(ids).logits
-        report["models"][model_id] = {
-            "parameters": sum(p.numel() for p in model.parameters()),
-            "dtype": str(next(model.parameters()).dtype),
-            "logits_finite": bool(torch.isfinite(logits).all()),
-            "peak_memory_bytes": int(torch.cuda.max_memory_allocated()),
-        }
-        del model, logits
-        torch.cuda.empty_cache()
-    return report
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    # The same keyword the harness uses (benchmarks/harness.py), so the load path matches.
+    loaded: Any = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float16)
+    model = loaded.to(device)
+    ids = tokenizer("def add(a, b):", return_tensors="pt").input_ids.to(device)
+    torch.cuda.reset_peak_memory_stats()
+    with torch.no_grad():
+        logits = model(ids).logits
+    result = {
+        "ok": bool(torch.isfinite(logits).all()),
+        "parameters": sum(p.numel() for p in model.parameters()),
+        "dtype": str(next(model.parameters()).dtype),
+        "peak_memory_bytes": int(torch.cuda.max_memory_allocated()),
+    }
+    del model, loaded, logits
+    torch.cuda.empty_cache()
+    return result
 
 
 def build(

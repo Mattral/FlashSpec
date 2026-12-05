@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import shutil
 import subprocess
 import zipfile
 from pathlib import Path
@@ -157,3 +158,31 @@ def test_build_attaches_the_environment(tmp_path: Path) -> None:
     assert environment["label"] == "local-test"
     with pytest.raises(ValueError, match="label"):
         runner.build(Path("."), str(config), "Bad/Label", tmp_path / "bad")
+
+
+def test_environment_record_has_the_gcc_version() -> None:
+    """The host compiler is recorded (``None`` only when gcc is absent)."""
+    record = runner.host_environment("t4-control-1")
+    assert "gcc" in record
+    if shutil.which("gcc"):
+        assert record["gcc"]
+
+
+def test_triton_probe_is_valid_python() -> None:
+    """The probe kernel parses; it is launched only on a GPU."""
+    tree = ast.parse(runner._TRITON_PROBE)
+    names = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
+    assert names == ["add_one"]
+
+
+def test_smoke_check_without_cuda_imports_the_harness_and_fails_overall() -> None:
+    """Without CUDA the GPU checks are skipped, the harness import runs, and ok is False."""
+    import torch
+
+    if torch.cuda.is_available():
+        pytest.skip("this test covers the CPU path")
+    result = runner.smoke_check((), Path(".").resolve())
+    assert result["cuda_available"] is False
+    assert set(result["checks"]) == {"harness_import"}
+    assert result["checks"]["harness_import"]["ok"] is True
+    assert result["ok"] is False

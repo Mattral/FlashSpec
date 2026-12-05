@@ -9,7 +9,7 @@ bundle these runs return; nothing here is typed by hand.
 | `modal_app.py` | Modal app: T4 smoke and one labelled measurement per `modal run` |
 | `runner.py` | Plain Python: pinned checkout and guard, environment record, bundle build |
 | `ledger.md` | Cost ledger: one row per run, settled amounts only |
-| `runs/` | One JSON record per run (app ID, function call ID, GPU, times, exit code, zip sha256) |
+| `runs/` | One JSON record per run: written as `started` with the app ID and function call ID before waiting, then rewritten with the outcome |
 
 ## The runs
 
@@ -49,14 +49,29 @@ git switch --detach <merge commit>
 ```
 
 ```bash
-modal run gpu_runs/modal_app.py --action smoke --commit <merge commit>
+modal run --detach gpu_runs/modal_app.py --action smoke --commit <merge commit>
 ```
 
 ```bash
-modal run gpu_runs/modal_app.py --action measure --commit <merge commit> --label t4-control-1
+modal run --detach gpu_runs/modal_app.py --action measure --commit <merge commit> --label t4-control-1
 ```
 
-Then `t4-control-2`, `a100` and `h100`. After each run:
+Always pass `--detach`. With it, the run keeps going if this terminal or its
+connection dies.
+
+The smoke runs on a T4 and measures nothing. Each check is recorded as
+passed or failed, with its error, and a failure doesn't stop the next check.
+It checks that:
+
+- CUDA is visible, and it records the driver version;
+- `benchmarks.harness` imports from the pinned clone;
+- a tiny function runs under `torch.compile(mode="reduce-overhead")`, which
+  needs Inductor, Triton code generation, gcc from `build-essential` and CUDA
+  graphs, and matches eager;
+- one hand-written Triton kernel launches correctly;
+- both models load in fp16 and produce finite logits.
+
+After `t4-control-1`, run `t4-control-2`, `a100` and `h100` the same way. After each run:
 
 ```bash
 python scripts/ingest_modal_bundle.py benchmarks/results/incoming/flashspec_gpu_bundle_<commit>_<label>.zip
@@ -66,13 +81,34 @@ python scripts/ingest_modal_bundle.py benchmarks/results/incoming/flashspec_gpu_
 python scripts/gpu_compare_report.py
 ```
 
+## Recovery when the terminal dies
+
+The container writes each bundle, and the smoke report, to the Modal Volume
+`flashspec-gpu-bundles` under `<full commit>/<label>/` before it returns. A
+run record still marked `started` means the local side never received the
+result. Fetch it from the Volume:
+
+```bash
+modal volume ls flashspec-gpu-bundles <full commit>/<label>
+```
+
+```bash
+modal volume get flashspec-gpu-bundles <full commit>/<label>/<zip name> benchmarks/results/incoming/
+```
+
+Then finish the run record by hand from `modal app list` and the zip, and
+note in the ledger that it was recovered. Volume storage is $0.09/GiB a
+month, with the first TiB free.
+
+## Where results go
+
 Bundles unpack to `benchmarks/results/gpu_modal/<label>/<commit>/`.
 `benchmarks/results/gpu/` and the README's generated T4 tables are left as
 they are.
 
 ## What `diagnostics/modal_env.json` records
 
-The run label, the host CPU model (`lscpu`), the `nvidia-smi` rows (GPU name,
+The run label, the host CPU model (`lscpu`), the gcc version, the `nvidia-smi` rows (GPU name,
 driver, memory, power limit, max SM clock), torch and CUDA availability, and the
 torch, Triton, transformers, flashspec, numpy and pydantic versions. It also
 holds the cached model snapshot revisions and these Modal variables:

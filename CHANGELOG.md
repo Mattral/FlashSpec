@@ -14,7 +14,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a
-  cost ledger (settled amounts only). No measurement yet.
+  cost ledger (settled amounts only). A T4 smoke checks CUDA, the driver,
+  `torch.compile`, a Triton launch, the harness import and both model loads;
+  bundles are also kept on a Modal Volume for recovery. No measurement yet.
 - Configs `qwen_modal_t4_control.yaml`, `qwen_modal_a100.yaml` and
   `qwen_modal_h100.yaml`: the 0.3.0 release config unchanged, with the decision
   rules written in before any run.
