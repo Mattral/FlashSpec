@@ -2,15 +2,15 @@
         paper docker-build docker-test clean
 
 lint:
-	ruff check flashspec benchmarks tests scripts
-	ruff format --check flashspec benchmarks tests scripts
+	ruff check flashspec benchmarks tests scripts gpu_runs
+	ruff format --check flashspec benchmarks tests scripts gpu_runs
 	lint-imports
 
 typecheck:
 	mypy --strict flashspec
 
 format:
-	ruff format flashspec benchmarks tests scripts
+	ruff format flashspec benchmarks tests scripts gpu_runs
 
 test:
 	pytest tests/unit tests/integration -x --cov=flashspec --cov-report=term-missing

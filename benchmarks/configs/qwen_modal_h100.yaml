@@ -1,0 +1,71 @@
+# H100 run: qwen_t4_release_030.yaml on a Modal H100 (gpu="H100!", so
+# Modal does not substitute an H200), label h100. The design-target H100
+# figures in the docs are for Llama-3-8B; this run does not measure them.
+#
+# Run on Modal through gpu_runs/modal_app.py at the merge commit of the PR
+# that added this file. gpu_runs/runner.py refuses a commit whose flashspec/,
+# benchmarks/ (except configs, results and README) or pyproject.toml differ
+# from the 0.3.2 release commit 2fc7f84, so the engine, harness and prompt
+# sets are 0.3.2's. The image pins Python 3.13, torch 2.11.0+cu130 and
+# transformers 5.20.2, the versions the Colab T4 bundles record.
+#
+# The keys below are those of qwen_t4_release_030.yaml, unchanged
+# (tests/unit/test_modal_configs.py checks it): the same pair, fp16, batch 1,
+# prompts, chat template, 128 new tokens, seed, warmups, compile="auto",
+# drafter_strategy="auto" and the same seven methods. Only the file name and
+# these comments differ.
+#
+# Rule A, "faster than compiled HuggingFace on this GPU". Pre-registered
+# before any run; scripts/gpu_compare_report.py applies it to the stored
+# result JSONs, nothing is judged by hand.
+#   Cells: HumanEval and MT-Bench, each greedy and T = 0.7 (4 cells).
+#   In a cell FlashSpec is faster iff flashspec_compiled's stored
+#   speedup_vs_hf_greedy_compiled_median (greedy) or
+#   speedup_vs_hf_sample_compiled_median (T = 0.7) is > 1: the median over
+#   the prompts of the per-prompt ratio, the README headline statistic.
+#   Verdict: "faster than compiled HF on <GPU>" only in 4 of 4 cells;
+#   otherwise "faster in k of 4 cells", each cell listed.
+#   The run is invalid (reported, no verdict) if any of the 20 result files
+#   is missing, flashspec_compiled's compile is not effective or records a
+#   fallback, a compiled HF baseline's compile is not effective, or the
+#   drafter strategy did not resolve to composite-g6-f2.
+#   Greedy token match against compiled HF is reported and does not gate
+#   (as in 0.3.0). No tuning and no rerun after a miss.
+#
+# Cross-GPU comparison, within Modal only. Baseline row: run t4-control-1
+# (qwen_modal_t4_control.yaml). For a100 and h100, per cell and method, the
+# ratio of tokens_per_second_median to the same cell and method in
+# t4-control-1, next to each run's Rule A verdict. This is a description,
+# not a rule; no claim follows from it beyond Rule A per GPU.
+
+model: Qwen/Qwen2.5-1.5B-Instruct
+drafter: Qwen/Qwen2.5-0.5B-Instruct
+device: cuda:0
+dtype: float16
+gamma: 4
+batch_size: 1
+max_new_tokens: 128
+n_warmup: 2
+n_samples: 10
+seed: 0
+chat_template: true
+compile_max_cache_len: 1024
+flashspec_compile: auto
+drafter_strategy: auto
+
+datasets:
+  - mt_bench
+  - humaneval
+
+temperatures:
+  - 0.0
+  - 0.7
+
+methods:
+  - flashspec_ucb
+  - flashspec_compiled
+  - hf_greedy
+  - hf_greedy_compiled
+  - hf_sample
+  - hf_sample_compiled
+  - hf_assisted

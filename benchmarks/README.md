@@ -156,6 +156,16 @@ string contains H100 and the file is not a real measured run.
 
 ---
 
+## GPUs other than the Colab T4 (Modal)
+
+`gpu_runs/README.md` describes the pre-registered runs on Modal (a T4
+control twice, an A100 and an H100) and the rules in their configs.
+`scripts/ingest_modal_bundle.py` unpacks each bundle under
+`benchmarks/results/gpu_modal/<label>/<commit>/`, and
+`scripts/gpu_compare_report.py` applies the rules.
+
+---
+
 ## Hardware and software versions
 
 Record them in the result JSON that the harness writes. Do not copy a
