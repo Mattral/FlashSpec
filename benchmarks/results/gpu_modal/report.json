@@ -948,6 +948,52 @@
         "gpu": "Tesla T4",
         "driver": "620.70.06"
       }
+    },
+    "setup": {
+      "a100": {
+        "n_samples": [
+          10
+        ],
+        "max_new_tokens": [
+          128
+        ],
+        "strategy": [
+          "composite-g6-f2"
+        ]
+      },
+      "h100": {
+        "n_samples": [
+          10
+        ],
+        "max_new_tokens": [
+          128
+        ],
+        "strategy": [
+          "composite-g6-f2"
+        ]
+      },
+      "t4-control-1": {
+        "n_samples": [
+          10
+        ],
+        "max_new_tokens": [
+          128
+        ],
+        "strategy": [
+          "composite-g6-f2"
+        ]
+      },
+      "t4-control-2": {
+        "n_samples": [
+          10
+        ],
+        "max_new_tokens": [
+          128
+        ],
+        "strategy": [
+          "composite-g6-f2"
+        ]
+      }
     }
   }
 }

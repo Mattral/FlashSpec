@@ -75,8 +75,10 @@ Cell = tuple[str, str]
 Docs = dict[tuple[str, str, str], dict[str, Any]]
 
 __all__ = [
+    "HOST_FIELDS",
     "cross_gpu",
     "host",
+    "hosts_distinct",
     "ratio_of_medians",
     "render_summary",
     "evaluate",
@@ -87,6 +89,7 @@ __all__ = [
     "rule_a",
     "rule_b",
     "run_to_run",
+    "setup",
     "spread",
 ]
 
@@ -358,6 +361,49 @@ def ratio_of_medians(docs: Docs) -> dict[str, Any]:
     return cells
 
 
+def setup(docs: Docs) -> dict[str, list[Any]]:
+    """Informational: the run's prompt counts, new-token budgets and resolved strategies."""
+    return {
+        "n_samples": sorted({int(doc["n_samples"]) for doc in docs.values() if "n_samples" in doc}),
+        "max_new_tokens": sorted(
+            {
+                int(doc["decoding"]["max_new_tokens"])
+                for doc in docs.values()
+                if "max_new_tokens" in (doc.get("decoding") or {})
+            }
+        ),
+        "strategy": sorted(
+            {
+                str(doc["drafter_strategy"]["resolved"])
+                for doc in docs.values()
+                if "resolved" in (doc.get("drafter_strategy") or {})
+            }
+        ),
+    }
+
+
+HOST_FIELDS = (
+    "cloud",
+    "region",
+    "cpu_vendor",
+    "cpu_family",
+    "cpu_model_number",
+    "cpu_mhz",
+    "cpu_count",
+)
+
+
+def hosts_distinct(hosts: dict[str, dict[str, Any]], labels: list[str]) -> bool:
+    """Whether every run's recorded host fields differ (a run with no record never matches)."""
+    keys = [tuple(hosts.get(label, {}).get(field) for field in HOST_FIELDS) for label in labels]
+    known = [key for key in keys if any(value is not None for value in key)]
+    return len(known) == len(labels) and len(set(known)) == len(known)
+
+
+def _joined(values: list[Any]) -> str:
+    return " or ".join(str(value) for value in values) if values else "an unrecorded number of"
+
+
 def evaluate(modal_root: Path = MODAL_ROOT, colab_root: Path = COLAB_ROOT) -> dict[str, Any]:
     """Every rule over every ingested run; runs not ingested yet are listed as pending."""
     folders = _run_folders(modal_root)
@@ -389,6 +435,7 @@ def evaluate(modal_root: Path = MODAL_ROOT, colab_root: Path = COLAB_ROOT) -> di
                 if label in runs and INFO_BASELINE in runs
             },
             "hosts": {label: host(folder) for label, folder in folders.items()},
+            "setup": {label: setup(docs) for label, docs in runs.items()},
         },
     }
     return report
@@ -533,13 +580,35 @@ def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None)
         return "No Modal run has been ingested yet.\n"
     commits = sorted({str(hosts.get(label, {}).get("commit")) for label in labels})
     s_value = report["spread"]["S"]
+    setups = info.get("setup") or {}
+    prompts = _joined(
+        sorted({n for label in labels for n in setups.get(label, {}).get("n_samples", [])})
+    )
+    new_tokens = _joined(
+        sorted({n for label in labels for n in setups.get(label, {}).get("max_new_tokens", [])})
+    )
+    strategies = sorted({x for label in labels for x in setups.get(label, {}).get("strategy", [])})
+    strategy = ", ".join(f"`{x}`" for x in strategies) if strategies else "an unrecorded strategy"
+    n_runs = {
+        gpu: sum(1 for label in labels if report["rule_a"][label]["gpu"] == gpu)
+        for gpu in sorted({str(report["rule_a"][label]["gpu"]) for label in labels})
+    }
+    per_gpu = "; ".join(
+        f"{count} run{'s' if count > 1 else ''} on {gpu}" for gpu, count in n_runs.items()
+    )
+    distinct = hosts_distinct(hosts, labels)
     lines = [
         "Measured on Modal at git "
         + ", ".join(f"`{commit}`" for commit in commits)
         + " (engine, harness and prompt sets byte-identical to 0.3.2) with the 0.3.0 "
-        "release config unchanged: the same pair, fp16, batch 1, `composite-g6-f2`, 10 "
-        "prompts per set, 128 new tokens. One run per GPU, two on the T4, and each run "
-        "landed on a different host. Modal's sandbox masks the CPU model name, so the host "
+        f"release config unchanged: the same pair, fp16, batch 1, {strategy}, {prompts} "
+        f"prompts per set, {new_tokens} new tokens. Runs: {per_gpu}; "
+        + (
+            "each run landed on a different host. "
+            if distinct
+            else "the recorded host fields do not differ for every run. "
+        )
+        + "Modal's sandbox masks the CPU model name, so the host "
         "column gives the vendor, family and model numbers and the clock it reported. "
         f"Values are rounded to {SIG} significant figures; "
         f"[report.json]({_BLOB}/benchmarks/results/gpu_modal/report.json) holds them in full, "
@@ -722,18 +791,16 @@ def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None)
                 spans.append(_span(values) + "×")
             lines.append(f"| {label} | {cross[label]['gpu']} | " + " | ".join(spans) + " |")
         lines.append("")
-    n_runs = {
-        gpu: sum(1 for label in labels if report["rule_a"][label]["gpu"] == gpu)
-        for gpu in sorted({str(report["rule_a"][label]["gpu"]) for label in labels})
-    }
     lines += [
-        "Caveats: "
-        + "; ".join(
-            f"{count} run{'s' if count > 1 else ''} on {gpu}" for gpu, count in n_runs.items()
+        f"Caveats: {per_gpu}; {prompts} prompts per set; "
+        + (
+            "every run on a different host with the CPU model masked"
+            if distinct
+            else "hosts not shown to differ for every run, CPU model masked"
         )
-        + "; 10 prompts per set; every run on a different host with the CPU model masked; one "
-        "model pair at batch 1. These rows do not show that FlashSpec is faster than compiled "
-        "HuggingFace on any of these GPUs in general, and the Llama-3-8B H100 figures elsewhere "
+        + "; one model pair at batch 1. These rows do not show that FlashSpec is faster "
+        "than compiled HuggingFace on any of these GPUs in general, and the Llama-3-8B H100 "
+        "figures elsewhere "
         "in the docs remain design targets.",
     ]
     return "\n".join(lines) + "\n"

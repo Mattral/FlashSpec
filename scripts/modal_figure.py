@@ -32,6 +32,7 @@ from typing import Any
 from scripts.gpu_compare_report import (
     COLAB_REFERENCE,
     COLAB_ROOT,
+    HOST_FIELDS,
     MODAL_ROOT,
     _cell_name,
     _cells,
@@ -40,6 +41,7 @@ from scripts.gpu_compare_report import (
     _run_folders,
     evaluate,
     host,
+    hosts_distinct,
     load_run,
     ratio_of_medians,
 )
@@ -61,9 +63,10 @@ FIGURE = Path("docs/images/modal_gpus.png")
 RAW_URL = f"https://raw.githubusercontent.com/Mattral/FlashSpec/main/{FIGURE.as_posix()}"
 DIGEST_KEY = "flashspec-figure-data-sha256"
 
-#: Run colours: the reference categorical palette's slots 1-5, in fixed order,
-#: one per run in plot order (Colab T4, then the Modal runs as ingested).
-_COLOURS = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac")
+#: Run colours, one per run in plot order (Colab T4, t4-control-1, t4-control-2,
+#: a100, h100): the reference categorical palette's slots 1, 2, 3, 7 and 5. Slot 4
+#: (yellow) sat too close to t4-control-1's orange, so the A100 takes violet.
+_COLOURS = ("#257de0", "#f47230", "#00b894", "#6a4ce2", "#ee7fac")
 _MODAL_ORDER = ("t4-control-1", "t4-control-2", "a100", "h100")
 _CELL_LABELS = {
     "humaneval greedy": "HumanEval\ngreedy",
@@ -114,20 +117,21 @@ def figure_data(modal_root: Path = MODAL_ROOT, colab_root: Path = COLAB_ROOT) ->
                 "n_samples": _samples(docs),
                 "host": None
                 if host_record is None
-                else [host_record.get(key) for key in ("cloud", "region", "cpu_mhz", "cpu_count")],
+                else [host_record.get(key) for key in HOST_FIELDS],
                 "cells": cells,
             }
         )
-    modal_hosts = [tuple(run["host"]) for run in runs if run["source"] == "modal"]
-    rule_b = evaluate(modal_root, colab_root).get("rule_b") or {}
+    modal_labels = [str(run["label"]) for run in runs if run["source"] == "modal"]
+    report = evaluate(modal_root, colab_root)
+    rule_b = report.get("rule_b") or {}
     return {
         "rule_b_failed": sorted(
             label for label, result in rule_b.items() if not result["consistent"]
         ),
         "runs": runs,
         "n_samples": sorted({n for run in runs for n in run["n_samples"]}),
-        "modal_runs": len(modal_hosts),
-        "modal_hosts_distinct": len(set(modal_hosts)) == len(modal_hosts),
+        "modal_runs": len(modal_labels),
+        "modal_hosts_distinct": hosts_distinct(report["informational"]["hosts"], modal_labels),
         "modal_commits": sorted(
             {c for run in runs if run["source"] == "modal" for c in run["commits"]}
         ),
@@ -242,7 +246,13 @@ def render(data: dict[str, Any], out: Path = FIGURE) -> None:
     left.set_ylabel("compiled FlashSpec / compiled HF generate", color=_TEXT_2, fontsize=9)
     left.set_title("Speedup over compiled HF generate", color=_TEXT, fontsize=10.5, loc="left")
     right.set_ylabel("tokens per second (median)", color=_TEXT_2, fontsize=9)
-    right.set_title("Compiled FlashSpec throughput", color=_TEXT, fontsize=10.5, loc="left")
+    right.set_title(
+        "Compiled FlashSpec throughput"
+        + (" (each on a different host)" if data["modal_hosts_distinct"] else ""),
+        color=_TEXT,
+        fontsize=10.5,
+        loc="left",
+    )
 
     run_handles = [
         Line2D([], [], marker="s", linestyle="", markersize=8, markerfacecolor=c,

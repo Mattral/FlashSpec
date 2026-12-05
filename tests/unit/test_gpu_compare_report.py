@@ -413,3 +413,45 @@ def test_png_text_reads_text_chunks_and_rejects_other_files(tmp_path: Path) -> N
     other.write_text("not a png", encoding="utf-8")
     with pytest.raises(ValueError, match="not a PNG"):
         modal_figure.png_text(other)
+
+
+def test_summary_intro_and_caveats_follow_the_data() -> None:
+    """Prompt count, new tokens, runs per GPU and host distinctness come from the stored runs."""
+    import copy
+
+    fresh = json.loads(json.dumps(report.evaluate()))
+    text = report.render_summary(fresh)
+    setups = fresh["informational"]["setup"]
+    assert {n for s in setups.values() for n in s["n_samples"]} == {10}
+    assert "10 prompts per set, 128 new tokens" in text
+    assert "2 runs on Tesla T4" in text and "each run landed on a different host" in text
+    assert "every run on a different host" in text
+
+    changed = copy.deepcopy(fresh)
+    for label in changed["informational"]["setup"]:
+        changed["informational"]["setup"][label]["n_samples"] = [7]
+        changed["informational"]["setup"][label]["max_new_tokens"] = [64]
+        changed["informational"]["setup"][label]["strategy"] = ["model-g4"]
+    hosts = changed["informational"]["hosts"]
+    hosts["t4-control-2"] = dict(hosts["t4-control-1"])
+    del changed["rule_a"]["t4-control-2"]
+    text = report.render_summary(changed)
+    assert "7 prompts per set, 64 new tokens" in text and "`model-g4`" in text
+    assert "10 prompts" not in text and "128 new tokens" not in text
+    assert "1 run on Tesla T4" in text and "2 runs on Tesla T4" not in text
+    assert "each run landed on a different host" in text  # the duplicate host's run was dropped
+
+    changed["rule_a"]["t4-control-2"] = fresh["rule_a"]["t4-control-2"]
+    text = report.render_summary(changed)
+    assert "each run landed on a different host" not in text
+    assert "every run on a different host" not in text
+    assert "do not differ for every run" in text
+
+
+def test_hosts_distinct_needs_a_record_for_every_run() -> None:
+    """A run with no host record, or two runs with the same fields, are not distinct hosts."""
+    a = dict.fromkeys(report.HOST_FIELDS, "x")
+    b = {**a, "region": "y"}
+    assert report.hosts_distinct({"p": a, "q": b}, ["p", "q"])
+    assert not report.hosts_distinct({"p": a, "q": dict(a)}, ["p", "q"])
+    assert not report.hosts_distinct({"p": a}, ["p", "q"])
