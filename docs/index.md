@@ -14,7 +14,7 @@ are experimental and not on the generation critical path.
 ## Navigation
 
 - **[Install](install.md)** — every install route, platform notes, requirements
-- **[Examples](examples.md)** — a CPU example with `load_drafters`; the README has the quickstart and recipes
+- **[Examples](examples.md)** — a CPU example with `load_drafters`, your own drafter, and the server's container image; the README has the quickstart and recipes
 - **[Architecture](architecture.md)** — system design, sequence diagram, correctness guarantee
 - **[Kernels](kernels.md)** — experimental Triton kernels (not called by the engine): tiling, SRAM analysis, H100 roofline arithmetic (not a profile)
 - **[Bandit](bandit.md)** — experimental UCB1/Thompson selector, regret bound, windowed statistics

@@ -73,3 +73,22 @@ Each cell: ratio of median tok/s (compiled FlashSpec over compiled HF); `!` mark
 - h100: {"commit": "ed20144", "bundle_seconds": 728.19907295, "cloud": "CLOUD_PROVIDER_UNSPECIFIED", "region": "eu-south", "cpu_model": null, "cpu_vendor": "GenuineIntel", "cpu_family": "6", "cpu_model_number": "143", "cpu_mhz": "2995.174", "cpu_count": 18, "gpu": "NVIDIA H100 80GB HBM3", "driver": "620.70.06"}
 - t4-control-1: {"commit": "ed20144", "bundle_seconds": 1582.104713986, "cloud": "CLOUD_PROVIDER_GCP", "region": "ap-southeast", "cpu_model": null, "cpu_vendor": "GenuineIntel", "cpu_family": "6", "cpu_model_number": "85", "cpu_mhz": "2000.174", "cpu_count": 14, "gpu": "Tesla T4", "driver": "620.70.06"}
 - t4-control-2: {"commit": "ed20144", "bundle_seconds": 1303.848848357, "cloud": "CLOUD_PROVIDER_AWS", "region": "us-west", "cpu_model": null, "cpu_vendor": "GenuineIntel", "cpu_family": "6", "cpu_model_number": "85", "cpu_mhz": "3126.941", "cpu_count": 18, "gpu": "Tesla T4", "driver": "620.70.06"}
+
+## Summary (rounded to 3 significant figures)
+
+**Rule B failed** for 2 of 2 Modal T4 runs. Rule B asked whether a Modal T4 reproduces the Colab 0.3.0 run (`3c43e08`) within S = 4.97%, the largest compiled-HF difference between earlier Colab T4 sessions. Median throughput differed from `3c43e08` by 4.47–10.2% for compiled FlashSpec and 4.03–9.57% for compiled HF (relative difference, |x − y| / min(x, y)); 11 of 16 values exceed S.
+
+The two Modal T4 runs differed from each other in median throughput by up to 15.5%: t4-control-1 (GCP, ap-southeast; GenuineIntel family 6 model 85, 2000 MHz, 14 CPUs) and t4-control-2 (AWS, us-west; GenuineIntel family 6 model 85, 3127 MHz, 18 CPUs). Their Rule A ratios differed by at most 5.41%, and 200 of 200 prompt outputs were identical between them.
+
+What that means: the Modal T4 numbers are not interchangeable with the Colab T4 tables in the README, and on Modal the host varies more from run to run than the Colab sessions did. GPUs are compared only within Modal, and each comparison is of a container (GPU and host CPU together), not of the GPU alone.
+
+Output identity with `3c43e08` over both Modal T4 runs: greedy 200/200 prompts for every method, FlashSpec at T = 0.7 80/80, HuggingFace at T = 0.7 0/120. The cause of the HuggingFace sampled difference is not identified: the harness code is unchanged between `3c43e08` and the measured commit, and the prompts, generation settings and method order recorded in the JSONs are the same.
+
+Median throughput over the Modal T4, as ranges across the four cells and both T4 runs as baseline (`t4-control-1` is the pre-registered one, `t4-control-2` is shown because the hosts differed). Each ratio compares one container with another, so at batch 1 it is partly a host-CPU comparison.
+
+| run | GPU | compiled FlashSpec | compiled HF | eager HF |
+|---|---|---|---|---|
+| a100 | NVIDIA A100-SXM4-40GB | 2.23–2.69× | 2.58–3.00× | 1.52–1.86× |
+| h100 | NVIDIA H100 80GB HBM3 | 3.40–4.61× | 4.93–5.76× | 2.45–3.02× |
+
+Caveats: 2 runs on Tesla T4, 1 run on NVIDIA A100-SXM4-40GB and 1 run on NVIDIA H100 80GB HBM3; 10 prompts per set; every run on a different host with the CPU model masked; one model pair at batch 1. These rows do not show that FlashSpec is faster than compiled HuggingFace on any of these GPUs in general, and the Llama-3-8B H100 figures elsewhere in the docs remain design targets.

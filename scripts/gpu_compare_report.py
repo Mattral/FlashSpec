@@ -522,7 +522,8 @@ def render(report: dict[str, Any]) -> str:
             lines.append(f"- {label}: " + json.dumps(row))
     if report["pending"]:
         lines += ["", "Pending (not ingested): " + ", ".join(report["pending"])]
-    return "\n".join(lines) + "\n"
+    notes = reader_notes(report)
+    return "\n".join(lines) + "\n" + ("\n" + notes if notes else "")
 
 
 def _g(value: float | None) -> str:
@@ -566,63 +567,102 @@ def _sum_identity(rows: list[list[int] | None]) -> tuple[int, int]:
     return sum(row[0] for row in present), sum(row[1] for row in present)
 
 
-def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None) -> str:
-    """README block: the report's numbers at :data:`SIG` significant figures, with caveats.
-
-    ``figure`` is :func:`scripts.modal_figure.figure_data`; when given, the block
-    references the figure and carries its generated caption.
-    """
+def _context(report: dict[str, Any]) -> dict[str, Any] | None:
+    """Values the README block and the report's reader notes share, all from the report."""
     info = report.get("informational") or {}
     hosts = info.get("hosts") or {}
-    of_medians = info.get("ratio_of_medians") or {}
     labels = [label for label in (*CONTROLS, *OTHERS) if label in report["rule_a"]]
     if not labels:
-        return "No Modal run has been ingested yet.\n"
-    commits = sorted({str(hosts.get(label, {}).get("commit")) for label in labels})
-    s_value = report["spread"]["S"]
+        return None
     setups = info.get("setup") or {}
-    prompts = _joined(
-        sorted({n for label in labels for n in setups.get(label, {}).get("n_samples", [])})
-    )
-    new_tokens = _joined(
-        sorted({n for label in labels for n in setups.get(label, {}).get("max_new_tokens", [])})
-    )
-    strategies = sorted({x for label in labels for x in setups.get(label, {}).get("strategy", [])})
-    strategy = ", ".join(f"`{x}`" for x in strategies) if strategies else "an unrecorded strategy"
+
+    def _union(key: str) -> list[Any]:
+        return sorted({x for label in labels for x in setups.get(label, {}).get(key, [])})
+
     n_runs = {
         gpu: sum(1 for label in labels if report["rule_a"][label]["gpu"] == gpu)
-        for gpu in sorted({str(report["rule_a"][label]["gpu"]) for label in labels})
-    }
-    per_gpu = "; ".join(
-        f"{count} run{'s' if count > 1 else ''} on {gpu}" for gpu, count in n_runs.items()
-    )
-    distinct = hosts_distinct(hosts, labels)
-    lines = [
-        "Measured on Modal at git "
-        + ", ".join(f"`{commit}`" for commit in commits)
-        + " (engine, harness and prompt sets byte-identical to 0.3.2) with the 0.3.0 "
-        f"release config unchanged: the same pair, fp16, batch 1, {strategy}, {prompts} "
-        f"prompts per set, {new_tokens} new tokens. Runs: {per_gpu}; "
-        + (
-            "each run landed on a different host. "
-            if distinct
-            else "the recorded host fields do not differ for every run. "
+        for gpu in sorted(
+            {str(report["rule_a"][label]["gpu"]) for label in labels},
+            key=lambda gpu: (-sum(1 for x in labels if report["rule_a"][x]["gpu"] == gpu), gpu),
         )
-        + "Modal's sandbox masks the CPU model name, so the host "
-        "column gives the vendor, family and model numbers and the clock it reported. "
-        f"Values are rounded to {SIG} significant figures; "
-        f"[report.json]({_BLOB}/benchmarks/results/gpu_modal/report.json) holds them in full, "
-        "and the decision rules are in "
-        f"[qwen_modal_t4_control.yaml]({_BLOB}/benchmarks/configs/qwen_modal_t4_control.yaml).",
+    }
+    parts = [f"{count} run{'s' if count > 1 else ''} on {gpu}" for gpu, count in n_runs.items()]
+    per_gpu = (", ".join(parts[:-1]) + " and " + parts[-1]) if len(parts) > 1 else parts[0]
+    return {
+        "info": info,
+        "hosts": hosts,
+        "labels": labels,
+        "commits": sorted({str(hosts.get(label, {}).get("commit")) for label in labels}),
+        "prompts": _joined(_union("n_samples")),
+        "new_tokens": _joined(_union("max_new_tokens")),
+        "strategies": _union("strategy"),
+        "per_gpu": per_gpu,
+        "distinct": hosts_distinct(hosts, labels),
+        "s_value": report["spread"]["S"],
+    }
+
+
+def _cloud_region(row: dict[str, Any]) -> str:
+    cloud = str(row.get("cloud") or "").removeprefix("CLOUD_PROVIDER_")
+    cloud = "not reported" if cloud in ("", "UNSPECIFIED") else cloud
+    return f"{cloud}, {row.get('region') or 'region not reported'}"
+
+
+def _cpu_family(row: dict[str, Any]) -> str:
+    return (
+        f"{row.get('cpu_vendor') or '?'} family {row.get('cpu_family') or '?'} "
+        f"model {row.get('cpu_model_number') or '?'}, {row.get('cpu_count') or '?'} CPUs"
+    )
+
+
+def _mhz(row: dict[str, Any]) -> str:
+    mhz = row.get("cpu_mhz")
+    if mhz is None:
+        return "not reported"
+    try:
+        return f"{float(str(mhz)):.0f}"
+    except ValueError:
+        return str(mhz)
+
+
+def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None) -> str:
+    """README block: a short lead, the Rule A table, hosts, Rule B and the figure.
+
+    Every number is the report's, at :data:`SIG` significant figures. The rest
+    (Rule B per cell, run-to-run, output identity, cross-GPU ratios) is in
+    ``report.md``, which the block links. ``figure`` is
+    :func:`scripts.modal_figure.figure_data`; when given, the block shows the
+    figure with its generated caption.
+    """
+    ctx = _context(report)
+    if ctx is None:
+        return "No Modal run has been ingested yet.\n"
+    info, hosts, labels = ctx["info"], ctx["hosts"], ctx["labels"]
+    of_medians = info.get("ratio_of_medians") or {}
+    strategy = (
+        ", ".join(f"`{x}`" for x in ctx["strategies"])
+        if ctx["strategies"]
+        else "an unrecorded strategy"
+    )
+    hosts_clause = (
+        "each landed on a different host"
+        if ctx["distinct"]
+        else "the recorded host fields do not differ for every run"
+    )
+    lines = [
+        "The 0.3.0 release config ran unchanged on Modal at git "
+        + ", ".join(f"`{commit}`" for commit in ctx["commits"])
+        + f": {ctx['per_gpu']}, with the decision rules written into "
+        f"[the configs]({_BLOB}/benchmarks/configs/qwen_modal_t4_control.yaml) before any run. "
+        f"Each is a single run of {ctx['prompts']} prompts per set ({ctx['new_tokens']} new "
+        f"tokens, {strategy}), and {hosts_clause}, so none is a general result for its GPU, and "
+        "at batch 1 a difference between GPUs is also a difference between hosts. Each cell is "
+        "the median of per-prompt speedups of compiled FlashSpec over compiled HuggingFace "
+        "`generate` (Rule A), with the ratio of median "
+        f"throughputs in brackets, rounded to {SIG} significant figures.",
         "",
-        "Compiled FlashSpec against compiled HuggingFace `generate`, per cell: the "
-        "pre-registered statistic (median of per-prompt ratios, Rule A), then in brackets "
-        "the ratio of median throughputs (informational).",
-        "",
-        "| run | GPU | host | Rule A cells above 1 | "
-        + " | ".join(_cell_name(cell) for cell in _cells())
-        + " |",
-        "|" + "---|" * (4 + len(_cells())),
+        "| run (GPU) | " + " | ".join(_cell_name(cell) for cell in _cells()) + " |",
+        "|" + "---|" * (1 + len(_cells())),
     ]
     disagreements = []
     for label in labels:
@@ -636,32 +676,93 @@ def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None)
                 f"({_g(row.get('ratio_of_medians'))})"
             )
             if row.get("disagree"):
-                disagreements.append((label, result["gpu"], name, row))
-        validity = (
-            f"{result['faster_cells']} of {len(result['cells'])}"
-            if result["valid"]
-            else "invalid run"
-        )
-        lines.append(
-            f"| {label} | {result['gpu']} | {_host_text(hosts.get(label) or {})} | {validity} | "
-            + " | ".join(cells)
-            + " |"
-        )
-    lines.append("")
-    for label, gpu, name, row in disagreements:
-        lines.append(
-            f"In {label} ({gpu}), {name}, the two statistics disagree: the median of per-prompt "
-            f"ratios is {_g(row['median_of_ratios'])}, but the median throughputs are "
+                disagreements.append((label, name, row))
+        invalid = "" if result["valid"] else ", invalid run"
+        lines.append(f"| {label} ({result['gpu']}{invalid}) | " + " | ".join(cells) + " |")
+    lines += [
+        "",
+        "Hosts (the sandbox masks the CPU model name):",
+        "",
+        "| run | cloud and region | CPU family | MHz |",
+        "|---|---|---|---|",
+        *(
+            f"| {label} | {_cloud_region(hosts.get(label) or {})} | "
+            f"{_cpu_family(hosts.get(label) or {})} | {_mhz(hosts.get(label) or {})} |"
+            for label in labels
+        ),
+        "",
+    ]
+    for label, name, row in disagreements:
+        lines += [
+            f"In {label}, {name}, the two statistics disagree: the median of per-prompt ratios "
+            f"is {_g(row['median_of_ratios'])}, but the median throughputs are "
             f"{_g(row['flashspec_compiled_tps_median'])} tok/s for compiled FlashSpec and "
             f"{_g(row['compiled_hf_tps_median'])} tok/s for compiled HF (ratio "
-            f"{_g(row['ratio_of_medians'])}). Rule A counts the cell as above 1, but the two "
-            "statistics point in different directions, so this cell is not evidence either way."
-        )
+            f"{_g(row['ratio_of_medians'])}), so that cell is not evidence either way.",
+            "",
+        ]
+    rule_b = report.get("rule_b") or {}
+    if rule_b:
+        failed = [label for label, result in rule_b.items() if not result["consistent"]]
+        values = _rule_b_values(rule_b)
+        above = sum(1 for value in values if value > ctx["s_value"])
+        if failed:
+            lines.append(
+                f"**Rule B failed**: {len(failed)} of {len(rule_b)} Modal T4 runs did not "
+                f"reproduce the Colab run (`{COLAB_REFERENCE}`) within S = {_pct(ctx['s_value'])}, "
+                f"the largest compiled-HF difference between earlier Colab T4 sessions ({above} of "
+                f"{len(values)} median-throughput differences exceed it). So the Modal rows are "
+                "not comparable with the Colab T4 table above, and GPUs are compared only within "
+                "Modal."
+            )
+        else:
+            lines.append(
+                f"Rule B held: every Modal T4 run reproduced the Colab run (`{COLAB_REFERENCE}`) "
+                f"within S = {_pct(ctx['s_value'])}, the largest compiled-HF difference between "
+                "earlier Colab T4 sessions. The Modal T4 rows can be read next to the Colab T4 "
+                "table above."
+            )
         lines.append("")
     if figure is not None:
         from scripts.modal_figure import markdown
 
         lines.append(markdown(figure))
+    lines.append(
+        "Everything else (Rule B per cell, run-to-run spread, output identity with the Colab "
+        "run, cross-GPU throughput ratios, full-precision values) is in "
+        f"[report.md]({_BLOB}/benchmarks/results/gpu_modal/report.md)."
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _rule_b_values(rule_b: dict[str, Any]) -> list[float]:
+    """Every relative median-throughput difference Rule B compared with S."""
+    return [
+        value
+        for result in rule_b.values()
+        for row in result["cells"].values()
+        for key, value in row.items()
+        if key in ("rel_flashspec_compiled", "rel_hf_greedy_compiled", "rel_hf_sample_compiled")
+        and value is not None
+    ]
+
+
+def reader_notes(report: dict[str, Any]) -> str:
+    """Plain-language notes for ``report.md``: what the README block leaves out."""
+    ctx = _context(report)
+    if ctx is None:
+        return ""
+    info, hosts = ctx["info"], ctx["hosts"]
+    s_value, per_gpu, prompts, distinct = (
+        ctx["s_value"],
+        ctx["per_gpu"],
+        ctx["prompts"],
+        ctx["distinct"],
+    )
+    lines: list[str] = [
+        "## Summary (rounded to " + str(SIG) + " significant figures)",
+        "",
+    ]
     rule_b = report.get("rule_b") or {}
     if rule_b:
         failed = [label for label, result in rule_b.items() if not result["consistent"]]
@@ -719,8 +820,8 @@ def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None)
             lines.append("")
         lines.append(
             "What that means: the Modal T4 numbers are not interchangeable with the Colab T4 "
-            "tables above, and on Modal the host varies more from run to run than the Colab "
-            "sessions did. GPUs are compared only within Modal, and each comparison is of a "
+            "tables in the README, and on Modal the host varies more from run to run than the "
+            "Colab sessions did. GPUs are compared only within Modal, and each comparison is of a "
             "container (GPU and host CPU together), not of the GPU alone."
         )
         lines.append("")
@@ -800,8 +901,7 @@ def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None)
         )
         + "; one model pair at batch 1. These rows do not show that FlashSpec is faster "
         "than compiled HuggingFace on any of these GPUs in general, and the Llama-3-8B H100 "
-        "figures elsewhere "
-        "in the docs remain design targets.",
+        "figures elsewhere in the docs remain design targets.",
     ]
     return "\n".join(lines) + "\n"
 

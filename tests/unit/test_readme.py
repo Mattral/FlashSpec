@@ -34,14 +34,25 @@ import torch
 import transformers
 from transformers import LlamaConfig, LlamaForCausalLM
 
-from scripts.ingest_gpu_bundle import BEGIN, END, STATUS_BEGIN, STATUS_END
+from scripts.ingest_gpu_bundle import (
+    BEGIN,
+    DETAIL_BEGIN,
+    DETAIL_END,
+    END,
+    STATUS_BEGIN,
+    STATUS_END,
+    round_sig,
+)
 from scripts.readme_api import BEGIN as API_BEGIN
 from scripts.readme_api import END as API_END
+from scripts.readme_api import SERVER_BEGIN, SERVER_END, render_server
 from scripts.readme_api import render as render_api
 
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
 EXAMPLES = ROOT / "docs" / "examples.md"
+BENCHMARKS = ROOT / "docs" / "benchmarks.md"
+API_DOCS = ROOT / "docs" / "api" / "index.md"
 LLMS = ROOT / "llms.txt"
 REPO = "https://github.com/Mattral/FlashSpec"
 _VOCAB = 128
@@ -136,8 +147,8 @@ def test_readme_python_blocks_run_on_cpu(tiny_hub: list[str]) -> None:
     namespace, printed = _run(README)
     assert set(tiny_hub) == {"Qwen/Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-0.5B-Instruct"}
     assert "tok/s, acceptance" in printed
-    # The last recipe's engine ran and produced every token.
-    assert namespace["result"].n_tokens_generated == 32
+    # The sampling recipe's engine ran and produced every token.
+    assert namespace["result"].n_tokens_generated == 64
     # The drafter recipe built the composite strategy's arm and a lookup-only engine.
     assert "label='composite-g6-f2', fallback=0, fallback_gamma=2" in printed
     assert namespace["lookup"].arms[0].fallback is None
@@ -148,7 +159,9 @@ def test_examples_page_runs_on_cpu(tiny_hub: list[str]) -> None:
     """docs/examples.md, on tiny models."""
     namespace, _printed = _run(EXAMPLES)
     assert set(tiny_hub) == {"Felladrin/Llama-160M-Chat-v1", "TinyLlama/TinyLlama-1.1B-Chat-v1.0"}
-    assert namespace["result"].n_tokens_generated == 16
+    # The custom-drafter section ran last and produced every token.
+    assert namespace["result"].n_tokens_generated == 32
+    assert "RepeatLast" in namespace and "own" in namespace
 
 
 @pytest.mark.gpu
@@ -168,12 +181,12 @@ def test_quickstart_is_short() -> None:
 
 
 def test_custom_drafter_recipe_is_lossless(tiny_hub: list[str]) -> None:
-    """RepeatLast (one-hot q) with Algorithm 1: the first token follows the target."""
+    """RepeatLast (one-hot q, examples page) under Algorithm 1: the first token follows p."""
     from flashspec import BanditConfig, FlashSpecConfig, SamplingConfig, SpeculativeEngine
     from flashspec.bandit import UCB1Selector
     from flashspec.engine import TargetModel
 
-    namespace, _ = _run(README)
+    namespace, _ = _run(EXAMPLES)
     drafter_class = namespace["RepeatLast"]
     torch.manual_seed(0)
     config = LlamaConfig(
@@ -226,7 +239,7 @@ def test_server_commands_parse_and_requests_validate() -> None:
     from flashspec.serve.__main__ import build_parser
     from flashspec.serve.app import ChatRequest, CompletionRequest
 
-    commands = _commands(README)
+    commands = _commands(README) + _commands(EXAMPLES)
     serve = [c for c in commands if c[:3] == ["python", "-m", "flashspec.serve"]]
     curls = [c for c in commands if c and c[0] == "curl"]
     assert serve and curls
@@ -294,13 +307,69 @@ def test_readme_has_no_raw_html_and_few_badges() -> None:
     assert 4 <= len(badges) <= 6
 
 
+def _block(path: Path, begin: str, end: str) -> str:
+    text = path.read_text(encoding="utf-8")
+    return text[text.index(begin) + len(begin) : text.index(end)]
+
+
 def test_generated_blocks_are_present_once() -> None:
-    """The ingest's two result blocks and the API block keep their markers."""
+    """Each generated block keeps its markers, once, in the file that holds it."""
+    places = {
+        README: ((STATUS_BEGIN, STATUS_END), (API_BEGIN, API_END)),
+        BENCHMARKS: ((DETAIL_BEGIN, DETAIL_END), (BEGIN, END)),
+        API_DOCS: ((SERVER_BEGIN, SERVER_END),),
+    }
+    for path, pairs in places.items():
+        text = path.read_text(encoding="utf-8")
+        for begin, end in pairs:
+            assert text.count(begin) == 1 and text.count(end) == 1, (path, begin)
+            assert text.index(begin) < text.index(end)
+    readme = README.read_text(encoding="utf-8")
+    assert BEGIN not in readme and DETAIL_BEGIN not in readme
+
+
+def test_result_blocks_match_the_stored_release_bundle() -> None:
+    """README status and the two docs blocks are what the ingest renders from 3c43e08."""
+    from scripts.ingest_gpu_bundle import (
+        _all_documents,
+        _readme_documents,
+        render_readme_status,
+        render_status,
+        render_tables,
+    )
+
+    docs = _readme_documents(_all_documents(ROOT / "benchmarks" / "results" / "gpu"), "3c43e08")
+    assert _block(README, STATUS_BEGIN, STATUS_END) == "\n" + str(render_readme_status(docs))
+    assert _block(BENCHMARKS, DETAIL_BEGIN, DETAIL_END) == "\n" + str(render_status(docs))
+    assert _block(BENCHMARKS, BEGIN, END) == "\n" + render_tables(docs)
+
+
+def _tables(text: str) -> list[list[list[str]]]:
+    text = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+    tables: list[list[list[str]]] = []
+    current: list[list[str]] = []
+    for line in [*text.splitlines(), ""]:
+        if line.startswith("|"):
+            current.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+        elif current:
+            tables.append(current)
+            current = []
+    return tables
+
+
+def test_readme_reads_like_a_page() -> None:
+    """At most 6 columns, short cells, no <details>, and no unrounded number."""
     text = README.read_text(encoding="utf-8")
-    for marker in (BEGIN, END, STATUS_BEGIN, STATUS_END, API_BEGIN, API_END):
-        assert text.count(marker) == 1, marker
-    assert text.index(STATUS_BEGIN) < text.index(STATUS_END)
-    assert text.index(BEGIN) < text.index(END)
+    assert "<details" not in text.lower()
+    for table in _tables(text):
+        assert len(table[0]) <= 6, table[0]
+        for row in table:
+            for cell in row:
+                assert len(cell) <= 100, cell
+    prose = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+    prose = re.sub(r"\]\([^)]*\)|`[^`]*`|<!--.*?-->|10\.5281/\S+", "", prose, flags=re.S)
+    long_numbers = re.findall(r"\d+\.\d{4,}", prose)
+    assert not long_numbers, long_numbers
 
 
 def test_api_block_matches_the_code() -> None:
@@ -308,6 +377,8 @@ def test_api_block_matches_the_code() -> None:
     text = README.read_text(encoding="utf-8")
     block = text[text.index(API_BEGIN) + len(API_BEGIN) : text.index(API_END)]
     assert block == "\n" + render_api(), "run: python scripts/readme_api.py"
+    server = _block(API_DOCS, SERVER_BEGIN, SERVER_END)
+    assert server == "\n" + render_server(), "run: python scripts/readme_api.py"
 
 
 def test_readme_order_follows_the_audiences() -> None:
@@ -363,7 +434,11 @@ def test_serve_extra_covers_the_server_install_line() -> None:
 
 
 def test_throughput_chart_matches_the_status_table() -> None:
-    """The README chart's image exists, and every value it plots is a cell of the status table."""
+    """The chart's image exists, and every value it plots is a cell of a generated table.
+
+    Compiled FlashSpec and compiled HF are in the README status table, rounded;
+    eager HF is in the docs' full-precision table for the same run.
+    """
     from scripts.readme_chart import chart_rows
 
     text = README.read_text(encoding="utf-8")
@@ -375,12 +450,14 @@ def test_throughput_chart_matches_the_status_table() -> None:
     assert (ROOT / "docs" / "images" / f"throughput_{commit}.png").exists()
     status = text[text.index(STATUS_BEGIN) : text.index(STATUS_END)]
     assert f"git `{commit}`" in status
+    detail = _block(BENCHMARKS, DETAIL_BEGIN, DETAIL_END)
     rows = chart_rows(ROOT / "benchmarks" / "results" / "gpu" / commit / "results")
     assert len(rows) == 4
     for _label, values in rows:
         flashspec, compiled_hf, eager_hf = values
-        for value in (flashspec, compiled_hf, eager_hf):
-            assert f"| {value} |" in status or f" {value} |" in status, value
+        for value in (flashspec, compiled_hf):
+            assert f"| {round_sig(value)} |" in status, value
+        assert f"| {eager_hf} |" in detail, eager_hf
 
 
 _IMAGE = "ghcr.io/mattral/flashspec"
@@ -397,6 +474,7 @@ def test_container_commands_name_this_version_and_parse() -> None:
 
     files = [
         README,
+        EXAMPLES,
         ROOT / "docs" / "install.md",
         ROOT / "deploy" / "docker-compose.yml",
         ROOT / "deploy" / "k8s" / "flashspec-deployment.yaml",
@@ -405,7 +483,7 @@ def test_container_commands_name_this_version_and_parse() -> None:
         tags = re.findall(rf"{re.escape(_IMAGE)}:([\w.\-]+)", path.read_text(encoding="utf-8"))
         assert tags, path
         assert set(tags) == {flashspec.__version__}, (path, tags)
-    runs = [c for c in _commands(README) if c[:2] == ["docker", "run"]]
+    runs = [c for c in _commands(README) + _commands(EXAMPLES) if c[:2] == ["docker", "run"]]
     assert runs
     for command in runs:
         image_at = next(i for i, part in enumerate(command) if part.startswith(_IMAGE))

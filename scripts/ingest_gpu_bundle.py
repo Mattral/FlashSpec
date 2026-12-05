@@ -1,4 +1,4 @@
-"""Validate a GPU results bundle and rebuild the README GPU tables from its JSONs.
+"""Validate a GPU results bundle and rebuild the README and docs GPU tables from its JSONs.
 
 Usage::
 
@@ -27,14 +27,23 @@ only when:
   gpu_count).
 
 Accepted bundles are unpacked to ``benchmarks/results/gpu/<commit>/``.
-The README block between the ``gpu-results`` markers is then regenerated
-from every JSON under ``benchmarks/results/gpu/``, or, with
-``--readme-commit``, from that one bundle's JSONs only (the release
-tables); the other bundles stay on disk as history. Cells are the stored
-values; ``--sig N`` formats them to N significant figures for display,
-and the JSON keeps full precision either way. The one computed cell is
-acceptance: accepted / proposed draft tokens from the stored
-``arm_report`` counts (``n/a`` without them).
+Three blocks are then regenerated from every JSON under
+``benchmarks/results/gpu/``, or, with ``--readme-commit``, from that one
+bundle's JSONs only (the release tables); the other bundles stay on disk
+as history:
+
+- ``README.md``, ``status``: the compact headline table (compiled FlashSpec
+  against compiled HuggingFace), rounded to :data:`README_SIG` significant
+  figures, with the greedy match and the cold start.
+- ``docs/benchmarks.md``, ``status-detail``: the same run with eager and
+  assisted HuggingFace, acceptance and forward cost, at full precision.
+- ``docs/benchmarks.md``, ``gpu-results``: one row per dataset, mode and
+  method, at full precision.
+
+In the docs blocks cells are the stored values; ``--sig N`` formats them to
+N significant figures for display, and the JSON keeps full precision either
+way. The one computed cell is acceptance: accepted / proposed draft tokens
+from the stored ``arm_report`` counts (``n/a`` without them).
 """
 
 from __future__ import annotations
@@ -58,6 +67,9 @@ from scripts.update_benchmark_results import _validate_result_file  # noqa: E402
 INCOMING = Path("benchmarks/results/incoming")
 DESTINATION = Path("benchmarks/results/gpu")
 README = Path("README.md")
+DOCS = Path("docs/benchmarks.md")
+#: Significant figures of every number in the README status block.
+README_SIG = 3
 BEGIN = "<!-- BEGIN GENERATED: gpu-results (scripts/ingest_gpu_bundle.py) -->"
 END = "<!-- END GENERATED: gpu-results -->"
 STATUS_BEGIN = "<!-- BEGIN GENERATED: status (scripts/ingest_gpu_bundle.py) -->"
@@ -69,6 +81,12 @@ ACCEPTANCE_NOTE = (
     "timed calls, computed from the stored `arm_report` step counts."
 )
 STATUS_END = "<!-- END GENERATED: status -->"
+DETAIL_BEGIN = "<!-- BEGIN GENERATED: status-detail (scripts/ingest_gpu_bundle.py) -->"
+DETAIL_END = "<!-- END GENERATED: status-detail -->"
+#: Where the docs keep the full tables; the README status block links here.
+DOCS_URL = (
+    "https://github.com/Mattral/FlashSpec/blob/main/docs/benchmarks.md#release-run-every-method"
+)
 ALLOWED_HARDWARE = frozenset(
     {"platform", "machine", "python", "torch", "avx2", "gpu", "cuda", "gpu_count"}
 )
@@ -83,7 +101,17 @@ BASELINES = (
     "vanilla_ar",
 )
 
-__all__ = ["BEGIN", "END", "ingest", "main", "render_tables", "validate_bundle"]
+__all__ = [
+    "BEGIN",
+    "END",
+    "ingest",
+    "main",
+    "render_readme_status",
+    "render_status",
+    "render_tables",
+    "round_sig",
+    "validate_bundle",
+]
 
 
 class BundleError(ValueError):
@@ -333,6 +361,23 @@ def _cell(value: object, sig: int | None) -> str:
     return str(value)
 
 
+def round_sig(value: object, sig: int = README_SIG) -> str:
+    """Format ``value`` to ``sig`` significant figures, keeping trailing zeros; None is ``n/a``."""
+    if value is None:
+        return "n/a"
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return str(value)
+    return f"{float(value):#.{sig}g}".rstrip(".")
+
+
+def minutes_seconds(ms: object) -> str:
+    """Format a duration in milliseconds as ``M min S s`` (whole seconds)."""
+    if not isinstance(ms, int | float):
+        return "n/a"
+    minutes, seconds = divmod(round(float(ms) / 1000), 60)
+    return f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
+
+
 def _drafting(doc: dict[str, Any]) -> str:
     """How the FlashSpec rows drafted: ``gamma N``, or the composite strategy.
 
@@ -474,18 +519,13 @@ def render_status(documents: list[dict[str, Any]], *, sig: int | None = None) ->
     """Headline table: compiled FlashSpec vs compiled HF, eager HF and assisted HF.
 
     Built from the newest commit that has ``flashspec_compiled`` results;
-    ``None`` when there is none.
+    ``None`` when there is none. This is the docs' detailed table; the README
+    shows :func:`render_readme_status`.
     """
-    compiled = [doc for doc in documents if doc.get("method") == "flashspec_compiled"]
-    if not compiled:
+    found = _status_docs(documents)
+    if found is None:
         return None
-    commit = max(compiled, key=lambda doc: str(doc.get("timestamp")))["git_commit"]
-    docs = [doc for doc in compiled if doc.get("git_commit") == commit]
-    others = {
-        (doc.get("dataset"), (doc.get("decoding") or {}).get("mode"), doc.get("method")): doc
-        for doc in documents
-        if doc.get("git_commit") == commit
-    }
+    commit, docs, others = found
     first = docs[0]
     hardware = first.get("hardware") or {}
     lines = [
@@ -509,9 +549,7 @@ def render_status(documents: list[dict[str, Any]], *, sig: int | None = None) ->
         "| greedy match vs compiled HF | greedy match vs eager HF |",
         "|" + "---|" * 12,
     ]
-    for doc in sorted(
-        docs, key=lambda d: (str(d.get("dataset")), str((d.get("decoding") or {}).get("mode")))
-    ):
+    for doc in docs:
         decoding = doc.get("decoding") or {}
         mode = decoding.get("mode")
         plain = "hf_greedy" if mode == "greedy" else "hf_sample"
@@ -546,6 +584,96 @@ def render_status(documents: list[dict[str, Any]], *, sig: int | None = None) ->
             + " |"
         )
     lines.extend(_status_notes(docs))
+    return "\n".join(lines) + "\n"
+
+
+def _status_docs(
+    documents: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]], dict[Any, dict[str, Any]]] | None:
+    """Return the newest commit with compiled results, its compiled docs and all its docs."""
+    compiled = [doc for doc in documents if doc.get("method") == "flashspec_compiled"]
+    if not compiled:
+        return None
+    commit = str(max(compiled, key=lambda doc: str(doc.get("timestamp")))["git_commit"])
+    docs = sorted(
+        (doc for doc in compiled if doc.get("git_commit") == commit),
+        key=lambda d: (str(d.get("dataset")), str((d.get("decoding") or {}).get("mode"))),
+    )
+    others = {
+        (doc.get("dataset"), (doc.get("decoding") or {}).get("mode"), doc.get("method")): doc
+        for doc in documents
+        if doc.get("git_commit") == commit
+    }
+    return commit, docs, others
+
+
+def render_readme_status(documents: list[dict[str, Any]]) -> str | None:
+    """README headline: compiled FlashSpec against compiled HF, rounded, six columns.
+
+    Every number is a stored value (or the cold-start milliseconds as minutes
+    and seconds) at :data:`README_SIG` significant figures. ``None`` when no
+    ``flashspec_compiled`` result exists.
+    """
+    found = _status_docs(documents)
+    if found is None:
+        return None
+    commit, docs, others = found
+    first = docs[0]
+    hardware = first.get("hardware") or {}
+    strategy = (first.get("drafter_strategy") or {}).get("resolved")
+    lines = [
+        f"Measured at git `{commit}` on one {hardware.get('gpu')}: `{first.get('model')}` "
+        f"verified by `{first.get('drafter')}`, fp16, batch 1, "
+        + (f"drafter strategy `{strategy}`, " if strategy else "")
+        + f"{first.get('n_samples')} prompts per set, "
+        f"{(first.get('decoding') or {}).get('max_new_tokens')} new tokens. "
+        f"Numbers are rounded to {README_SIG} significant figures.",
+        "",
+        "| dataset | mode | FlashSpec tok/s | compiled HF tok/s | vs compiled HF | greedy match |",
+        "|---|---|---|---|---|---|",
+    ]
+    for doc in docs:
+        decoding = doc.get("decoding") or {}
+        mode = decoding.get("mode")
+        plain = "hf_greedy" if mode == "greedy" else "hf_sample"
+        metrics = doc.get("metrics") or {}
+        baseline = others.get((doc.get("dataset"), mode, f"{plain}_compiled")) or {}
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    str(doc.get("dataset")),
+                    "greedy" if mode == "greedy" else f"T={decoding.get('temperature')}",
+                    round_sig(metrics.get("tokens_per_second_median")),
+                    round_sig((baseline.get("metrics") or {}).get("tokens_per_second_median")),
+                    "**" + round_sig(metrics.get(f"speedup_vs_{plain}_compiled_median")) + "**",
+                    _fraction(doc.get("greedy_token_match_compiled")),
+                ]
+            )
+            + " |"
+        )
+    lines += [
+        "",
+        "**vs compiled HF** is the median of per-prompt speedups over HuggingFace `generate` "
+        "on a static cache compiled the same way (CUDA graphs); above 1 means FlashSpec was "
+        "faster. **Greedy match** counts prompts whose tokens equal compiled HuggingFace's, "
+        "token for token; sampled rows have none to count.",
+    ]
+    cold = [doc for doc in docs if isinstance(doc.get("cold_start"), dict)]
+    if cold:
+        fresh = [doc for doc in cold if doc["cold_start"].get("first_in_process")]
+        record_doc = min(fresh or cold, key=lambda doc: str(doc.get("timestamp")))
+        lines += [
+            "",
+            "Cold start: the first compiled call in this run took "
+            f"{minutes_seconds(record_doc['cold_start'].get('first_call_ms'))} "
+            "(compilation and CUDA-graph capture); the table excludes it.",
+        ]
+    lines += [
+        "",
+        "Eager FlashSpec, eager and assisted HuggingFace, acceptance and forward cost for the "
+        f"same run, at full precision: [docs/benchmarks.md]({DOCS_URL}).",
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -630,19 +758,21 @@ def ingest(
     *,
     destination: Path = DESTINATION,
     readme: Path = README,
+    docs: Path = DOCS,
     dry_run: bool = False,
     allow_partial: bool = False,
     sig: int | None = None,
     readme_commit: str | None = None,
 ) -> str:
-    """Validate ``zips``, unpack the accepted ones, and regenerate the README block.
+    """Validate ``zips``, unpack the accepted ones, and regenerate the README and docs blocks.
 
-    ``readme_commit`` limits the README blocks to that bundle's documents.
+    ``readme_commit`` limits the blocks to that bundle's documents.
 
     Returns
     -------
     str
-        The markdown written into the README block (or that would be, on a dry run).
+        The markdown written into the docs ``gpu-results`` block (or that would be, on a
+        dry run).
 
     Raises
     ------
@@ -667,13 +797,36 @@ def ingest(
                 out.write_bytes(archive.read(name))
         print(f"Accepted {path.name} -> {target}")
     documents = _readme_documents(_all_documents(destination), readme_commit)
+    body = write_blocks(documents, readme=readme, docs=docs, sig=sig)
+    print(f"Regenerated the status block in {readme} and the result blocks in {docs}")
+    return body
+
+
+def write_blocks(
+    documents: list[dict[str, Any]],
+    *,
+    readme: Path = README,
+    docs: Path = DOCS,
+    sig: int | None = None,
+) -> str:
+    """Rewrite the docs ``gpu-results`` and ``status-detail`` blocks and the README ``status``.
+
+    The ``gpu-results`` markers must be in ``docs``; the two status blocks are
+    written where their markers are.
+    """
     body = render_tables(documents, sig=sig)
-    text = _replace_block(readme.read_text(encoding="utf-8"), body)
-    status = render_status(documents, sig=sig)
-    if status is not None and STATUS_BEGIN in text:
-        text = _replace_block(text, status, STATUS_BEGIN, STATUS_END)
-    readme.write_text(text, encoding="utf-8")
-    print(f"Regenerated the gpu-results block in {readme}")
+    text = _replace_block(docs.read_text(encoding="utf-8"), body)
+    detail = render_status(documents, sig=sig)
+    if detail is not None and DETAIL_BEGIN in text:
+        text = _replace_block(text, detail, DETAIL_BEGIN, DETAIL_END)
+    docs.write_text(text, encoding="utf-8")
+    status = render_readme_status(documents)
+    if readme != docs:
+        readme_text = readme.read_text(encoding="utf-8")
+        if status is not None and STATUS_BEGIN in readme_text:
+            readme.write_text(
+                _replace_block(readme_text, status, STATUS_BEGIN, STATUS_END), encoding="utf-8"
+            )
     return body
 
 
