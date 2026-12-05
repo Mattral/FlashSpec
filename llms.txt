@@ -18,8 +18,8 @@ Key facts for calling it correctly:
 - [README: what it is](https://github.com/Mattral/FlashSpec#what-it-is): one paragraph on purpose, measured speed and scope
 - [README: when to use it](https://github.com/Mattral/FlashSpec#when-to-use-it): GPU and batch 1 yes; CPU, batch > 1 and first-call latency not yet
 - [README: install](https://github.com/Mattral/FlashSpec#install): the package and its `gpu`, `serve` and `asm` extras
-- [README: API at a glance](https://github.com/Mattral/FlashSpec#api-at-a-glance): every public class and function with its arguments and defaults, generated from the code
-- [README: results](https://github.com/Mattral/FlashSpec#results): the measured T4 tables
+- [README: API at a glance](https://github.com/Mattral/FlashSpec#api-at-a-glance): the main public objects with one-line descriptions and the defaults that change behaviour, generated from the code (fields and server flags are in the API reference)
+- [README: results](https://github.com/Mattral/FlashSpec#results): the measured Colab T4 table (rounded; full tables in docs/benchmarks.md) and the single-run Modal T4, A100 and H100 results
 - [README: correctness](https://github.com/Mattral/FlashSpec#correctness): lossless sampling, greedy equality, the fp16 tie caveat, and the tests
 - [README: status and limitations](https://github.com/Mattral/FlashSpec#status-and-limitations): measured scope and experimental parts
 - [Installation details](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md): source, Docker, platforms, requirements
@@ -34,7 +34,7 @@ Key facts for calling it correctly:
 ## Examples
 
 - [README: quickstart](https://github.com/Mattral/FlashSpec#quickstart): load a target and a drafter, generate greedily, print the text and tok/s
-- [README: recipes](https://github.com/Mattral/FlashSpec#recipes): choose a drafter (model, prompt lookup, composite), greedy or sampling, compile off, the OpenAI-compatible server, your own drafter
+- [README: recipes](https://github.com/Mattral/FlashSpec#recipes): choose a drafter (model, prompt lookup, composite), greedy or sampling, compile off, the OpenAI-compatible server, and pointers to your own drafter and the container image in docs/examples.md
 - [Examples page](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md): a CPU example with `load_drafters`
 - [Notebooks](https://github.com/Mattral/FlashSpec/tree/main/notebooks): quickstart, bandit regret analysis, kernel profiling, GPU measurement
 

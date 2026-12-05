@@ -238,17 +238,17 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     assert not destination.exists()
 
 
-def _readme_headline() -> dict[str, float]:
-    """Read the README status table's "vs compiled HF" column, keyed like Rule A cells."""
+def _readme_headline() -> dict[str, str]:
+    """Read the README status table's "vs compiled HF" column (rounded), keyed like Rule A."""
     text = Path("README.md").read_text(encoding="utf-8")
     block = text.split("<!-- BEGIN GENERATED: status", 1)[1].split("<!-- END GENERATED: status", 1)[
         0
     ]
-    cells: dict[str, float] = {}
+    cells: dict[str, str] = {}
     for line in block.splitlines():
         parts = [part.strip() for part in line.strip().strip("|").split("|")]
-        if len(parts) == 12 and parts[0] in report.DATASETS:
-            cells[f"{parts[0]} {parts[1]}"] = float(parts[4].strip("*"))
+        if len(parts) == 6 and parts[0] in report.DATASETS:
+            cells[f"{parts[0]} {parts[1]}"] = parts[4].strip("*")
     return cells
 
 
@@ -259,7 +259,7 @@ def test_rule_a_ratios_on_the_reference_run_match_the_readme_headline() -> None:
     assert len(ratios) == 4
     assert all(value is not None for value in ratios.values())
     assert "Measured at git `3c43e08`" in Path("README.md").read_text(encoding="utf-8")
-    assert _readme_headline() == ratios
+    assert _readme_headline() == {name: report._g(value) for name, value in ratios.items()}
 
 
 def test_ratio_of_medians_is_informational_and_outside_rule_a() -> None:
@@ -310,10 +310,12 @@ def test_summary_without_environment_records(tmp_path: Path) -> None:
         _copy_run(modal / label / "abc1234")
     result = report.evaluate(modal, _COLAB)
     text = report.render_summary(result)
-    assert "Rule B held for all 2 Modal T4 runs" in text
-    assert "200 of 200 prompt outputs were identical" in text
-    assert "1.00×" in text
+    assert "Rule B held: every Modal T4 run reproduced" in text
     assert "region not reported" in text
+    notes = report.reader_notes(result)
+    assert "Rule B held for all 2 Modal T4 runs" in notes
+    assert "200 of 200 prompt outputs were identical" in notes
+    assert "1.00×" in notes
 
 
 def test_committed_report_and_readme_block_match_the_script() -> None:
@@ -423,9 +425,9 @@ def test_summary_intro_and_caveats_follow_the_data() -> None:
     text = report.render_summary(fresh)
     setups = fresh["informational"]["setup"]
     assert {n for s in setups.values() for n in s["n_samples"]} == {10}
-    assert "10 prompts per set, 128 new tokens" in text
-    assert "2 runs on Tesla T4" in text and "each run landed on a different host" in text
-    assert "every run on a different host" in text
+    assert "10 prompts per set (128 new tokens, `composite-g6-f2`)" in text
+    assert "2 runs on Tesla T4" in text and "each landed on a different host" in text
+    assert "every run on a different host" in report.reader_notes(fresh)
 
     changed = copy.deepcopy(fresh)
     for label in changed["informational"]["setup"]:
@@ -436,15 +438,15 @@ def test_summary_intro_and_caveats_follow_the_data() -> None:
     hosts["t4-control-2"] = dict(hosts["t4-control-1"])
     del changed["rule_a"]["t4-control-2"]
     text = report.render_summary(changed)
-    assert "7 prompts per set, 64 new tokens" in text and "`model-g4`" in text
+    assert "7 prompts per set (64 new tokens, `model-g4`)" in text
     assert "10 prompts" not in text and "128 new tokens" not in text
     assert "1 run on Tesla T4" in text and "2 runs on Tesla T4" not in text
-    assert "each run landed on a different host" in text  # the duplicate host's run was dropped
+    assert "each landed on a different host" in text  # the duplicate host's run was dropped
 
     changed["rule_a"]["t4-control-2"] = fresh["rule_a"]["t4-control-2"]
     text = report.render_summary(changed)
-    assert "each run landed on a different host" not in text
-    assert "every run on a different host" not in text
+    assert "each landed on a different host" not in text
+    assert "every run on a different host" not in report.reader_notes(changed)
     assert "do not differ for every run" in text
 
 

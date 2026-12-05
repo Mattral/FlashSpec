@@ -268,7 +268,7 @@ class TestIngest:
         good = _rewrite(toy_bundle, tmp_path / "good.zip", _as_gpu_run, _clean)
         readme = _readme(tmp_path)
         dest = tmp_path / "gpu"
-        body = ingest([good], destination=dest, readme=readme)
+        body = ingest([good], destination=dest, readme=readme, docs=readme)
         docs = [json.loads(path.read_text()) for path in sorted(dest.glob("*/results/*.json"))]
         assert len(docs) == 3
         text = readme.read_text()
@@ -285,7 +285,9 @@ class TestIngest:
         good = _rewrite(toy_bundle, tmp_path / "good.zip", _as_gpu_run, _clean)
         readme = _readme(tmp_path)
         before = readme.read_text()
-        body = ingest([good], destination=tmp_path / "gpu", readme=readme, dry_run=True, sig=3)
+        body = ingest(
+            [good], destination=tmp_path / "gpu", readme=readme, docs=readme, dry_run=True, sig=3
+        )
         assert readme.read_text() == before
         assert not (tmp_path / "gpu").exists()
         assert "3 significant figures" in body
@@ -295,7 +297,7 @@ class TestIngest:
         readme = _readme(tmp_path)
         before = readme.read_text()
         with pytest.raises(BundleError):
-            ingest([toy_bundle], destination=tmp_path / "gpu", readme=readme)
+            ingest([toy_bundle], destination=tmp_path / "gpu", readme=readme, docs=readme)
         assert readme.read_text() == before
         assert not (tmp_path / "gpu").exists()
 
@@ -306,11 +308,12 @@ def test_render_helpers_handle_empty_input() -> None:
     assert render_profile([]) == "\n"
 
 
-def test_repository_readme_has_the_block() -> None:
-    """README.md carries the generated block markers."""
-    text = Path("README.md").read_text(encoding="utf-8")
+def test_repository_docs_have_the_block() -> None:
+    """docs/benchmarks.md carries the per-method block markers; the README does not."""
+    text = Path("docs/benchmarks.md").read_text(encoding="utf-8")
     assert BEGIN in text
     assert END in text
+    assert BEGIN not in Path("README.md").read_text(encoding="utf-8")
 
 
 def test_dry_run_of_an_ingested_commit_shows_it_once(toy_bundle: Path, tmp_path: Path) -> None:
@@ -318,8 +321,8 @@ def test_dry_run_of_an_ingested_commit_shows_it_once(toy_bundle: Path, tmp_path:
     good = _rewrite(toy_bundle, tmp_path / "good.zip", _as_gpu_run, _clean)
     readme = _readme(tmp_path)
     dest = tmp_path / "gpu"
-    first = ingest([good], destination=dest, readme=readme)
-    again = ingest([good], destination=dest, readme=readme, dry_run=True)
+    first = ingest([good], destination=dest, readme=readme, docs=readme)
+    again = ingest([good], destination=dest, readme=readme, docs=readme, dry_run=True)
     assert again == first
 
 
@@ -442,3 +445,44 @@ def test_capture_logs_copies_torch_flashspec_and_python_warnings() -> None:
         isinstance(handler, logging.StreamHandler) and handler.stream is stream
         for handler in logger.handlers
     )
+
+
+def test_readme_status_is_compact_and_rounded() -> None:
+    """Six columns, three significant figures, the compiled match, cold start in min and s."""
+    from scripts.ingest_gpu_bundle import minutes_seconds, render_readme_status, round_sig
+
+    doc = {
+        "method": "flashspec_compiled",
+        "git_commit": "abc1234",
+        "timestamp": "t",
+        "dataset": "humaneval",
+        "model": "m",
+        "drafter": "d",
+        "n_samples": 7,
+        "hardware": {"gpu": "Fixture GPU"},
+        "drafter_strategy": {"resolved": "composite-g6-f2"},
+        "decoding": {"mode": "greedy", "temperature": 0.0, "max_new_tokens": 8},
+        "metrics": {
+            "tokens_per_second_median": 84.15121,
+            "speedup_vs_hf_greedy_compiled_median": 1.5,
+        },
+        "greedy_token_match_compiled": {"prompts_matched": 9, "n_prompts": 10},
+        "cold_start": {"first_call_ms": 223225.9, "first_in_process": True},
+    }
+    baseline = {
+        "method": "hf_greedy_compiled",
+        "git_commit": "abc1234",
+        "dataset": "humaneval",
+        "decoding": {"mode": "greedy"},
+        "metrics": {"tokens_per_second_median": 50.849},
+    }
+    text = render_readme_status([doc, baseline])
+    assert text is not None
+    header, rule, row = text.splitlines()[2:5]
+    assert header.count("|") == 7 and rule == "|---|---|---|---|---|---|"
+    assert row == "| humaneval | greedy | 84.2 | 50.8 | **1.50** | 9/10 |"
+    assert "7 prompts per set, 8 new tokens" in text and "Fixture GPU" in text
+    assert "took 3 min 43 s" in text
+    assert render_readme_status([baseline]) is None
+    assert round_sig(None) == "n/a" and round_sig(100.0) == "100" and round_sig(0.98451) == "0.985"
+    assert minutes_seconds(59_400) == "59 s" and minutes_seconds(None) == "n/a"

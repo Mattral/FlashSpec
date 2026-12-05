@@ -10,6 +10,22 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- README rewritten to read as a page: the scope lines say that the Colab T4 run
+  is the measured scope and the Modal runs are single runs on different hosts;
+  the API table lists objects with one-line descriptions and at most five
+  defaults (fields stay in the API reference; server flags moved to
+  `docs/api/index.md`); Results shows the chart and one compact six-column
+  table rounded to three significant figures, with the cold start in minutes
+  and seconds; the per-method table, acceptance, eager and assisted columns
+  and forward cost moved to `docs/benchmarks.md`, still generated; the Modal
+  section is a short lead, one five-column table, a host table, the H100
+  disagreement, Rule B and the figure, with the rest in `report.md`. The
+  custom-drafter and container recipes moved to `docs/examples.md`, and the
+  contextual-bandit design to `docs/postponed.md`. Tests check that every
+  generated block is current, that no README table is wider than six columns
+  or has a cell over 100 characters, and that no unrounded number appears.
+
 ### Added
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
@@ -28,7 +44,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   `report.json` and `report.md` and a generated README section, *Other GPUs on
   Modal*. Rule A holds in every cell of every run. Rule B failed: neither Modal
   T4 run reproduced the Colab T4 run within the Colab run-to-run spread, so GPUs are compared
-  only within Modal, as ranges over both T4 runs, and not with the Colab T4.
+  only within Modal, as ranges over both T4 runs (now in `report.md`), and not
+  with the Colab T4.
   The report also shows the ratio of median throughputs as an informational
   column outside Rule A; in one H100 cell it falls below 1.
 - `scripts/modal_figure.py` draws `docs/images/modal_gpus.png` from the stored JSONs
