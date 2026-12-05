@@ -38,9 +38,13 @@ that setup FlashSpec was faster than HuggingFace `generate` compiled the
 same way in every cell of the table below: by at least 1.3x on both
 HumanEval cells, and by less on MT-Bench. With the eager path
 (`compile=False`) it was slower than plain HuggingFace `generate` in 3 of
-the 4 cells of the same run (generated table in the README). No other GPU,
-model pair or batch size has been measured. Every H100 number in the docs
-is a design target.
+the 4 cells of the same run (generated table in the README). The 0.3.0 release
+config was later run once each on a Modal A100 and H100 and twice on a Modal T4
+(README section *Other GPUs on Modal*). Those are single runs on different
+hosts, and the two T4 runs did not agree within the Colab run-to-run
+spread, so they are not compared with this table. No other model pair or
+batch size has been measured. The Llama-3-8B H100 numbers in the docs are
+design targets.
 
 - **The first call compiles.** On CUDA with Triton, the default
   `compile="auto"` compiles the drafter and target forwards and captures
@@ -101,7 +105,8 @@ produced it stays as it was committed.
 ### Hardware the paper configs were written for
 
 These rows describe the machine the Llama configs target. They are not
-a record of a run. This checkout has no committed H100 result. A config
+a record of a run. This checkout has no committed Llama H100 result; the
+only H100 run is the Qwen pair on Modal (README section *Other GPUs on Modal*). A config
 whose device is missing, or whose checkpoint cannot be loaded, writes
 no JSON.
 
@@ -326,4 +331,4 @@ Data in [`benchmarks/results/gamma_sweep.csv`](https://github.com/Mattral/FlashS
 > column `measurement_kind` is `sampling_kernel_only_random_logprobs`.
 > It is not end-to-end inference and it is not an H100 result.
 
-No H100 comparison exists, and Medusa and EAGLE are not implemented here, so no comparison with them exists.
+No Llama-3-8B H100 comparison exists, and Medusa and EAGLE are not implemented here, so no comparison with them exists.

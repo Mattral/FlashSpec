@@ -130,7 +130,9 @@ The optional typical-acceptance variant is lossy.
 CI checks emitted token ids with a chi-squared test and compares greedy
 output with \texttt{generate(do\_sample=False)} token for token, on CPU.
 Medusa and EAGLE are not implemented.
-No H100 generation result is committed.
+One run each on an A100 and an H100, for the same small pair at batch 1,
+is committed (Section~\ref{sec:modal}); neither is a general result for
+that GPU.
 The code is released under Apache~2.0 at
 \url{https://github.com/Mattral/FlashSpec}.
 \end{abstract}
@@ -559,7 +561,30 @@ Each run used one drafter.
 The values are in the result files under
 \texttt{benchmarks/results/gpu/<commit>/} and in the tables the
 repository README generates from them; this draft does not restate them.
-No other GPU, model pair or batch size has been measured.
+No other model pair or batch size has been measured.
+
+\subsection{The same config on other GPUs (Modal)}
+\label{sec:modal}
+
+The 0.3.0 release config was run unchanged on Modal from commit
+\texttt{ed20144}: twice on a Tesla T4, once on an A100 40\,GB and once on
+an H100.
+The decision rules were written into the configs before any run and are
+applied by \texttt{scripts/gpu\_compare\_report.py}.
+The result files are under \texttt{benchmarks/results/gpu\_modal/}, and the
+repository README generates its table from them; this draft does not
+restate them.
+Each GPU has a single run of 10 prompts per set, every run landed on a
+different host, and the host CPU model is masked; at batch 1 the
+comparison is partly a comparison of host CPUs.
+The two T4 runs did not agree within the largest run-to-run spread of the
+Colab T4 runs, so the Modal rows are not compared with the Colab T4 and
+GPUs are compared only within Modal.
+In one H100 cell the median of per-prompt ratios and the ratio of median
+throughputs fall on opposite sides of 1, so that cell is not evidence
+either way.
+These runs do not show that \flashspec{} is faster than compiled
+\texttt{generate} on these GPUs in general.
 
 \subsection{Earlier end-to-end pairs (0.1.5 engine)}
 \label{sec:measured}
@@ -743,7 +768,8 @@ decoding, Medusa, EAGLE, and FlashSpec on an H100.
 Those figures are unmeasured design targets.
 Medusa and EAGLE are not implemented in this repository, so the comparison
 table is not reproduced.
-No H100 generation result has been committed.
+No Llama-3-8B H100 result has been committed; the only H100 run is the
+small Qwen pair in Section~\ref{sec:modal}.
 The same figures remain in git history and are listed as targets in
 \texttt{benchmarks/results/PROVENANCE.md}.
 
@@ -853,8 +879,9 @@ autoregressive decoding on the same prompts.
 The UCB1 regret bound is $O(\sqrt{KT\ln T})$.
 The synthetic three-arm run sits inside that bound.
 It is not a hardware generation result.
-Medusa and EAGLE are not implemented, and no H100 generation result is
-committed.
+Medusa and EAGLE are not implemented.
+The one A100 and one H100 run cover a single small pair at batch 1 and are
+not general results for those GPUs.
 
 \flashspec{} 0.2.0 is released under Apache~2.0.
 The software, tests, documentation, and committed benchmark files are at
@@ -900,9 +927,11 @@ The JOSS-format note in \texttt{paper/joss/} is not under review.
   \item \textbf{Gamma sweep:}
         \texttt{benchmarks/results/gamma\_sweep.csv}, sampling kernel on
         random log-probabilities.
-  \item \textbf{H100 generation:} none is committed.
-        The v0.2.0 datacenter-GPU run is not scheduled.
-        It stays off this draft unless a specific reason comes up.
+  \item \textbf{Modal T4, A100 and H100:}
+        \texttt{benchmarks/results/gpu\_modal/<label>/ed20144/},
+        configs \texttt{benchmarks/configs/qwen\_modal\_*.yaml},
+        verdicts in \texttt{benchmarks/results/gpu\_modal/report.md}.
+        One run per GPU (two on the T4); no Llama H100 run is scheduled.
   \item \textbf{This document:} draft source for a new Zenodo version.
         The published record is still
         \href{https://doi.org/10.5281/zenodo.20766119}{10.5281/zenodo.20766119}

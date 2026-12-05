@@ -16,13 +16,21 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a
   cost ledger (settled amounts only). A T4 smoke checks CUDA, the driver,
   `torch.compile`, a Triton launch, the harness import and both model loads;
-  bundles are also kept on a Modal Volume for recovery. No measurement yet.
+  bundles are also kept on a Modal Volume for recovery.
 - Configs `qwen_modal_t4_control.yaml`, `qwen_modal_a100.yaml` and
   `qwen_modal_h100.yaml`: the 0.3.0 release config unchanged, with the decision
   rules written in before any run.
 - `scripts/ingest_modal_bundle.py` (validates and unpacks a Modal bundle under
   `benchmarks/results/gpu_modal/<label>/<commit>/`) and
   `scripts/gpu_compare_report.py` (applies the rules to the stored JSONs).
+- Modal results for the 0.3.0 config from commit `ed20144`: two T4 runs, one
+  A100 40 GB run and one H100 run under `benchmarks/results/gpu_modal/`, with
+  `report.json` and `report.md` and a generated README section, *Other GPUs on
+  Modal*. Rule A holds in every cell of every run. Rule B failed: the two T4
+  runs differ by more than the Colab run-to-run spread, so GPUs are compared
+  only within Modal, as ranges over both T4 runs, and not with the Colab T4.
+  The report also shows the ratio of median throughputs as an informational
+  column outside Rule A; in one H100 cell it falls below 1.
 
 ## [0.3.2] — 2026-10-29 — Per-call acceptance rate
 
