@@ -107,7 +107,7 @@ measures slower than plain generation.
 <!-- BEGIN GENERATED: advisor-validation (scripts/advisor_report.py) -->
 *Made with the first cost model, which charged the first round's verify separately from the prefill and had no per-call term; superseded by the run below, kept as a record. It passed its rules, which measured error on the speedup; on assisted time its predictions were further off, as the time columns show.*
 
-**`advisor-validation-cpu-1`: pass.** Intel(R) Core(TM) Ultra 5 226V, 4 threads, torch 2.15.0+cpu, transformers 5.26.0, at `734309b`. 12 prompts held out from tuning, 96 new tokens, greedy. Rules and plan: [`benchmarks/advisor/validation_cpu_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/advisor/validation_cpu_1.yaml); result: [`benchmarks/results/advisor/validation-cpu-1.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/advisor/validation-cpu-1.json). Its accuracy rule is on the speedup error.
+**`advisor-validation-cpu-1`: pass.** Intel(R) Core(TM) Ultra 5 226V, 4 threads, torch 2.15.0+cpu, transformers 5.26.0, at `734309b`. 12 prompts (mt_bench, humaneval) held out from tuning, 96 new tokens, greedy. Rules and plan: [`benchmarks/advisor/validation_cpu_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/advisor/validation_cpu_1.yaml); result: [`benchmarks/results/advisor/validation-cpu-1.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/advisor/validation-cpu-1.json). Its accuracy rule is on the speedup error.
 
 | pair | advisor's choice | measured best | speedup error, median / worst | assisted-time error, median / worst | rules |
 |---|---|---|---|---|---|
@@ -137,13 +137,59 @@ Predicted and measured speedup per policy (plain generation = 1.00x). Errors are
 | smollm2-360m+135m | g=6 | 0.79x | 0.75x | +4.7% | -6.1% |
 | smollm2-360m+135m | g=8 | 0.74x | 0.71x | +4.3% | -5.7% |
 | smollm2-360m+135m | g=20, conf=0.4 | 0.85x | 0.81x | +5.0% | -6.3% |
+
+**`advisor-validation-cpu-2`: pass.** Intel(R) Core(TM) Ultra 5 226V, 4 threads, torch 2.15.0+cpu, transformers 5.26.0, at `e620ef5`. 12 prompts (humaneval, humaneval_edit) held out from tuning, 96 new tokens, greedy. Rules and plan: [`benchmarks/advisor/validation_cpu_2.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/advisor/validation_cpu_2.yaml); result: [`benchmarks/results/advisor/validation-cpu-2.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/advisor/validation-cpu-2.json). Its accuracy rule is on the speedup error.
+
+| pair | advisor's choice | measured best | speedup error, median / worst | assisted-time error, median / worst | rules |
+|---|---|---|---|---|---|
+| pythia-1b+70m | g=20, conf=0.4 | g=20, conf=0.4 at 1.38x | 3.6% / 3.9% | 1.9% / 2.2% | pass |
+| pythia-1b+410m | do not speculate | g=20, conf=0.4 at 0.95x | 0.6% / 5.7% | 11.3% / 18.5% | pass |
+| smollm2-360m+135m | do not speculate | g=6 at 1.00x | 0.6% / 1.1% | 0.9% / 1.7% | pass |
+| qwen2.5-1.5b+0.5b | g=8 | g=8 at 1.15x | 1.3% / 2.9% | 0.9% / 2.5% | pass |
+
+Predicted and measured speedup per policy (plain generation = 1.00x). Errors are predicted / measured - 1, of the speedup and of the assisted time; the speedups divide by two plain timings taken separately (the advisor's and the measurement's), the assisted times do not:
+
+| pair | policy | predicted | measured | speedup error | assisted-time error |
+|---|---|---|---|---|---|
+| pythia-1b+70m | g=1 | 0.84x | 0.80x | +3.9% | -2.2% |
+| pythia-1b+70m | g=2 | 1.00x | 0.97x | +2.9% | -1.3% |
+| pythia-1b+70m | g=4 | 1.22x | 1.18x | +3.4% | -1.7% |
+| pythia-1b+70m | g=6 | 1.25x | 1.21x | +3.8% | -2.1% |
+| pythia-1b+70m | g=8 | 1.26x | 1.22x | +3.8% | -2.2% |
+| pythia-1b+70m | g=20, conf=0.4 | 1.40x | 1.38x | +1.7% | -0.1% |
+| pythia-1b+410m | g=1 | 0.62x | 0.66x | -5.7% | +18.5% |
+| pythia-1b+410m | g=2 | 0.77x | 0.76x | +0.6% | +11.1% |
+| pythia-1b+410m | g=4 | 0.86x | 0.86x | +0.4% | +11.2% |
+| pythia-1b+410m | g=6 | 0.87x | 0.87x | +0.4% | +11.3% |
+| pythia-1b+410m | g=8 | 0.86x | 0.87x | -1.2% | +13.1% |
+| pythia-1b+410m | g=20, conf=0.4 | 0.96x | 0.95x | +0.7% | +11.0% |
+| smollm2-360m+135m | g=1 | 0.77x | 0.77x | +1.1% | -1.7% |
+| smollm2-360m+135m | g=2 | 0.90x | 0.89x | +0.6% | -1.2% |
+| smollm2-360m+135m | g=4 | 0.99x | 1.00x | -0.9% | +0.3% |
+| smollm2-360m+135m | g=6 | 0.99x | 1.00x | -0.6% | -0.1% |
+| smollm2-360m+135m | g=8 | 0.98x | 0.98x | -0.1% | -0.6% |
+| smollm2-360m+135m | g=20, conf=0.4 | 1.00x | 1.00x | +0.5% | -1.2% |
+| qwen2.5-1.5b+0.5b | g=1 | 0.80x | 0.79x | +1.2% | -0.8% |
+| qwen2.5-1.5b+0.5b | g=2 | 0.93x | 0.91x | +2.9% | -2.5% |
+| qwen2.5-1.5b+0.5b | g=4 | 1.08x | 1.06x | +2.0% | -1.6% |
+| qwen2.5-1.5b+0.5b | g=6 | 1.14x | 1.12x | +1.5% | -1.0% |
+| qwen2.5-1.5b+0.5b | g=8 | 1.15x | 1.15x | -0.4% | +0.8% |
+| qwen2.5-1.5b+0.5b | g=20, conf=0.4 | 1.14x | 1.14x | -0.4% | +0.8% |
 <!-- END GENERATED: advisor-validation -->
 
-Treat a predicted speedup near the margin as a tie.
+In the current run every pair passed, and the advisor's choice was either the
+measured best policy or "do not speculate" for a pair where nothing measured
+faster than plain generation. For pythia-1b+410m the assisted-time errors are
+much larger than the speedup errors: the machine ran slower during the
+advisor's run than during the measurement, which moves plain and assisted
+time together and leaves their ratio alone. That is why the accuracy rule is
+on the speedup, the number the decision rests on. Treat a predicted speedup
+near the threshold as a tie.
 
 ## Limits
 
-- Validated on one CPU so far. The timing code waits for the device on CUDA
+- Validated on one CPU so far, and the current run's prompts are code tasks
+  (completion and editing); chat and prose prompts were in the first run only. The timing code waits for the device on CUDA
   and MPS, but GPU predictions have not been checked against measurements yet.
 - Greedy decoding only. Sampling changes acceptance and is not modelled yet.
 - Batch size 1, one device.

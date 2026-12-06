@@ -510,3 +510,24 @@ def test_docs_validation_block_is_generated_from_stored_results() -> None:
     block = text[text.index(BEGIN) + len(BEGIN) : text.index(END)]
     assert block == render(), "run: python scripts/advisor_report.py"
     assert "No stored validation results yet." not in block
+
+
+def test_docs_prose_about_the_validation_matches_the_results() -> None:
+    """Each claim in the paragraph after the table, checked against the current run."""
+    from scripts.advisor_report import assisted_time_errors
+
+    root = Path(__file__).resolve().parents[2]
+    report = json.loads((root / "benchmarks/results/advisor/validation-cpu-2.json").read_text())
+    assert report["pass"] and not report["source"]["dirty"]
+    worst_time: dict[str, float] = {}
+    for pair in report["pairs"]:
+        measured = pair["measured"]["speedup"]
+        best = max(measured, key=lambda k: measured[k])
+        chosen = pair["advice"]["recommended"]
+        assert chosen == best or (chosen is None and measured[best] <= 1.0), pair["name"]
+        worst_time[pair["name"]] = max(abs(e) for e in assisted_time_errors(pair).values())
+    assert max(worst_time, key=lambda k: worst_time[k]) == "pythia-1b+410m"
+    odd = next(p for p in report["pairs"] if p["name"] == "pythia-1b+410m")
+    assert odd["evaluation"]["max_abs_error"] < worst_time["pythia-1b+410m"]
+    assert odd["advice"]["plain_seconds"] > odd["measured"]["plain_seconds"]  # slower during advise
+    assert "In the current run every pair passed" in (root / "docs/advisor.md").read_text()

@@ -79,6 +79,7 @@ def _report(report: dict[str, Any], path: Path) -> list[str]:
     source = report["source"]
     dirty = " (uncommitted changes)" if source.get("dirty") else ""
     prompts = sum(len(block["indices"]) for block in plan["prompts"])
+    sets = ", ".join(dict.fromkeys(block["set"] for block in plan["prompts"]))
     basis = report["pairs"][0]["evaluation"].get("basis", "speedup") if report["pairs"] else ""
     rule = "assisted time" if basis == "assisted_seconds" else "speedup"
     note = [f"*{SUPERSEDED[plan['name']]}*", ""] if plan["name"] in SUPERSEDED else []
@@ -87,7 +88,8 @@ def _report(report: dict[str, Any], path: Path) -> list[str]:
         f"**`{plan['name']}`: {'pass' if report['pass'] else 'fail'}.** {platform['cpu']}, "
         f"{platform['threads']} threads, torch {platform['torch']}, transformers "
         f"{platform['transformers']}, at `{source['commit'][:7]}`{dirty}. {prompts} prompts "
-        f"held out from tuning, {plan['max_new_tokens']} new tokens, greedy. Rules and plan: "
+        f"({sets}) held out from tuning, {plan['max_new_tokens']} new tokens, greedy. "
+        "Rules and plan: "
         f"[`{plan_path(report)}`]({BLOB}{plan_path(report)}); result: "
         f"[`{path.relative_to(ROOT)}`]({BLOB}{path.relative_to(ROOT)}). Its accuracy rule is "
         f"on the {rule} error.",

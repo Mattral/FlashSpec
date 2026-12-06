@@ -54,9 +54,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   prompts and machine, for each draft-length policy, and recommends one or
   says not to speculate. Greedy decoding. It replays the assisted loop
   exactly over a recorded trace (tests compare its forward counts with real
-  runs) and measures the costs locally. It also prints the lines to set the
-  draft length on the draft model, where `transformers` reads them. See
-  `docs/advisor.md`.
+  runs) and measures the costs locally, with plain generation timed across
+  the measurement and a recommendation bar raised by the machine's measured
+  timing noise. It runs both models without the penalties or sampling a
+  checkpoint's `generation_config` may set, and names them. It also prints the
+  lines to set the draft length on the draft model, where `transformers`
+  reads them. A pre-registered CPU validation on four model pairs is stored
+  with the docs. See `docs/advisor.md`.
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a
