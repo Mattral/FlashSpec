@@ -1,0 +1,68 @@
+# Pre-registered validation of flashspec.advisor (greedy) on CPU, second run.
+# Committed before the run; a new run gets a new file. Do not edit after the run.
+#
+# Why a second run: an independent review of the first (validation_cpu_1.yaml) found that the
+# replay was not exact when a checkpoint's generation_config sets penalties, and that the cost
+# model charged the first round twice and had no per-call term. The code was changed, so the
+# first run no longer validates it.
+#
+# Tuning (local, mt_bench prompts 0 and 1 only, same pairs, grid and protocol) led to:
+# - the calibration at the output length being predicted, short runs to pin fixed costs, and
+#   the draft's per-token cost measured directly from its own generate loop;
+# - plain generation timed at five points spread over the cost measurement, because plain time
+#   drifted 13-17% between phases of one run on this laptop;
+# - a recommendation threshold of max(margin, 1 + measured timing noise).
+# The last tuning round, at the commit before this file (speedup error = predicted / measured - 1):
+#   pythia-1b+70m      worst |error| 7.9%; recommended g=20, conf=0.4, also the best measured (1.70x)
+#   pythia-1b+410m     worst |error| 5.0%; do not speculate; best measured 1.03x
+#   smollm2-360m+135m  worst |error| 9.5%; do not speculate; best measured 0.73x
+#   qwen2.5-1.5b+0.5b  worst |error| 14.3% (g=1 and g=8); do not speculate; best measured 0.82x
+# Tuning stopped there by a rule set in advance (five rounds at most); these rules were then set
+# from the noise study below, not from the tuning errors.
+#
+# Rule tolerances come from a 10-minute noise study on this machine (pythia-1b + 410m, one
+# prompt, plain and assisted interleaved): single runs vary by 8-9% (CV), the machine's speed
+# drifts by about 7% over minutes, and the ratio of adjacent plain and assisted runs stays within
+# about 3%. A measured speedup is therefore good to about 3%, and comparing a prediction with a
+# measurement compares two such quantities: 2 * sqrt(2) * 3% = 8.5%, rounded to a 10% tolerance
+# in R2. The accuracy rule R1 keeps the first run's thresholds and stays on the speedup error,
+# the number a user decides on; the assisted-time error is recorded and shown, not ruled on,
+# because it also counts the machine's speed drift between the advisor's run and the measurement.
+#
+# The test prompts have not been used by any run, tuning or review: humaneval 4-9 and
+# humaneval_edit 4-9 (code completion and code editing). They are code tasks only; the docs say so.
+name: advisor-validation-cpu-2
+device: cpu
+threads: 4
+dtype: float32
+max_new_tokens: 96
+margin: 1.05
+pairs:
+  - {name: pythia-1b+70m, target: EleutherAI/pythia-1b-deduped, draft: EleutherAI/pythia-70m-deduped, chat: false}
+  - {name: pythia-1b+410m, target: EleutherAI/pythia-1b-deduped, draft: EleutherAI/pythia-410m-deduped, chat: false}
+  - {name: smollm2-360m+135m, target: HuggingFaceTB/SmolLM2-360M-Instruct, draft: HuggingFaceTB/SmolLM2-135M-Instruct, chat: true}
+  # The checkpoint's generation_config sets do_sample and repetition_penalty; the advisor runs
+  # without them and must report them. Two EOS ids.
+  - {name: qwen2.5-1.5b+0.5b, target: Qwen/Qwen2.5-1.5B-Instruct, draft: Qwen/Qwen2.5-0.5B-Instruct, chat: true}
+prompts:
+  - {set: humaneval, indices: [4, 5, 6, 7, 8, 9]}
+  - {set: humaneval_edit, indices: [4, 5, 6, 7, 8, 9]}
+grid:
+  - {g: 1}
+  - {g: 2}
+  - {g: 4}
+  - {g: 6}
+  - {g: 8}
+  - {g: 20, conf: 0.4}
+measurement:
+  repeats: 3          # per prompt and method, interleaved order, median per prompt
+rules:                # each pair must pass all three; the run passes if every pair passes
+  R1_accuracy:        # predicted / measured speedup - 1, over the six grid cells of a pair
+    basis: speedup
+    median_abs_relative_error: 0.10
+    max_abs_relative_error: 0.20
+  R2_decision:
+    recommended_within: 0.90                  # recommended cell >= 0.90 x best measured cell
+    dont_speculate_ok_if_no_cell_above: 1.10  # "do not speculate" is right if no cell measures above this
+  R3_no_slowdown:
+    min_measured_speedup: 1.0                 # a recommended cell must not measure slower than plain
