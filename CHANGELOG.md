@@ -33,6 +33,10 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   caller asking for nucleus sampling silently got something else. The
   conformance kit's `flashspec` suite found it. Lossless nucleus sampling is
   not implemented; `typical` keeps using `top_p` as its acceptance threshold.
+- The benchmark harness refuses a `batch_size` other than 1 (issue #60).
+  Nothing in the harness batches prompts, so a config with `batch_size: 4`
+  ran batch 1 and wrote results labelled as a batch-4 measurement. Every
+  checked-in config says 1 and still loads; no stored result changes.
 
 ### Added
 - `flashspec.conformance`: a statistical check that a speculative decoding
