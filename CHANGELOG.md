@@ -27,12 +27,26 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   or has a cell over 100 characters, and that no unrounded number appears.
 
 ### Fixed
+- `SamplingConfig(top_p=...)` below 1 now raises unless `variant="typical"`.
+  It was documented as a nucleus threshold, but the lossless `"rejection"`
+  variant ignored it and sampled from the full target distribution, so a
+  caller asking for nucleus sampling silently got something else. The
+  conformance kit's `flashspec` suite found it. Lossless nucleus sampling is
+  not implemented; `typical` keeps using `top_p` as its acceptance threshold.
 - The benchmark harness refuses a `batch_size` other than 1 (issue #60).
   Nothing in the harness batches prompts, so a config with `batch_size: 4`
   ran batch 1 and wrote results labelled as a batch-4 measurement. Every
   checked-in config says 1 and still loads; no stored result changes.
 
 ### Added
+- `flashspec.conformance`: a statistical check that a speculative decoding
+  implementation samples from the same distribution as its target model.
+  Two tiny Llama oracle models, an exact reference by full recomputation, a
+  one-sample chi-square test with bins fixed before sampling, Holm-Bonferroni
+  across cases, and plain-sampling controls that validate the reference.
+  Suites for `transformers` assisted generation and for FlashSpec; any
+  callable can be checked, and `export-oracle` saves the models for other
+  engines. CPU only. See `docs/conformance.md`.
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a
