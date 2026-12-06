@@ -1,0 +1,147 @@
+"""Command line: ``python -m flashspec.advisor``.
+
+Example::
+
+    python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct
+        --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from flashspec.advisor.advise import Advice, Prediction, advise, replay_verified
+
+DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}
+
+
+def read_prompts(path: Path) -> list[str]:
+    """Prompts from a ``.jsonl`` file (``"prompt"`` field) or one per line of text."""
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".jsonl":
+        return [json.loads(line)["prompt"] for line in text.splitlines() if line.strip()]
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def _load(args: argparse.Namespace) -> tuple[Any, Any, Any]:
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    dtype = DTYPES[args.dtype]
+    tokenizer = AutoTokenizer.from_pretrained(args.target)
+    models = []
+    for name in (args.target, args.draft):
+        model = AutoModelForCausalLM.from_pretrained(name, dtype=dtype).to(args.device)
+        model.train(False)
+        models.append(model)
+    return tokenizer, models[0], models[1]
+
+
+def _encode(tokenizer: Any, prompt: str, chat: bool) -> torch.Tensor:  # noqa: ANN401
+    if chat:
+        ids = tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}], add_generation_prompt=True, return_tensors="pt"
+        )
+        ids = ids["input_ids"] if isinstance(ids, dict) or hasattr(ids, "keys") else ids
+        return torch.as_tensor(ids).reshape(-1)
+    return torch.as_tensor(tokenizer(prompt, return_tensors="pt")["input_ids"]).reshape(-1)
+
+
+def render(advice: Advice) -> str:
+    """Human-readable summary of an :class:`Advice`."""
+    lines = [
+        f"greedy decoding; plain generation: {advice.plain_seconds:.3g} s for "
+        f"{advice.tokens} tokens "
+        f"({advice.prompts} prompts); the draft agrees with the target on "
+        f"{advice.acceptance:.0%} of tokens",
+        "",
+        f"{'policy':<24}{'predicted speedup':>18}{'target forwards':>17}",
+    ]
+    for p in advice.predictions:
+        lines.append(f"{p.policy:<24}{p.speedup:>17.2f}x{p.rounds:>17}")
+    lines.append("")
+    chosen: Prediction | None = None
+    if advice.recommended is None:
+        best = advice.best()
+        lines.append(
+            f"recommendation: do not speculate. The best policy ({best.policy}) is predicted "
+            f"at {best.speedup:.2f}x, below the {advice.margin:.2f}x margin."
+        )
+    else:
+        chosen = next(p for p in advice.predictions if p.policy == advice.recommended)
+        lines += [
+            f"recommendation: {chosen.policy} ({chosen.speedup:.2f}x predicted). "
+            "Set it on the draft model; as generate() arguments these are ignored:",
+            f"    draft.generation_config.num_assistant_tokens = {chosen.num_assistant_tokens}",
+            f"    draft.generation_config.num_assistant_tokens_schedule = {chosen.schedule!r}",
+            "    draft.generation_config.assistant_confidence_threshold = "
+            f"{chosen.confidence_threshold or 0.0}",
+        ]
+    if chosen is not None and chosen.confidence_threshold and advice.adaptive_threshold:
+        lines.append(
+            "note: scikit-learn is installed, so transformers adapts the confidence threshold "
+            "during generation; the prediction assumes it stays fixed."
+        )
+    for role, fields in advice.checkpoint_overrides.items():
+        settings = ", ".join(f"{k}={v!r}" for k, v in fields.items())
+        lines.append(
+            f"warning: the {role}'s generation_config sets {settings}; generate() applies it "
+            "unless the call overrides it. The advisor ran without it (greedy, no penalties), "
+            "so the prediction holds only for calls that turn it off."
+        )
+    needed = ", ".join(
+        f"{k}: {'never' if v is None else f'{v:.0%}'}"
+        for k, v in advice.break_even_acceptance.items()
+    )
+    lines.append(f"break-even acceptance (i.i.d. estimate) {needed}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for ``python -m flashspec.advisor``."""
+    parser = argparse.ArgumentParser(
+        prog="python -m flashspec.advisor",
+        description="Predict whether assisted generation (greedy) is faster on your prompts.",
+    )
+    parser.add_argument("--target", required=True, help="target model id or path")
+    parser.add_argument("--draft", required=True, help="draft model id or path (same tokenizer)")
+    parser.add_argument("--prompts", type=Path, required=True, help=".jsonl or one prompt per line")
+    parser.add_argument("--chat", action="store_true", help="apply the chat template")
+    parser.add_argument("--max-new-tokens", type=int, default=128)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--dtype", choices=sorted(DTYPES), default="float32")
+    parser.add_argument("--threads", type=int, default=None, help="torch CPU threads")
+    parser.add_argument("--margin", type=float, default=1.05)
+    parser.add_argument("--out", type=Path, default=None, help="write the full result as JSON")
+    args = parser.parse_args(argv)
+
+    if args.threads:
+        torch.set_num_threads(args.threads)
+    if not replay_verified():
+        import transformers
+
+        print(
+            f"warning: transformers {transformers.__version__} is not the version family the "
+            "advisor's replay is tested against (5.x); its assisted loop may differ, so the "
+            "predictions may be off.",
+            file=sys.stderr,
+        )
+    tokenizer, target, draft = _load(args)
+    prompts = [_encode(tokenizer, p, args.chat) for p in read_prompts(args.prompts)]
+    eos = target.generation_config.eos_token_id
+    advice = advise(target, draft, prompts, args.max_new_tokens, eos, margin=args.margin)
+    print(render(advice))
+    if args.out:
+        args.out.write_text(json.dumps(asdict(advice), indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {args.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

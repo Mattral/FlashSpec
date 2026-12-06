@@ -27,12 +27,14 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   or has a cell over 100 characters, and that no unrounded number appears.
 
 ### Fixed
-- `SamplingConfig(top_p=...)` below 1 now raises unless `variant="typical"`.
+- **Breaking:** `SamplingConfig(top_p=...)` below 1 now raises unless `variant="typical"`.
   It was documented as a nucleus threshold, but the lossless `"rejection"`
   variant ignored it and sampled from the full target distribution, so a
   caller asking for nucleus sampling silently got something else. The
   conformance kit's `flashspec` suite found it. Lossless nucleus sampling is
   not implemented; `typical` keeps using `top_p` as its acceptance threshold.
+  Code that passed `top_p < 1` got full-distribution sampling before; drop the
+  argument to keep that behaviour.
 - The benchmark harness refuses a `batch_size` other than 1 (issue #60).
   Nothing in the harness batches prompts, so a config with `batch_size: 4`
   ran batch 1 and wrote results labelled as a batch-4 measurement. Every
@@ -47,6 +49,14 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   Suites for `transformers` assisted generation and for FlashSpec; any
   callable can be checked, and `export-oracle` saves the models for other
   engines. CPU only. See `docs/conformance.md`.
+- `flashspec.advisor` (`python -m flashspec.advisor`): predicts whether
+  `transformers` assisted generation is faster than plain generation on your
+  prompts and machine, for each draft-length policy, and recommends one or
+  says not to speculate. Greedy decoding. It replays the assisted loop
+  exactly over a recorded trace (tests compare its forward counts with real
+  runs) and measures the costs locally. It also prints the lines to set the
+  draft length on the draft model, where `transformers` reads them. See
+  `docs/advisor.md`.
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a

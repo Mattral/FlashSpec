@@ -1,0 +1,40 @@
+# Pre-registered validation of flashspec.advisor (greedy) on CPU.
+# Committed before the run; a new run gets a new file. Do not edit after the run.
+#
+# Tuning used mt_bench prompts 0 and 1 only (same pairs, grid and protocol): predicted vs
+# measured speedup errors were within 2.4% (pythia-1b + 70m), 7.1% (pythia-1b + 410m) and
+# 16.6% (SmolLM2 360M + 135M; replay exact, the error is timing noise on short runs). The
+# advisor's decision was right for all three pairs. The rules below were set from that,
+# before any test prompt was run.
+name: advisor-validation-cpu-1
+device: cpu
+threads: 4
+dtype: float32
+max_new_tokens: 96
+margin: 1.05
+pairs:
+  - {name: pythia-1b+70m, target: EleutherAI/pythia-1b-deduped, draft: EleutherAI/pythia-70m-deduped, chat: false}
+  - {name: pythia-1b+410m, target: EleutherAI/pythia-1b-deduped, draft: EleutherAI/pythia-410m-deduped, chat: false}
+  - {name: smollm2-360m+135m, target: HuggingFaceTB/SmolLM2-360M-Instruct, draft: HuggingFaceTB/SmolLM2-135M-Instruct, chat: true}
+# Test prompts: disjoint from the tuning prompts (mt_bench 0 and 1).
+prompts:
+  - {set: mt_bench, indices: [2, 3, 4, 5, 6, 7, 8, 9]}
+  - {set: humaneval, indices: [0, 1, 2, 3]}
+grid:
+  - {g: 1}
+  - {g: 2}
+  - {g: 4}
+  - {g: 6}
+  - {g: 8}
+  - {g: 20, conf: 0.4}
+measurement:
+  repeats: 3          # per prompt and method, interleaved order, median per prompt
+rules:                # each pair must pass all three; the run passes if every pair passes
+  R1_accuracy:        # predicted / measured speedup - 1, over the six grid cells of a pair
+    median_abs_relative_error: 0.10
+    max_abs_relative_error: 0.20
+  R2_decision:
+    recommended_within: 0.95                  # recommended cell >= 0.95 x best measured cell
+    dont_speculate_ok_if_no_cell_above: 1.05  # "do not speculate" is right if no cell measures above this
+  R3_no_slowdown:
+    min_measured_speedup: 1.0                 # a recommended cell must not measure slower than plain
