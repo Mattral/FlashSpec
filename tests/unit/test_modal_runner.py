@@ -281,3 +281,34 @@ def test_host_environment_records_no_probe_error_when_the_probe_works() -> None:
     record = runner.host_environment("t4-control-1")
     assert record["cpu_probe_error"] is None
     assert isinstance(record["cpu_info"], dict)
+
+
+def test_ledger_billed_cells_are_the_stored_billing_reports() -> None:
+    """Each settled Billed cell sums its app's rows in gpu_runs/billing/; so does the total.
+
+    A cell may say ``pending`` only while no stored report covers that app.
+    """
+    from collections import defaultdict
+    from decimal import Decimal
+
+    root = Path(__file__).resolve().parents[2] / "gpu_runs"
+    billed: dict[str, Decimal] = defaultdict(Decimal)
+    for report in sorted((root / "billing").glob("*.json")):
+        for row in json.loads(report.read_text(encoding="utf-8")):
+            billed[row["object_id"]] += Decimal(row["cost"])
+    total = Decimal(0)
+    rows = 0
+    for line in (root / "ledger.md").read_text(encoding="utf-8").splitlines():
+        cells = line.split(" | ")
+        if not (line.startswith("| ") and len(cells) == 11 and cells[3].startswith("ap-")):
+            continue
+        rows += 1
+        app, cell = cells[3], cells[8]
+        if cell == "pending":
+            assert app not in billed, f"{app} has a stored bill; fill its cell"
+        else:
+            assert Decimal(cell) == billed[app], app
+            total += Decimal(cell)
+    assert rows >= 6
+    ledger = (root / "ledger.md").read_text(encoding="utf-8")
+    assert f"Total settled: ${total} " in ledger

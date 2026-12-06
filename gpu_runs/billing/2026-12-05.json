@@ -1,0 +1,194 @@
+[
+  {
+    "object_id": "ap-0BikYKTLhsqUDi7JHgzjdM",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000654"
+  },
+  {
+    "object_id": "ap-0BikYKTLhsqUDi7JHgzjdM",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "H100",
+    "cost": "0.89136592"
+  },
+  {
+    "object_id": "ap-0BikYKTLhsqUDi7JHgzjdM",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "CPU",
+    "cost": "0.01975184"
+  },
+  {
+    "object_id": "ap-0BikYKTLhsqUDi7JHgzjdM",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Memory",
+    "cost": "0.02659553"
+  },
+  {
+    "object_id": "ap-52HQfSysESfMzk3lKA4ZcO",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000121"
+  },
+  {
+    "object_id": "ap-52HQfSysESfMzk3lKA4ZcO",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "CPU",
+    "cost": "0.02435989"
+  },
+  {
+    "object_id": "ap-52HQfSysESfMzk3lKA4ZcO",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "A100-40GB",
+    "cost": "0.56088336"
+  },
+  {
+    "object_id": "ap-52HQfSysESfMzk3lKA4ZcO",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Memory",
+    "cost": "0.03278222"
+  },
+  {
+    "object_id": "ap-GjvfIXziR0GTtJ5yIl2Oy7",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000171"
+  },
+  {
+    "object_id": "ap-GjvfIXziR0GTtJ5yIl2Oy7",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "T4",
+    "cost": "0.19860226"
+  },
+  {
+    "object_id": "ap-GjvfIXziR0GTtJ5yIl2Oy7",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "CPU",
+    "cost": "0.03491397"
+  },
+  {
+    "object_id": "ap-GjvfIXziR0GTtJ5yIl2Oy7",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Memory",
+    "cost": "0.04707609"
+  },
+  {
+    "object_id": "ap-Moll1vbQ4YFxuOhKe3KV3y",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00087715"
+  },
+  {
+    "object_id": "ap-Moll1vbQ4YFxuOhKe3KV3y",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "T4",
+    "cost": "0.00540014"
+  },
+  {
+    "object_id": "ap-Moll1vbQ4YFxuOhKe3KV3y",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "CPU",
+    "cost": "0.00423154"
+  },
+  {
+    "object_id": "ap-Moll1vbQ4YFxuOhKe3KV3y",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Memory",
+    "cost": "0.00208278"
+  },
+  {
+    "object_id": "ap-MqqGVgjyj1HI0TuLBgWpUS",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000134"
+  },
+  {
+    "object_id": "ap-MqqGVgjyj1HI0TuLBgWpUS",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "T4",
+    "cost": "0.00570307"
+  },
+  {
+    "object_id": "ap-MqqGVgjyj1HI0TuLBgWpUS",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "CPU",
+    "cost": "0.00104656"
+  },
+  {
+    "object_id": "ap-MqqGVgjyj1HI0TuLBgWpUS",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Memory",
+    "cost": "0.00135184"
+  },
+  {
+    "object_id": "ap-WQRt0JamMaFXJ4B4o3SwYf",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000706"
+  },
+  {
+    "object_id": "ap-WQRt0JamMaFXJ4B4o3SwYf",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "T4",
+    "cost": "0.24314873"
+  },
+  {
+    "object_id": "ap-WQRt0JamMaFXJ4B4o3SwYf",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "CPU",
+    "cost": "0.04281087"
+  },
+  {
+    "object_id": "ap-WQRt0JamMaFXJ4B4o3SwYf",
+    "description": "flashspec-gpu",
+    "environment": "main",
+    "interval_start": "2026-12-05T00:00:00",
+    "resource": "Memory",
+    "cost": "0.05763526"
+  }
+]
