@@ -1,0 +1,211 @@
+"""Predict whether assisted generation pays off, and with which draft length.
+
+:func:`advise` runs the target alone on the given prompts (timed), records
+where the draft agrees with it, measures what each part of assisted
+generation costs on this machine, and replays every candidate draft-length
+policy over the recorded traces. The result is a predicted speedup per
+policy and a recommendation, which is "do not speculate" when no policy is
+predicted to beat plain generation by the margin.
+
+Greedy decoding only: along a greedy output the rounds are exact, so the
+prediction error comes from timing alone.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+import time
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+import torch
+from transformers import PreTrainedModel
+
+from flashspec.advisor.costs import Costs, measure_costs, predict_seconds
+from flashspec.advisor.replay import Policy, replay
+from flashspec.advisor.trace import EosIds, TracedRun, greedy_trace, plain_generation_config
+
+__all__ = ["DEFAULT_POLICIES", "TRANSFORMERS_DEFAULTS", "Advice", "Prediction", "advise"]
+
+#: What ``generate(assistant_model=...)`` does when nothing is configured
+#: (transformers 5.x without scikit-learn, where the threshold is static).
+TRANSFORMERS_DEFAULTS = Policy(20, "constant", 0.4)
+
+#: Policies compared by default: fixed draft lengths with no threshold,
+#: the library defaults, and the heuristic schedule.
+DEFAULT_POLICIES: tuple[Policy, ...] = (
+    *(Policy(g) for g in (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20)),
+    TRANSFORMERS_DEFAULTS,
+    Policy(4, "heuristic"),
+)
+
+
+@dataclass
+class Prediction:
+    """Predicted outcome of one policy over all prompts."""
+
+    policy: str
+    num_assistant_tokens: int
+    schedule: str
+    confidence_threshold: float | None
+    predicted_seconds: float
+    speedup: float
+    rounds: int
+    drafted: int
+    accepted: int
+
+
+@dataclass
+class Advice:
+    """The advisor's result; ``asdict`` gives a JSON-ready record."""
+
+    prompts: int
+    tokens: int
+    plain_seconds: float
+    acceptance: float
+    predictions: list[Prediction]
+    recommended: str | None
+    margin: float
+    costs: dict[str, Any]
+    break_even_acceptance: dict[str, float | None] = field(default_factory=dict)
+
+    def best(self) -> Prediction:
+        """Return the policy with the highest predicted speedup."""
+        return max(self.predictions, key=lambda p: p.speedup)
+
+
+def _time_plain(
+    target: PreTrainedModel,
+    prompt: torch.Tensor,
+    max_new_tokens: int,
+    eos_token_id: EosIds,
+    repeats: int,
+) -> float:
+    ids = prompt.reshape(1, -1).to(next(target.parameters()).device)
+    model: Any = target
+    config = plain_generation_config(eos_token_id, max_new_tokens)
+    times = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        with torch.no_grad():
+            model.generate(
+                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config
+            )
+        times.append(time.perf_counter() - start)
+    return statistics.median(times)
+
+
+def _break_even(costs: Costs, per_token: float, gamma: int) -> float | None:
+    """Return the acceptance rate at which a fixed draft length ties plain generation.
+
+    Uses the i.i.d. model (each draft token accepted with probability ``a``):
+    a round emits ``(1 - a**(g+1)) / (1 - a)`` tokens on average. Returns
+    ``None`` when even perfect acceptance does not pay.
+    """
+    round_cost = costs.round_overhead + gamma * costs.draft_token + costs.verify(gamma + 1)
+    needed = round_cost / per_token  # tokens a round must emit to break even
+
+    def emitted(a: float) -> float:
+        return float(gamma + 1) if a >= 1 else (1 - a ** (gamma + 1)) / (1 - a)
+
+    if emitted(1.0) < needed:
+        return None
+    if emitted(0.0) >= needed:
+        return 0.0
+    low, high = 0.0, 1.0
+    for _ in range(50):
+        mid = (low + high) / 2
+        low, high = (mid, high) if emitted(mid) < needed else (low, mid)
+    return high
+
+
+def advise(
+    target: PreTrainedModel,
+    draft: PreTrainedModel,
+    prompts: Sequence[torch.Tensor],
+    max_new_tokens: int,
+    eos_token_id: EosIds = None,
+    policies: Sequence[Policy] = DEFAULT_POLICIES,
+    repeats: int = 3,
+    margin: float = 1.05,
+) -> Advice:
+    """Predict the speedup of each policy on these prompts and pick one.
+
+    Parameters
+    ----------
+    target, draft : PreTrainedModel
+        Models sharing a tokenizer, in eval mode, on one device.
+    prompts : Sequence[torch.Tensor]
+        Token-id prompts, each of shape ``(L,)``.
+    max_new_tokens : int
+        Output length per prompt, as in production.
+    eos_token_id : int or Sequence[int], optional
+        End-of-sequence id(s) for both models.
+    policies : Sequence[Policy]
+        Draft-length policies to compare.
+    repeats : int
+        Timed repeats for plain generation (median).
+    margin : float
+        Recommend a policy only when its predicted speedup is at least this.
+
+    Returns
+    -------
+    Advice
+    """
+    if not prompts:
+        raise ValueError("at least one prompt is needed")
+    runs: list[TracedRun] = [
+        greedy_trace(target, draft, p, max_new_tokens, eos_token_id) for p in prompts
+    ]
+    plain = [_time_plain(target, p, max_new_tokens, eos_token_id, repeats) for p in prompts]
+    lengths = [r.prompt_length for r in runs]
+    context = int(statistics.median(lengths)) + max_new_tokens // 2
+    costs = measure_costs(
+        target,
+        draft,
+        context,
+        lengths,
+        max_draft=max(p.num_assistant_tokens for p in policies),
+        eos_token_id=eos_token_id,
+    )
+    plain_total = sum(plain)
+    predictions = []
+    for policy in policies:
+        seconds = 0.0
+        drafted = accepted = rounds_total = 0
+        for run in runs:
+            rounds = replay(run.trace, policy)
+            seconds += predict_seconds(rounds, run.prompt_length, costs)
+            drafted += sum(r.drafted for r in rounds)
+            accepted += sum(r.accepted for r in rounds)
+            rounds_total += len(rounds)
+        predictions.append(
+            Prediction(
+                policy=policy.label(),
+                num_assistant_tokens=policy.num_assistant_tokens,
+                schedule=policy.schedule,
+                confidence_threshold=policy.confidence_threshold,
+                predicted_seconds=seconds,
+                speedup=plain_total / seconds if seconds > 0 else math.inf,
+                rounds=rounds_total,
+                drafted=drafted,
+                accepted=accepted,
+            )
+        )
+    tokens = sum(len(r.output) for r in runs)
+    matches = sum(sum(r.trace.matches) for r in runs)
+    per_token = plain_total / tokens
+    best = max(predictions, key=lambda p: p.speedup)
+    return Advice(
+        prompts=len(prompts),
+        tokens=tokens,
+        plain_seconds=plain_total,
+        acceptance=matches / tokens,
+        predictions=predictions,
+        recommended=best.policy if best.speedup >= margin else None,
+        margin=margin,
+        costs=asdict(costs),
+        break_even_acceptance={f"g={g}": _break_even(costs, per_token, g) for g in (1, 2, 4, 8)},
+    )

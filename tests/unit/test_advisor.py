@@ -1,0 +1,297 @@
+"""Tests for flashspec.advisor: replay, exactness against transformers, costs, CLI.
+
+The central check: for greedy decoding, replaying the recorded trace must
+predict exactly how many target and draft forwards ``transformers``
+assisted generation runs, for every draft-length policy. No timing is
+involved there, so the test is deterministic.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import random
+from pathlib import Path
+
+import pytest
+import torch
+from transformers import LlamaConfig, LlamaForCausalLM
+
+from flashspec.advisor import (
+    Costs,
+    GreedyTrace,
+    Policy,
+    advise,
+    assisted_generate,
+    greedy_trace,
+    predict_seconds,
+    replay,
+)
+from flashspec.advisor.__main__ import main, read_prompts
+from flashspec.advisor.advise import _break_even
+
+Pair = tuple[LlamaForCausalLM, LlamaForCausalLM]
+
+
+def _trace(matches: list[int], max_new: int | None = None, **kwargs: object) -> GreedyTrace:
+    return GreedyTrace(
+        matches=[bool(m) for m in matches],
+        confidence=kwargs.pop("confidence", [0.9] * len(matches)),  # type: ignore[arg-type]
+        max_new_tokens=max_new or len(matches),
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def test_full_agreement_drafts_the_full_length() -> None:
+    """Every proposal is accepted; the last round is capped by max_new_tokens."""
+    rounds = replay(_trace([1] * 12), Policy(4))
+    assert [(r.drafted, r.accepted, r.emitted) for r in rounds] == [
+        (4, 4, 5),
+        (4, 4, 5),
+        (1, 1, 2),
+    ]
+
+
+def test_no_agreement_emits_one_token_per_round() -> None:
+    """With a wrong draft every round emits only the target's own token."""
+    rounds = replay(_trace([0] * 5), Policy(3))
+    assert [r.emitted for r in rounds] == [1] * 5
+    assert [r.drafted for r in rounds] == [3, 3, 2, 1, 0]
+
+
+def test_emitted_tokens_always_add_up() -> None:
+    """Over random traces and policies, rounds cover the output exactly once."""
+    rng = random.Random(0)
+    for _ in range(300):
+        n = rng.randint(1, 40)
+        matches = [rng.random() < 0.7 for _ in range(n)]
+        conf = [rng.random() for _ in range(n)]
+        trace = GreedyTrace(
+            matches,
+            conf,
+            max_new_tokens=n + rng.randint(0, 3),
+            ended_at_eos=rng.random() < 0.5,
+            after_mismatch=lambda u, k: [0.9] * k,
+        )
+        policy = Policy(
+            rng.randint(1, 12),
+            rng.choice(["constant", "heuristic"]),
+            rng.choice([None, 0.3, 0.6]),
+        )
+        rounds = replay(trace, policy)
+        assert sum(r.emitted for r in rounds) == n
+        assert all(r.accepted <= r.drafted for r in rounds)
+
+
+def test_confidence_threshold_stops_the_draft() -> None:
+    """The draft stops after its first token below the threshold, inclusive."""
+    trace = _trace([1, 1, 1, 1, 1, 1], max_new=10, confidence=[0.9, 0.2, 0.9, 0.9, 0.9, 0.9])
+    first = replay(trace, Policy(5, confidence_threshold=0.4))[0]
+    assert (first.drafted, first.accepted) == (2, 2)
+
+
+def test_threshold_after_a_mismatch_uses_the_free_run() -> None:
+    """Past a wrong token the draft's own confidences decide the length."""
+    trace = _trace(
+        [1, 0, 1, 1, 1, 1],
+        max_new=10,
+        after_mismatch=lambda u, k: [0.9, 0.1, 0.9][:k],
+    )
+    first = replay(trace, Policy(6, confidence_threshold=0.4))[0]
+    assert (first.drafted, first.accepted) == (4, 1)
+
+
+def test_threshold_needs_after_mismatch() -> None:
+    """Without the draft's free run a threshold cannot be replayed."""
+    with pytest.raises(ValueError, match="after_mismatch"):
+        replay(_trace([0, 1, 1], max_new=10), Policy(4, confidence_threshold=0.4))
+
+
+def test_heuristic_schedule_grows_and_shrinks() -> None:
+    """+2 after a fully accepted draft, -1 otherwise."""
+    rounds = replay(_trace([1] * 6 + [0] + [1] * 30, max_new=60), Policy(2, "heuristic"))
+    assert [r.drafted for r in rounds[:4]] == [2, 4, 3, 5]
+
+
+def test_eos_matched_by_the_draft_ends_its_proposals() -> None:
+    """When the output ends at EOS and the draft agrees, the draft stops there too."""
+    rounds = replay(_trace([1, 1, 1], max_new=20, ended_at_eos=True), Policy(8))
+    assert [(r.drafted, r.emitted) for r in rounds] == [(3, 3)]
+
+
+def _pair(seed: int, noise: float, eos: int | None) -> Pair:
+    torch.manual_seed(seed)
+    config = LlamaConfig(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        max_position_embeddings=256,
+        bos_token_id=0,
+        eos_token_id=eos,
+        pad_token_id=None,
+    )
+    target = LlamaForCausalLM(config)
+    target.lm_head.weight.data *= 8
+    draft = copy.deepcopy(target)
+    generator = torch.Generator().manual_seed(seed + 1)
+    for p in draft.parameters():
+        p.data += noise * p.data.std() * torch.randn(p.shape, generator=generator)
+    target.train(False)
+    draft.train(False)
+    return target, draft
+
+
+POLICIES = [
+    Policy(1),
+    Policy(4),
+    Policy(20),
+    Policy(3, "heuristic"),
+    Policy(20, confidence_threshold=0.4),
+    Policy(6, confidence_threshold=0.7),
+]
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+@pytest.mark.parametrize("eos", [None, 5])
+def test_replay_counts_the_forwards_transformers_runs(seed: int, eos: int | None) -> None:
+    """Predicted target and draft forwards equal the counted ones, for every policy."""
+    target, draft = _pair(seed, noise=(0.05, 0.2, 0.5)[seed], eos=eos)
+    counts = {"target": 0, "draft": 0}
+
+    def counter(name: str) -> object:
+        def hook(*_: object) -> None:
+            counts[name] += 1
+
+        return hook
+
+    target.register_forward_hook(counter("target"))  # type: ignore[arg-type]
+    draft.register_forward_hook(counter("draft"))  # type: ignore[arg-type]
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(seed))
+    run = greedy_trace(target, draft, prompt, 30, eos)
+    for policy in POLICIES:
+        counts.update(target=0, draft=0)
+        out = assisted_generate(target, draft, prompt, 30, policy, eos)
+        observed = dict(counts)
+        assert out[0, prompt.numel() :].tolist() == run.output
+        rounds = replay(run.trace, policy)
+        assert observed == {
+            "target": len(rounds),
+            "draft": sum(r.drafted for r in rounds),
+        }, policy.label()
+
+
+def test_assisted_generate_restores_the_draft_config() -> None:
+    """The policy is set on the draft for the call only."""
+    target, draft = _pair(0, 0.1, None)
+    before = draft.generation_config
+    assisted_generate(target, draft, torch.tensor([1, 2, 3]), 5, Policy(3, "heuristic"), None)
+    assert draft.generation_config is before
+
+
+def test_predict_seconds_adds_the_parts() -> None:
+    """Prefills, then per round: overhead, draft tokens and one verify forward."""
+    costs = Costs(
+        context=10,
+        target_forward={1: 1.0, 2: 1.5, 3: 2.0},
+        draft_token=0.1,
+        round_overhead=0.01,
+        target_prefill={4: 5.0},
+        draft_prefill={4: 0.5},
+    )
+    rounds = replay(_trace([1, 1, 0, 0], max_new=10), Policy(2))
+    expected = 5.5 + sum(0.01 + r.drafted * 0.1 + costs.verify(r.verified) for r in rounds)
+    assert predict_seconds(rounds, 4, costs) == pytest.approx(expected)
+    assert costs.verify(5) == pytest.approx(3.0)  # extrapolated from the last step
+
+
+def test_break_even() -> None:
+    """Cheap rounds pay off at any acceptance; overpriced ones never do."""
+    cheap = Costs(
+        context=1,
+        target_forward=dict.fromkeys(range(1, 10), 1.0),
+        draft_token=0.0,
+        round_overhead=0.0,
+    )
+    assert _break_even(cheap, 1.0, 4) == 0.0
+    costly = Costs(
+        context=1,
+        target_forward=dict.fromkeys(range(1, 10), 10.0),
+        draft_token=1.0,
+        round_overhead=0.0,
+    )
+    assert _break_even(costly, 1.0, 4) is None
+    middle = Costs(
+        context=1,
+        target_forward=dict.fromkeys(range(1, 10), 1.0),
+        draft_token=0.25,
+        round_overhead=0.0,
+    )
+    a = _break_even(middle, 1.0, 4)
+    assert a is not None and 0 < a < 1
+    assert (1 - a**5) / (1 - a) == pytest.approx(2.0, rel=1e-6)
+
+
+def test_advise_returns_a_prediction_per_policy() -> None:
+    """End to end on a tiny pair; the record is JSON-serialisable."""
+    target, draft = _pair(1, 0.05, None)
+    prompts = [
+        torch.randint(1, 64, (6,), generator=torch.Generator().manual_seed(i)) for i in (0, 1)
+    ]
+    advice = advise(target, draft, prompts, 16, policies=POLICIES[:3], repeats=1)
+    assert [p.policy for p in advice.predictions] == ["g=1", "g=4", "g=20"]
+    assert all(p.speedup > 0 for p in advice.predictions)
+    assert advice.recommended in (None, *[p.policy for p in advice.predictions])
+    from dataclasses import asdict
+
+    json.dumps(asdict(advice))
+
+
+def test_read_prompts(tmp_path: Path) -> None:
+    """Prompts come from JSONL or from non-empty text lines."""
+    (tmp_path / "p.jsonl").write_text('{"prompt": "a b"}\n\n{"prompt": "c"}\n')
+    (tmp_path / "p.txt").write_text("a b\n\nc\n")
+    assert read_prompts(tmp_path / "p.jsonl") == ["a b", "c"]
+    assert read_prompts(tmp_path / "p.txt") == ["a b", "c"]
+
+
+def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Save a tiny pair with a word-level tokenizer and run the CLI on it."""
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import WhitespaceSplit
+    from transformers import PreTrainedTokenizerFast
+
+    vocab = {f"t{i}": i for i in range(64)}
+    raw = Tokenizer(WordLevel(vocab, unk_token="t1"))
+    raw.pre_tokenizer = WhitespaceSplit()
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=raw, unk_token="t1")  # type: ignore[no-untyped-call]
+    target, draft = _pair(2, 0.05, None)
+    for name, model in (("target", target), ("draft", draft)):
+        model.save_pretrained(tmp_path / name)
+        tokenizer.save_pretrained(tmp_path / name)
+    prompts = tmp_path / "prompts.txt"
+    prompts.write_text("t3 t7 t11 t3 t7\nt2 t4 t6 t8\n")
+    out = tmp_path / "advice.json"
+    code = main(
+        ["--target", str(tmp_path / "target"), "--draft", str(tmp_path / "draft")]
+        + ["--prompts", str(prompts), "--max-new-tokens", "12", "--out", str(out)]
+    )
+    assert code == 0
+    printed = capsys.readouterr().out
+    assert "recommendation:" in printed and "break-even acceptance" in printed
+    record = json.loads(out.read_text())
+    assert record["prompts"] == 2 and len(record["predictions"]) == 13
+
+
+def test_fit_two_recovers_costs_and_stays_non_negative() -> None:
+    """Exact data gives the exact costs; an infeasible optimum falls back to one term."""
+    from flashspec.advisor.costs import _fit_two
+
+    rows = [(r, d, 0.002 * r + 0.0005 * d) for r, d in ((36, 35), (21, 83), (18, 144))]
+    a, b = _fit_two(rows)
+    assert a == pytest.approx(0.002) and b == pytest.approx(0.0005)
+    a, b = _fit_two([(10, 10, -1.0), (10, 20, 0.5)])
+    assert a >= 0 and b >= 0
