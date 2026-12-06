@@ -333,3 +333,17 @@ def test_every_timed_call_waits_for_the_device(monkeypatch: pytest.MonkeyPatch) 
     costs._median_seconds(lambda: events.append("call"), 3, torch.device("cpu"))
     timed = events[1:]  # the first call is the untimed warmup
     assert timed == ["sync", "call", "sync"] * 3
+
+
+def test_library_defaults_match_the_installed_transformers() -> None:
+    """The defaults policy is read from the installed library, not hardcoded."""
+    from transformers import GenerationConfig
+
+    from flashspec.advisor.advise import library_defaults, replay_verified
+
+    defaults = GenerationConfig()._get_default_generation_params()
+    policy = library_defaults()
+    assert policy.num_assistant_tokens == defaults["num_assistant_tokens"]
+    assert policy.schedule == defaults["num_assistant_tokens_schedule"]
+    assert policy.confidence_threshold == defaults["assistant_confidence_threshold"]
+    assert replay_verified()

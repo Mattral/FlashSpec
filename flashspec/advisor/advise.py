@@ -21,17 +21,55 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import torch
-from transformers import PreTrainedModel
+import transformers
+from transformers import GenerationConfig, PreTrainedModel
 
 from flashspec.advisor.costs import Costs, measure_costs, predict_seconds, synchronize
 from flashspec.advisor.replay import Policy, replay
 from flashspec.advisor.trace import EosIds, TracedRun, greedy_trace, plain_generation_config
 
-__all__ = ["DEFAULT_POLICIES", "TRANSFORMERS_DEFAULTS", "Advice", "Prediction", "advise"]
+__all__ = [
+    "DEFAULT_POLICIES",
+    "TRANSFORMERS_DEFAULTS",
+    "Advice",
+    "Prediction",
+    "advise",
+    "library_defaults",
+    "replay_verified",
+]
 
-#: What ``generate(assistant_model=...)`` does when nothing is configured
-#: (transformers 5.x without scikit-learn, where the threshold is static).
-TRANSFORMERS_DEFAULTS = Policy(20, "constant", 0.4)
+#: transformers versions whose assisted loop the replay is tested against.
+VERIFIED_MAJOR = 5
+
+
+def library_defaults() -> Policy:
+    """Return what ``generate(assistant_model=...)`` does when nothing is configured.
+
+    Read from the installed ``transformers``, whose defaults have changed
+    between versions. The threshold is replayed as static (scikit-learn,
+    when installed, makes ``transformers`` adapt it).
+    """
+    config = GenerationConfig()  # type: ignore[no-untyped-call]
+    getter = getattr(config, "_get_default_generation_params", None)
+    values: dict[str, Any] = getter() if callable(getter) else {}
+
+    def pick(name: str, fallback: Any) -> Any:  # noqa: ANN401
+        value = getattr(config, name, None)
+        return value if value is not None else values.get(name, fallback)
+
+    return Policy(
+        int(pick("num_assistant_tokens", 20)),
+        pick("num_assistant_tokens_schedule", "constant"),
+        pick("assistant_confidence_threshold", None) or None,
+    )
+
+
+def replay_verified() -> bool:
+    """Check that the installed ``transformers`` major version is the tested one."""
+    return int(transformers.__version__.split(".")[0]) == VERIFIED_MAJOR
+
+
+TRANSFORMERS_DEFAULTS = library_defaults()
 
 #: Policies compared by default: fixed draft lengths with no threshold,
 #: the library defaults, and the heuristic schedule.

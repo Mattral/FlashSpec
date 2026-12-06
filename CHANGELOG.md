@@ -27,12 +27,14 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   or has a cell over 100 characters, and that no unrounded number appears.
 
 ### Fixed
-- `SamplingConfig(top_p=...)` below 1 now raises unless `variant="typical"`.
+- **Breaking:** `SamplingConfig(top_p=...)` below 1 now raises unless `variant="typical"`.
   It was documented as a nucleus threshold, but the lossless `"rejection"`
   variant ignored it and sampled from the full target distribution, so a
   caller asking for nucleus sampling silently got something else. The
   conformance kit's `flashspec` suite found it. Lossless nucleus sampling is
   not implemented; `typical` keeps using `top_p` as its acceptance threshold.
+  Code that passed `top_p < 1` got full-distribution sampling before; drop the
+  argument to keep that behaviour.
 - The benchmark harness refuses a `batch_size` other than 1 (issue #60).
   Nothing in the harness batches prompts, so a config with `batch_size: 4`
   ran batch 1 and wrote results labelled as a batch-4 measurement. Every

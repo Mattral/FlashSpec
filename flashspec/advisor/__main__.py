@@ -17,7 +17,7 @@ from typing import Any
 
 import torch
 
-from flashspec.advisor.advise import Advice, advise
+from flashspec.advisor.advise import Advice, advise, replay_verified
 
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}
 
@@ -56,7 +56,8 @@ def _encode(tokenizer: Any, prompt: str, chat: bool) -> torch.Tensor:  # noqa: A
 def render(advice: Advice) -> str:
     """Human-readable summary of an :class:`Advice`."""
     lines = [
-        f"plain generation: {advice.plain_seconds:.3g} s for {advice.tokens} tokens "
+        f"greedy decoding; plain generation: {advice.plain_seconds:.3g} s for "
+        f"{advice.tokens} tokens "
         f"({advice.prompts} prompts); the draft agrees with the target on "
         f"{advice.acceptance:.0%} of tokens",
         "",
@@ -109,6 +110,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.threads:
         torch.set_num_threads(args.threads)
+    if not replay_verified():
+        import transformers
+
+        print(
+            f"warning: transformers {transformers.__version__} is not the version family the "
+            "advisor's replay is tested against (5.x); its assisted loop may differ, so the "
+            "predictions may be off.",
+            file=sys.stderr,
+        )
     tokenizer, target, draft = _load(args)
     prompts = [_encode(tokenizer, p, args.chat) for p in read_prompts(args.prompts)]
     eos = target.generation_config.eos_token_id
