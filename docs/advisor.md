@@ -24,8 +24,8 @@ The output lists the predicted speedup of each policy, then either a
 recommendation with the lines to set it, or "do not speculate" when no
 policy beats plain generation by enough. "Enough" is the larger of the
 margin (`--margin`, default 1.05) and the machine's own timing noise during
-the run: the advisor times plain generation at five points and reports how
-much it varied. On a machine whose speed moves by 10%, a predicted 1.08x is
+the run: the advisor times plain generation at five points and reports
+their relative standard deviation. On a machine whose speed moves by 10%, a predicted 1.08x is
 a coin flip, and the advisor says so instead of recommending it.
 
 ## Set the draft length on the draft model
@@ -69,8 +69,9 @@ the first token the draft gives a probability below 0.4.
 3. **Costs.** On your machine: the target's forward over `k` new tokens
    with a warm cache for every `k` a policy can verify; the prefills; the
    target's first forward, which covers the prompt and the first draft at
-   once; and the fixed cost of a `generate` call, of a round and of a
-   drafted token, fitted to assisted runs on a fixed random prompt (not your
+   once; the cost of a drafted token, from the draft's own `generate` timed
+   at several lengths; and the fixed cost of a `generate` call and of a
+   round, fitted to assisted runs on a fixed random prompt (not your
    prompts): very short ones, which pin the fixed costs, and ones at your
    output length and half of it.
 4. **Prediction.** Rounds times costs gives the predicted time of each

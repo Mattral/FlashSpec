@@ -125,8 +125,8 @@ class Advice:
     #: Whether scikit-learn is importable: then transformers adapts a
     #: confidence threshold during generation, which the replay keeps static.
     adaptive_threshold: bool = False
-    #: Half the spread (max - min) / median of the total plain time across
-    #: the timing points: how much this machine's speed moved during the run.
+    #: Relative standard deviation of the total plain time across the
+    #: timing points: how much this machine's speed moved during the run.
     timing_noise: float = 0.0
     #: Speedup a policy must reach to be recommended: the larger of
     #: ``margin`` and ``1 + timing_noise``.
@@ -286,7 +286,7 @@ def _advise(
         between=time_plain,  # plain timings spread over the same machine states as the costs
     )
     plain = [statistics.median(s) for s in samples]
-    noise = (max(totals) - min(totals)) / (2 * statistics.median(totals)) if totals else 0.0
+    noise = statistics.pstdev(totals) / statistics.fmean(totals) if len(totals) > 1 else 0.0
     plain_total = sum(plain)
     predictions = []
     for policy in policies:

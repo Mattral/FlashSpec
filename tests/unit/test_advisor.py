@@ -379,6 +379,14 @@ def test_plain_timing_is_spread_over_the_cost_measurement(
     assert "plain" in events[:first_cost] and "plain" in events[last_cost:]
 
 
+def test_draft_token_time_is_a_positive_slope() -> None:
+    """The draft's per-token cost comes from timing its own generate loop."""
+    from flashspec.advisor.costs import _draft_token_time
+
+    _, draft = _pair(0, 0.1, None)
+    assert _draft_token_time(draft, 8, 1) > 0
+
+
 def test_read_prompts(tmp_path: Path) -> None:
     """Prompts come from JSONL or from non-empty text lines."""
     (tmp_path / "p.jsonl").write_text('{"prompt": "a b"}\n\n{"prompt": "c"}\n')

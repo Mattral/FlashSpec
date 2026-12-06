@@ -12,16 +12,18 @@ Wall-clock seconds, medians after a warmup:
   ``target_first``: the target's first forward, over the prompt and
   ``max_draft`` drafted tokens at once (the first round has no separate
   prefill: the target sees the prompt and the first draft together);
-* ``call_overhead``, ``round_overhead`` and ``draft_token``: the fixed cost
-  of a ``generate`` call, of a round (the draft's ``generate`` call, the
-  comparison, cache cropping) and of one drafted token. All three are
-  fitted by non-negative least squares to real assisted runs at several
-  draft lengths and several output lengths on a fixed random prompt: 1
-  and 4 tokens, which pin the fixed costs (one new token needs no draft
-  at all), and two long ones that pin the per-round and per-token costs
-  (the advisor uses the output length being predicted and half of it),
-  never on the prompts being advised on, using the exact round structure
-  :func:`~flashspec.advisor.replay.replay` gives for those runs.
+* ``draft_token``: one drafted token inside the draft's ``generate`` loop,
+  measured directly as the slope of the draft's ``generate`` time over
+  several fixed lengths;
+* ``call_overhead`` and ``round_overhead``: the fixed cost of a
+  ``generate`` call and of a round (the draft's ``generate`` call, the
+  comparison, cache cropping). Both are fitted by non-negative least
+  squares to real assisted runs on a fixed random prompt, never on the
+  prompts being advised on, at several draft lengths and output lengths:
+  1 and 4 tokens, which pin the fixed costs (one new token needs no draft
+  at all), and the output length being predicted and half of it. Each run
+  is described by the exact round structure
+  :func:`~flashspec.advisor.replay.replay` gives for it.
 """
 
 from __future__ import annotations
@@ -223,6 +225,44 @@ def _prefill_time(model: PreTrainedModel, length: int, repeats: int, keep: int =
     return _median_seconds(lambda: model(input_ids=ids, use_cache=True, **extra), repeats, device)
 
 
+#: Draft lengths timed to measure the cost of one drafted token.
+DRAFT_STEPS = (1, 2, 3, 4, 6, 8)
+
+
+@torch.no_grad()
+def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> float:
+    """Seconds per token of the draft's own ``generate`` loop, loop overhead included.
+
+    Times ``draft.generate`` for several fixed lengths, interleaved, and
+    returns the least-squares slope of median time against length: the
+    intercept (prefill, call setup) belongs to the round, the slope to each
+    drafted token. Measured directly rather than fitted to assisted runs,
+    where it is confounded with the per-round cost.
+    """
+    device = next(draft.parameters()).device
+    ids = _random_ids(length, int(draft.config.vocab_size), 5, device)
+    model: Any = draft
+    configs = {k: plain_generation_config([], k) for k in DRAFT_STEPS}
+    samples: dict[int, list[float]] = {k: [] for k in DRAFT_STEPS}
+    for rep in range(repeats + 1):
+        order = DRAFT_STEPS[rep % len(DRAFT_STEPS) :] + DRAFT_STEPS[: rep % len(DRAFT_STEPS)]
+        for k in order:
+            synchronize(device)
+            start = time.perf_counter()
+            model.generate(
+                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=configs[k]
+            )
+            synchronize(device)
+            if rep:  # the first pass is a warmup
+                samples[k].append(time.perf_counter() - start)
+    xs = list(DRAFT_STEPS)
+    ys = [statistics.median(samples[k]) for k in xs]
+    mean_x, mean_y = statistics.fmean(xs), statistics.fmean(ys)
+    num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
+    den = sum((x - mean_x) ** 2 for x in xs)
+    return max(num / den, 0.0)
+
+
 def assisted_generate(
     target: PreTrainedModel,
     draft: PreTrainedModel,
@@ -401,9 +441,10 @@ def _measure_costs(
         costs.target_prefill[n] = _prefill_time(target, n, repeats)
         costs.target_first[n] = _prefill_time(target, n + max_draft, repeats, keep=max_draft + 1)
         costs.draft_prefill[n] = _prefill_time(draft, n, repeats)
+    costs.draft_token = _draft_token_time(draft, length, repeats)
     between()
 
-    # Fit per-call, per-round and per-drafted-token cost on a fixed random prompt.
+    # Fit per-call and per-round cost on a fixed random prompt.
     prompt = _random_ids(length, int(target.config.vocab_size), 3, device).reshape(-1)
     rows = []
     long_runs = (max(2, calibration_tokens // 2), calibration_tokens)
@@ -417,21 +458,23 @@ def _measure_costs(
                 CALIBRATION_REPEATS,
                 device,
             )
-            fixed = predict_seconds(rounds, length, costs)  # prefills and verify forwards only
+            # Everything but the call and round overheads, which are still zero here.
+            fixed = predict_seconds(rounds, length, costs)
             drafted = sum(r.drafted for r in rounds)
             charged = float(charged_draft_tokens(rounds))
-            rows.append((1.0, float(len(rounds)), charged, measured - fixed))
+            rows.append((1.0, float(len(rounds)), measured - fixed))
             costs.calibration.append(
                 {
                     "max_new_tokens": float(tokens),
                     "num_assistant_tokens": float(policy.num_assistant_tokens),
                     "rounds": float(len(rounds)),
                     "drafted": float(drafted),
+                    "charged_draft_tokens": charged,
                     "measured_seconds": measured,
                     "forward_seconds": fixed,
                 }
             )
         if tokens in long_runs:
             between()
-    costs.call_overhead, costs.round_overhead, costs.draft_token = _nnls(rows)
+    costs.call_overhead, costs.round_overhead = _nnls(rows)
     return costs
