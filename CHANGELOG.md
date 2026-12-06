@@ -33,6 +33,14 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   checked-in config says 1 and still loads; no stored result changes.
 
 ### Added
+- `flashspec.advisor` (`python -m flashspec.advisor`): predicts whether
+  `transformers` assisted generation is faster than plain generation on your
+  prompts and machine, for each draft-length policy, and recommends one or
+  says not to speculate. Greedy decoding. It replays the assisted loop
+  exactly over a recorded trace (tests compare its forward counts with real
+  runs) and measures the costs locally. It also prints the lines to set the
+  draft length on the draft model, where `transformers` reads them. See
+  `docs/advisor.md`.
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a

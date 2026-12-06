@@ -295,3 +295,30 @@ def test_fit_two_recovers_costs_and_stays_non_negative() -> None:
     assert a == pytest.approx(0.002) and b == pytest.approx(0.0005)
     a, b = _fit_two([(10, 10, -1.0), (10, 20, 0.5)])
     assert a >= 0 and b >= 0
+
+
+def test_validation_rules() -> None:
+    """The pre-registered rules in benchmarks/advisor/validate.py, on made-up numbers."""
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "validate", root / "benchmarks/advisor/validate.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rules = {
+        "R1_accuracy": {"median_abs_relative_error": 0.10, "max_abs_relative_error": 0.20},
+        "R2_decision": {"recommended_within": 0.95, "dont_speculate_ok_if_no_cell_above": 1.05},
+        "R3_no_slowdown": {"min_measured_speedup": 1.0},
+    }
+    measured = {"g=1": 0.9, "g=4": 1.4}
+    good = module._evaluate(rules, {"g=1": 0.92, "g=4": 1.38}, measured, "g=4")
+    assert good["pass"]
+    wrong_pick = module._evaluate(rules, {"g=1": 0.92, "g=4": 1.38}, measured, "g=1")
+    assert not wrong_pick["R2_pass"] and not wrong_pick["R3_pass"]
+    too_cautious = module._evaluate(rules, {"g=1": 0.92, "g=4": 1.38}, measured, None)
+    assert not too_cautious["R2_pass"]
+    inaccurate = module._evaluate(rules, {"g=1": 0.92, "g=4": 1.8}, measured, "g=4")
+    assert not inaccurate["R1_pass"]
