@@ -16,8 +16,10 @@ Wall-clock seconds, medians after a warmup:
   of a ``generate`` call, of a round (the draft's ``generate`` call, the
   comparison, cache cropping) and of one drafted token. All three are
   fitted by non-negative least squares to real assisted runs at several
-  draft lengths and two output lengths (the advisor uses the output length
-  being predicted and half of it) on a fixed random prompt,
+  draft lengths and several output lengths on a fixed random prompt: 1
+  and 4 tokens, which pin the fixed costs (one new token needs no draft
+  at all), and two long ones that pin the per-round and per-token costs
+  (the advisor uses the output length being predicted and half of it),
   never on the prompts being advised on, using the exact round structure
   :func:`~flashspec.advisor.replay.replay` gives for those runs.
 """
@@ -48,8 +50,8 @@ from flashspec.advisor.trace import (
 __all__ = ["Costs", "assisted_generate", "measure_costs", "predict_seconds", "synchronize"]
 
 #: Draft lengths of the calibration runs; spread out so the fit separates
-#: per-round from per-token cost. Each runs at two output lengths, which
-#: separates per-call from per-round cost.
+#: per-round from per-token cost. Each runs at several output lengths, down
+#: to one token, which separates per-call from per-round cost.
 CALIBRATION_POLICIES = (Policy(1), Policy(2), Policy(4), Policy(8))
 
 #: Timed repeats of each calibration run (median).
@@ -404,7 +406,9 @@ def _measure_costs(
     # Fit per-call, per-round and per-drafted-token cost on a fixed random prompt.
     prompt = _random_ids(length, int(target.config.vocab_size), 3, device).reshape(-1)
     rows = []
-    for tokens in (max(2, calibration_tokens // 2), calibration_tokens):
+    long_runs = (max(2, calibration_tokens // 2), calibration_tokens)
+    short_runs = tuple(n for n in (1, 4) if n < long_runs[0])
+    for tokens in (*short_runs, *long_runs):
         run = greedy_trace(target, draft, prompt, tokens, eos_token_id)
         for policy in CALIBRATION_POLICIES:
             rounds = replay(run.trace, policy)
@@ -427,6 +431,7 @@ def _measure_costs(
                     "forward_seconds": fixed,
                 }
             )
-        between()
+        if tokens in long_runs:
+            between()
     costs.call_overhead, costs.round_overhead, costs.draft_token = _nnls(rows)
     return costs

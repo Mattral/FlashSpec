@@ -70,8 +70,9 @@ the first token the draft gives a probability below 0.4.
    with a warm cache for every `k` a policy can verify; the prefills; the
    target's first forward, which covers the prompt and the first draft at
    once; and the fixed cost of a `generate` call, of a round and of a
-   drafted token, fitted to assisted runs at your output length and half of
-   it, on a fixed random prompt (not your prompts).
+   drafted token, fitted to assisted runs on a fixed random prompt (not your
+   prompts): very short ones, which pin the fixed costs, and ones at your
+   output length and half of it.
 4. **Prediction.** Rounds times costs gives the predicted time of each
    policy; plain generation is measured, not predicted, at five points
    spread over the cost measurement. A laptop CPU can change speed by more
