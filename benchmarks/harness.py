@@ -459,11 +459,35 @@ def load_benchmark_config(path: Path) -> dict[str, Any]:
     try:
         import yaml
     except ImportError:
-        return _parse_simple_yaml(text)
+        parsed = _parse_simple_yaml(text)
+        _require_batch_size_one(parsed, str(path))
+        return parsed
     loaded = yaml.safe_load(text)
     if not isinstance(loaded, dict):
         raise ValueError(f"{path} did not contain a mapping.")
+    _require_batch_size_one(loaded, str(path))
     return loaded
+
+
+def _require_batch_size_one(config: dict[str, Any], source: str) -> None:
+    """Refuse a ``batch_size`` other than 1.
+
+    The harness generates one prompt at a time; nothing reads
+    ``batch_size``. Before this check a config with ``batch_size: 4`` ran
+    batch 1 and wrote results that looked like a batch-4 measurement
+    (issue #60). Every checked-in config says 1.
+
+    Raises
+    ------
+    ValueError
+        If ``batch_size`` is present and is not 1.
+    """
+    value = config.get("batch_size", 1)
+    if isinstance(value, bool) or value != 1:
+        raise ValueError(
+            f"{source}: batch_size={value!r} is not supported. The harness generates one prompt "
+            "at a time and would report a batch-1 measurement under that label. Use batch_size: 1."
+        )
 
 
 def _parse_simple_yaml(text: str) -> dict[str, Any]:
@@ -1159,7 +1183,10 @@ def run_paired_generations(
     RuntimeError
         If a non-toy model cannot be loaded, Alpaca is requested, or a
         real prompt set has no tokenizer. No partial result is implied.
+    ValueError
+        If ``batch_size`` is not 1.
     """
+    _require_batch_size_one(config, "config")
     device = resolve_device(str(config.get("device", "auto")))
     model_name = str(config.get("model", "toy"))
     gamma = int(config.get("gamma", 4))
