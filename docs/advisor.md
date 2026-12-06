@@ -69,7 +69,11 @@ the first token the draft gives a probability below 0.4.
    drafted token, fitted to assisted runs at your output length and half of
    it, on a fixed random prompt (not your prompts).
 4. **Prediction.** Rounds times costs gives the predicted time of each
-   policy; plain generation is measured, not predicted.
+   policy; plain generation is measured, not predicted, at five points
+   spread over the cost measurement. A laptop CPU can change speed by more
+   than 10% between phases of a run (mixed core types, power management);
+   spreading the plain timings keeps the ratio from depending on which
+   phase was fast.
 
 The advisor runs both models with library-default generation settings.
 `generate()` otherwise fills every setting a call leaves unset from the

@@ -343,6 +343,38 @@ def test_advise_returns_a_prediction_per_policy() -> None:
     json.dumps(asdict(advice))
 
 
+def test_plain_timing_is_spread_over_the_cost_measurement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Five plain timings per prompt, interleaved with the cost stages, not one block."""
+    import importlib
+
+    advise_module = importlib.import_module("flashspec.advisor.advise")
+    costs_module = importlib.import_module("flashspec.advisor.costs")
+
+    events: list[str] = []
+    real_plain, real_prefill = advise_module._time_plain, costs_module._prefill_time
+
+    def plain(*args: object) -> float:
+        events.append("plain")
+        return real_plain(*args)  # type: ignore[arg-type]
+
+    def prefill(*args: object, **kwargs: object) -> float:
+        events.append("cost")
+        return real_prefill(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(advise_module, "_time_plain", plain)
+    monkeypatch.setattr(costs_module, "_prefill_time", prefill)
+    target, draft = _pair(1, 0.05, None)
+    prompts = [
+        torch.randint(1, 64, (6,), generator=torch.Generator().manual_seed(i)) for i in (0, 1)
+    ]
+    advise(target, draft, prompts, 8, policies=POLICIES[:2])
+    assert events.count("plain") == 10
+    first_cost, last_cost = events.index("cost"), len(events) - events[::-1].index("cost")
+    assert "plain" in events[:first_cost] and "plain" in events[last_cost:]
+
+
 def test_read_prompts(tmp_path: Path) -> None:
     """Prompts come from JSONL or from non-empty text lines."""
     (tmp_path / "p.jsonl").write_text('{"prompt": "a b"}\n\n{"prompt": "c"}\n')

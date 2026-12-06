@@ -136,23 +136,18 @@ def _time_plain(
     prompt: torch.Tensor,
     max_new_tokens: int,
     eos_token_id: EosIds,
-    repeats: int,
 ) -> float:
+    """Return the seconds of one plain greedy ``generate`` (the caller warms up)."""
     ids = prompt.reshape(1, -1).to(next(target.parameters()).device)
     model: Any = target
     config = plain_generation_config(eos_token_id, max_new_tokens)
-    times = []
     device = next(target.parameters()).device
-    for _ in range(repeats):  # the caller warms up
-        synchronize(device)
-        start = time.perf_counter()
-        with torch.no_grad():
-            model.generate(
-                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config
-            )
-        synchronize(device)
-        times.append(time.perf_counter() - start)
-    return statistics.median(times)
+    synchronize(device)
+    start = time.perf_counter()
+    with torch.no_grad():
+        model.generate(input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config)
+    synchronize(device)
+    return time.perf_counter() - start
 
 
 def _warmup(target: PreTrainedModel, prompt: torch.Tensor, eos_token_id: EosIds) -> None:
@@ -197,7 +192,7 @@ def advise(
     max_new_tokens: int,
     eos_token_id: EosIds = None,
     policies: Sequence[Policy] = DEFAULT_POLICIES,
-    repeats: int = 3,
+    repeats: int = 1,
     margin: float = 1.05,
 ) -> Advice:
     """Predict the speedup of each policy on these prompts and pick one.
@@ -216,7 +211,8 @@ def advise(
     policies : Sequence[Policy]
         Draft-length policies to compare.
     repeats : int
-        Timed repeats for plain generation (median).
+        Plain-generation timings per prompt at each of five points spread
+        over the cost measurement; the median of all of them is used.
     margin : float
         Recommend a policy only when its predicted speedup is at least this.
 
@@ -255,7 +251,14 @@ def _advise(
         greedy_trace(target, draft, p, max_new_tokens, eos_token_id) for p in prompts
     ]
     _warmup(target, prompts[0], eos_token_id)
-    plain = [_time_plain(target, p, max_new_tokens, eos_token_id, repeats) for p in prompts]
+    samples: list[list[float]] = [[] for _ in prompts]
+
+    def time_plain() -> None:
+        for _ in range(repeats):
+            for i, p in enumerate(prompts):
+                samples[i].append(_time_plain(target, p, max_new_tokens, eos_token_id))
+
+    time_plain()
     lengths = [r.prompt_length for r in runs]
     context = int(statistics.median(lengths)) + max_new_tokens // 2
     costs = measure_costs(
@@ -266,7 +269,9 @@ def _advise(
         max_draft=max(p.num_assistant_tokens for p in policies),
         calibration_tokens=max(max_new_tokens, 2),  # calibrate at the length being predicted
         eos_token_id=eos_token_id,
+        between=time_plain,  # plain timings spread over the same machine states as the costs
     )
+    plain = [statistics.median(s) for s in samples]
     plain_total = sum(plain)
     predictions = []
     for policy in policies:

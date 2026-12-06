@@ -50,7 +50,10 @@ __all__ = ["Costs", "assisted_generate", "measure_costs", "predict_seconds", "sy
 #: Draft lengths of the calibration runs; spread out so the fit separates
 #: per-round from per-token cost. Each runs at two output lengths, which
 #: separates per-call from per-round cost.
-CALIBRATION_POLICIES = (Policy(1), Policy(4), Policy(8))
+CALIBRATION_POLICIES = (Policy(1), Policy(2), Policy(4), Policy(8))
+
+#: Timed repeats of each calibration run (median).
+CALIBRATION_REPEATS = 5
 
 
 def _interpolate(table: dict[int, float], n: int) -> float:
@@ -326,6 +329,7 @@ def measure_costs(
     repeats: int = 7,
     calibration_tokens: int = 48,
     eos_token_id: EosIds = None,
+    between: Callable[[], None] | None = None,
 ) -> Costs:
     """Measure :class:`Costs` for this pair on this machine.
 
@@ -348,6 +352,12 @@ def measure_costs(
     eos_token_id : int or Sequence[int], optional
         End-of-sequence id(s), as in the runs being predicted; ``None``
         takes the target's.
+    between : callable, optional
+        Called after each stage (forward times, prefills, each calibration
+        length). The advisor times plain generation there, so that plain
+        and assisted costs are measured across the same machine states: on
+        CPUs with mixed core types or aggressive power management, speed
+        can drift by more than 10% between phases of a run.
     """
     eos_token_id = resolve_eos(target, eos_token_id)
     with neutral_generation_configs(target, draft):
@@ -360,6 +370,7 @@ def measure_costs(
             repeats,
             calibration_tokens,
             eos_token_id,
+            between or (lambda: None),
         )
 
 
@@ -372,6 +383,7 @@ def _measure_costs(
     repeats: int,
     calibration_tokens: int,
     eos_token_id: EosIds,
+    between: Callable[[], None],
 ) -> Costs:
     costs = Costs(
         context=context,
@@ -380,12 +392,14 @@ def _measure_costs(
         round_overhead=0.0,
         max_draft=max_draft,
     )
+    between()
     device = next(target.parameters()).device
     length = max(8, int(statistics.median(prompt_lengths))) if prompt_lengths else 32
     for n in sorted({*prompt_lengths, length}):
         costs.target_prefill[n] = _prefill_time(target, n, repeats)
         costs.target_first[n] = _prefill_time(target, n + max_draft, repeats, keep=max_draft + 1)
         costs.draft_prefill[n] = _prefill_time(draft, n, repeats)
+    between()
 
     # Fit per-call, per-round and per-drafted-token cost on a fixed random prompt.
     prompt = _random_ids(length, int(target.config.vocab_size), 3, device).reshape(-1)
@@ -396,7 +410,7 @@ def _measure_costs(
             rounds = replay(run.trace, policy)
             measured = _median_seconds(
                 partial(assisted_generate, target, draft, prompt, tokens, policy, eos_token_id),
-                max(3, repeats // 2),
+                CALIBRATION_REPEATS,
                 device,
             )
             fixed = predict_seconds(rounds, length, costs)  # prefills and verify forwards only
@@ -413,5 +427,6 @@ def _measure_costs(
                     "forward_seconds": fixed,
                 }
             )
+        between()
     costs.call_overhead, costs.round_overhead, costs.draft_token = _nnls(rows)
     return costs
