@@ -338,6 +338,10 @@ def test_advise_returns_a_prediction_per_policy() -> None:
     assert [p.policy for p in advice.predictions] == ["g=1", "g=4", "g=20"]
     assert all(p.speedup > 0 for p in advice.predictions)
     assert advice.recommended in (None, *[p.policy for p in advice.predictions])
+    assert advice.timing_noise >= 0
+    assert advice.threshold == pytest.approx(max(advice.margin, 1 + advice.timing_noise))
+    if advice.recommended is not None:
+        assert advice.best().speedup >= advice.threshold
     from dataclasses import asdict
 
     json.dumps(asdict(advice))
@@ -408,6 +412,7 @@ def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert code == 0
     printed = capsys.readouterr().out
     assert "recommendation:" in printed and "break-even acceptance" in printed
+    assert "timing noise" in printed
     record = json.loads(out.read_text())
     assert record["prompts"] == 2 and len(record["predictions"]) == 12
 

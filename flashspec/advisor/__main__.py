@@ -60,6 +60,9 @@ def render(advice: Advice) -> str:
         f"{advice.tokens} tokens "
         f"({advice.prompts} prompts); the draft agrees with the target on "
         f"{advice.acceptance:.0%} of tokens",
+        f"timing noise: plain generation varied by +/-{advice.timing_noise:.0%} during this run; "
+        f"a policy is recommended only at {advice.threshold:.2f}x or more "
+        f"(margin {advice.margin:.2f}x)",
         "",
         f"{'policy':<24}{'predicted speedup':>18}{'target forwards':>17}",
     ]
@@ -71,7 +74,7 @@ def render(advice: Advice) -> str:
         best = advice.best()
         lines.append(
             f"recommendation: do not speculate. The best policy ({best.policy}) is predicted "
-            f"at {best.speedup:.2f}x, below the {advice.margin:.2f}x margin."
+            f"at {best.speedup:.2f}x, below the {advice.threshold:.2f}x needed."
         )
     else:
         chosen = next(p for p in advice.predictions if p.policy == advice.recommended)

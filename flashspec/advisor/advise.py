@@ -125,6 +125,12 @@ class Advice:
     #: Whether scikit-learn is importable: then transformers adapts a
     #: confidence threshold during generation, which the replay keeps static.
     adaptive_threshold: bool = False
+    #: Half the spread (max - min) / median of the total plain time across
+    #: the timing points: how much this machine's speed moved during the run.
+    timing_noise: float = 0.0
+    #: Speedup a policy must reach to be recommended: the larger of
+    #: ``margin`` and ``1 + timing_noise``.
+    threshold: float = 0.0
 
     def best(self) -> Prediction:
         """Return the policy with the highest predicted speedup."""
@@ -214,7 +220,9 @@ def advise(
         Plain-generation timings per prompt at each of five points spread
         over the cost measurement; the median of all of them is used.
     margin : float
-        Recommend a policy only when its predicted speedup is at least this.
+        Recommend a policy only when its predicted speedup is at least this,
+        and at least ``1 + timing_noise`` (the machine's own drift during
+        the run, measured from the spread plain timings).
 
     Returns
     -------
@@ -231,8 +239,9 @@ def advise(
     with neutral_generation_configs(target, draft):
         advice = _advise(target, draft, prompts, max_new_tokens, eos_token_id, policies, repeats)
     advice.margin = margin
+    advice.threshold = max(margin, 1.0 + advice.timing_noise)
     best = advice.best()
-    advice.recommended = best.policy if best.speedup >= margin else None
+    advice.recommended = best.policy if best.speedup >= advice.threshold else None
     advice.checkpoint_overrides = overrides
     advice.adaptive_threshold = importlib.util.find_spec("sklearn") is not None
     return advice
@@ -252,11 +261,16 @@ def _advise(
     ]
     _warmup(target, prompts[0], eos_token_id)
     samples: list[list[float]] = [[] for _ in prompts]
+    totals: list[float] = []  # total plain time at each timing point
 
     def time_plain() -> None:
         for _ in range(repeats):
+            point = 0.0
             for i, p in enumerate(prompts):
-                samples[i].append(_time_plain(target, p, max_new_tokens, eos_token_id))
+                seconds = _time_plain(target, p, max_new_tokens, eos_token_id)
+                samples[i].append(seconds)
+                point += seconds
+            totals.append(point)
 
     time_plain()
     lengths = [r.prompt_length for r in runs]
@@ -272,6 +286,7 @@ def _advise(
         between=time_plain,  # plain timings spread over the same machine states as the costs
     )
     plain = [statistics.median(s) for s in samples]
+    noise = (max(totals) - min(totals)) / (2 * statistics.median(totals)) if totals else 0.0
     plain_total = sum(plain)
     predictions = []
     for policy in policies:
@@ -315,4 +330,5 @@ def _advise(
         margin=0.0,
         costs=asdict(costs),
         break_even_acceptance=break_even,
+        timing_noise=noise,
     )

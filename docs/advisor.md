@@ -22,7 +22,11 @@ with one prompt per line). Use prompts like the ones you serve, and
 
 The output lists the predicted speedup of each policy, then either a
 recommendation with the lines to set it, or "do not speculate" when no
-policy beats plain generation by the margin (`--margin`, default 1.05).
+policy beats plain generation by enough. "Enough" is the larger of the
+margin (`--margin`, default 1.05) and the machine's own timing noise during
+the run: the advisor times plain generation at five points and reports how
+much it varied. On a machine whose speed moves by 10%, a predicted 1.08x is
+a coin flip, and the advisor says so instead of recommending it.
 
 ## Set the draft length on the draft model
 
@@ -143,7 +147,11 @@ Treat a predicted speedup near the margin as a tie.
 - Batch size 1, one device.
 - The costs are measured at one context length (a typical prompt plus half
   the output); very long generations change the cost per token.
-- Timing on a busy machine is noisy; run the advisor where you will serve.
+- Timing on a busy machine is noisy; run the advisor where you will serve,
+  with the threads and background load you serve with. The validation
+  below ran on an otherwise idle laptop, so it shows the advisor at its
+  most accurate; a loaded server will see more noise (which the advisor
+  measures and reports, and which raises its bar for recommending).
 - A confidence threshold that `transformers` adapts (it does when
   scikit-learn is installed) is replayed as static; the output says so
   when it applies.
