@@ -26,6 +26,12 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   generated block is current, that no README table is wider than six columns
   or has a cell over 100 characters, and that no unrounded number appears.
 
+### Fixed
+- The benchmark harness refuses a `batch_size` other than 1 (issue #60).
+  Nothing in the harness batches prompts, so a config with `batch_size: 4`
+  ran batch 1 and wrote results labelled as a batch-4 measurement. Every
+  checked-in config says 1 and still loads; no stored result changes.
+
 ### Added
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
