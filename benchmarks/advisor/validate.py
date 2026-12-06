@@ -40,6 +40,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from flashspec.advisor import Policy, advise, assisted_generate  # noqa: E402
+from flashspec.advisor.costs import synchronize  # noqa: E402
 from flashspec.advisor.trace import plain_generation_config  # noqa: E402
 
 
@@ -83,9 +84,11 @@ def _prompts(config: dict[str, Any], tokenizer: Any, chat: bool) -> list[torch.T
     return out
 
 
-def _time(fn: Any) -> float:  # noqa: ANN401
+def _time(fn: Any, device: torch.device) -> float:  # noqa: ANN401
+    synchronize(device)
     start = time.perf_counter()
     fn()
+    synchronize(device)
     return time.perf_counter() - start
 
 
@@ -102,6 +105,7 @@ def _measure(
     names = ["plain"] + [p.label() for p in policies]
     per_prompt: dict[str, list[float]] = {n: [] for n in names}
     config = plain_generation_config(eos, max_new)
+    device = next(target.parameters()).device
     for prompt in prompts:
         ids = prompt.view(1, -1)
         runs = {
@@ -123,7 +127,7 @@ def _measure(
         for rep in range(repeats):
             order = names[rep % len(names) :] + names[: rep % len(names)]
             for name in order:
-                samples[name].append(_time(runs[name]))
+                samples[name].append(_time(runs[name], device))
         for name in names:
             per_prompt[name].append(statistics.median(samples[name]))
     plain_total = sum(per_prompt["plain"])

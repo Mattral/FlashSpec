@@ -23,7 +23,7 @@ from typing import Any
 import torch
 from transformers import PreTrainedModel
 
-from flashspec.advisor.costs import Costs, measure_costs, predict_seconds
+from flashspec.advisor.costs import Costs, measure_costs, predict_seconds, synchronize
 from flashspec.advisor.replay import Policy, replay
 from flashspec.advisor.trace import EosIds, TracedRun, greedy_trace, plain_generation_config
 
@@ -87,12 +87,15 @@ def _time_plain(
     model: Any = target
     config = plain_generation_config(eos_token_id, max_new_tokens)
     times = []
+    device = next(target.parameters()).device
     for _ in range(repeats):
+        synchronize(device)
         start = time.perf_counter()
         with torch.no_grad():
             model.generate(
                 input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config
             )
+        synchronize(device)
         times.append(time.perf_counter() - start)
     return statistics.median(times)
 

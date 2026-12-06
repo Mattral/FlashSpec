@@ -33,7 +33,7 @@ from transformers import PreTrainedModel
 from flashspec.advisor.replay import Iteration, Policy, replay
 from flashspec.advisor.trace import EosIds, greedy_trace, plain_generation_config
 
-__all__ = ["Costs", "assisted_generate", "measure_costs", "predict_seconds"]
+__all__ = ["Costs", "assisted_generate", "measure_costs", "predict_seconds", "synchronize"]
 
 #: Draft lengths of the calibration runs; spread out so the fit separates
 #: per-round from per-token cost.
@@ -61,12 +61,26 @@ class Costs:
         return self.target_forward[top] + max(step, 0.0) * (tokens - top)
 
 
-def _median_seconds(fn: Callable[[], object], repeats: int) -> float:
+def synchronize(device: torch.device) -> None:
+    """Wait for queued work on ``device``; CUDA and MPS run asynchronously.
+
+    Without this a timer around a GPU call measures the kernel launch, not
+    the work, and every cost comes out far too small.
+    """
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    elif device.type == "mps":
+        torch.mps.synchronize()
+
+
+def _median_seconds(fn: Callable[[], object], repeats: int, device: torch.device) -> float:
     fn()  # warmup
     times = []
     for _ in range(repeats):
+        synchronize(device)
         start = time.perf_counter()
         fn()
+        synchronize(device)
         times.append(time.perf_counter() - start)
     return statistics.median(times)
 
@@ -98,8 +112,10 @@ def _forward_times(
     for rep in range(repeats + 1):
         shift = rep % len(order)
         for k in order[shift:] + order[:shift]:
+            synchronize(device)
             start = time.perf_counter()
             model(input_ids=inputs[k], use_cache=True, **{name: cache})
+            synchronize(device)
             elapsed = time.perf_counter() - start
             cache.crop(-k)  # negative: tokens to drop (transformers 4 and 5)
             if rep:  # the first pass is a warmup
@@ -116,7 +132,7 @@ def _forward_times(
 def _prefill_time(model: PreTrainedModel, length: int, repeats: int) -> float:
     device = next(model.parameters()).device
     ids = _random_ids(length, int(model.config.vocab_size), 1, device)
-    return _median_seconds(lambda: model(input_ids=ids, use_cache=True), repeats)
+    return _median_seconds(lambda: model(input_ids=ids, use_cache=True), repeats, device)
 
 
 def assisted_generate(
@@ -246,6 +262,7 @@ def measure_costs(
                 assisted_generate, target, draft, prompt, calibration_tokens, policy, eos_token_id
             ),
             max(3, repeats // 2),
+            device,
         )
         fixed = predict_seconds(rounds, length, costs)  # prefills and verify forwards only
         drafted = sum(r.drafted for r in rounds)

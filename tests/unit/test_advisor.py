@@ -322,3 +322,14 @@ def test_validation_rules() -> None:
     assert not too_cautious["R2_pass"]
     inaccurate = module._evaluate(rules, {"g=1": 0.92, "g=4": 1.8}, measured, "g=4")
     assert not inaccurate["R1_pass"]
+
+
+def test_every_timed_call_waits_for_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GPU work is asynchronous: each timed call is bracketed by a synchronize."""
+    from flashspec.advisor import costs
+
+    events: list[str] = []
+    monkeypatch.setattr(costs, "synchronize", lambda device: events.append("sync"))
+    costs._median_seconds(lambda: events.append("call"), 3, torch.device("cpu"))
+    timed = events[1:]  # the first call is the untimed warmup
+    assert timed == ["sync", "call", "sync"] * 3
