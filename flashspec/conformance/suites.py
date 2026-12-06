@@ -7,6 +7,8 @@ reference before any engine is judged against it.
 
 from __future__ import annotations
 
+from typing import Any
+
 from transformers import CompileConfig, PreTrainedModel
 
 from flashspec.conformance.check import Case
@@ -32,8 +34,26 @@ _SETTINGS = {
 }
 
 
+def _assisted(
+    name: str,
+    target: PreTrainedModel,
+    draft: PreTrainedModel,
+    settings: SamplingSettings,
+    **options: Any,  # noqa: ANN401
+) -> Case:
+    """Build an assisted-generation case that records exactly the options it runs with."""
+    return Case(
+        name,
+        lambda: transformers_assisted(target, draft, **options),
+        settings,
+        options=tuple((key, repr(value)) for key, value in sorted(options.items())),
+    )
+
+
 def _transformers(target: PreTrainedModel, draft: PreTrainedModel) -> list[Case]:
     s = _SETTINGS
+    fixed = {"num_assistant_tokens": 4, "assistant_confidence_threshold": 0.0}
+    static = {**fixed, "cache_implementation": "static"}
     cases = [
         Case("control-plain-T1", lambda: transformers_plain(target), s["T1"], control=True),
         Case(
@@ -42,58 +62,35 @@ def _transformers(target: PreTrainedModel, draft: PreTrainedModel) -> list[Case]
         Case("control-plain-rep1.3", lambda: transformers_plain(target), s["rep1.3"], control=True),
     ]
     for key in ("T1", "T0.7", "T1.3-topk5", "topp0.8", "minp0.1", "rep1.3"):
-        cases.append(
-            Case(
-                f"assisted-dynamic-{key}",
-                lambda: transformers_assisted(target, draft, num_assistant_tokens=4),
-                s[key],
-                options=(("cache", "dynamic"), ("num_assistant_tokens", "4")),
-            )
-        )
+        cases.append(_assisted(f"assisted-dynamic-{key}", target, draft, s[key], **fixed))
     cases += [
-        Case(
+        _assisted("assisted-defaults-T1", target, draft, s["T1"]),
+        _assisted(
             "assisted-heuristic-T1",
-            lambda: transformers_assisted(
-                target, draft, num_assistant_tokens=4, num_assistant_tokens_schedule="heuristic"
-            ),
+            target,
+            draft,
             s["T1"],
-            options=(("schedule", "heuristic"),),
+            num_assistant_tokens=4,
+            num_assistant_tokens_schedule="heuristic",
+            assistant_confidence_threshold=0.0,
         ),
-        Case(
+        _assisted(
             "assisted-confidence0.4-T1",
-            lambda: transformers_assisted(
-                target, draft, num_assistant_tokens=6, assistant_confidence_threshold=0.4
-            ),
+            target,
+            draft,
             s["T1"],
-            options=(("assistant_confidence_threshold", "0.4"),),
+            num_assistant_tokens=6,
+            assistant_confidence_threshold=0.4,
         ),
-        Case(
-            "assisted-static-T1",
-            lambda: transformers_assisted(
-                target, draft, num_assistant_tokens=4, cache_implementation="static"
-            ),
-            s["T1"],
-            options=(("cache", "static"),),
-        ),
-        Case(
-            "assisted-static-rep1.3",
-            lambda: transformers_assisted(
-                target, draft, num_assistant_tokens=4, cache_implementation="static"
-            ),
-            s["rep1.3"],
-            options=(("cache", "static"),),
-        ),
-        Case(
+        _assisted("assisted-static-T1", target, draft, s["T1"], **static),
+        _assisted("assisted-static-rep1.3", target, draft, s["rep1.3"], **static),
+        _assisted(
             "assisted-static-compiled-T1",
-            lambda: transformers_assisted(
-                target,
-                draft,
-                num_assistant_tokens=4,
-                cache_implementation="static",
-                compile_config=CompileConfig(fullgraph=False, dynamic=False),
-            ),
+            target,
+            draft,
             s["T1"],
-            options=(("cache", "static"), ("compile", "CompileConfig(fullgraph=False)")),
+            **static,
+            compile_config=CompileConfig(fullgraph=False, dynamic=False),
         ),
         Case(
             "prompt-lookup-T1",

@@ -8,6 +8,7 @@ supported" instead of testing something else by accident.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +20,7 @@ from flashspec.conformance.reference import SamplingSettings
 from flashspec.utils.config import DrafterStrategy
 
 __all__ = [
+    "ASSISTANT_OPTIONS",
     "Sampler",
     "UnsupportedSettingError",
     "flashspec_engine",
@@ -38,6 +40,14 @@ def _new_tokens(output: torch.Tensor, prompt_len: int, eos: int | None) -> tuple
     if eos is not None and eos in tokens:
         tokens = tokens[: tokens.index(eos) + 1]
     return tuple(int(t) for t in tokens)
+
+
+#: Draft-length settings ``transformers`` reads from the assistant's config.
+ASSISTANT_OPTIONS = (
+    "num_assistant_tokens",
+    "num_assistant_tokens_schedule",
+    "assistant_confidence_threshold",
+)
 
 
 @dataclass
@@ -61,14 +71,31 @@ class _TransformersSampler:
             "repetition_penalty": settings.repetition_penalty,
             **self.options,
         }
-        if self.draft is not None:
-            kwargs["assistant_model"] = self.draft
+        assistant = {k: kwargs.pop(k) for k in ASSISTANT_OPTIONS if k in kwargs}
+        if assistant and self.draft is None:
+            raise ValueError(f"{sorted(assistant)} need an assistant model")
         # Explicit mask: without it ``generate`` infers one from the pad id,
         # and a prompt token equal to the pad id would be masked as padding.
         mask = torch.ones_like(prompt)
         model: Any = self.target  # generate() is not typed precisely enough for mypy
-        with torch.no_grad():
-            output = model.generate(prompt, attention_mask=mask, **kwargs)
+        if self.draft is None:
+            with torch.no_grad():
+                output = model.generate(prompt, attention_mask=mask, **kwargs)
+            return _new_tokens(output, prompt.shape[1], eos)
+        # transformers reads the draft-length settings from the assistant's own
+        # generation_config and ignores them as generate() arguments. A fresh
+        # copy per call also undoes the "heuristic" schedule's write-back.
+        saved = self.draft.generation_config
+        configured = copy.deepcopy(saved)
+        configured.update(**assistant)  # type: ignore[no-untyped-call]
+        self.draft.generation_config = configured
+        try:
+            with torch.no_grad():
+                output = model.generate(
+                    prompt, attention_mask=mask, assistant_model=self.draft, **kwargs
+                )
+        finally:
+            self.draft.generation_config = saved
         return _new_tokens(output, prompt.shape[1], eos)
 
 
@@ -82,11 +109,14 @@ def transformers_assisted(
     draft: PreTrainedModel,
     **options: Any,  # noqa: ANN401
 ) -> Sampler:
-    """``generate(assistant_model=draft, do_sample=True)`` with extra ``generate`` options.
+    """``generate(assistant_model=draft, do_sample=True)`` with extra options.
 
-    Useful options: ``num_assistant_tokens``, ``num_assistant_tokens_schedule``,
-    ``assistant_confidence_threshold``, ``cache_implementation="static"``,
-    ``compile_config``.
+    ``num_assistant_tokens``, ``num_assistant_tokens_schedule`` and
+    ``assistant_confidence_threshold`` are set on the draft's
+    ``generation_config`` for each call, which is where ``transformers``
+    reads them (as ``generate`` arguments they are ignored, up to at least
+    5.26). Other options, such as ``cache_implementation="static"`` or
+    ``compile_config``, go to ``generate``.
     """
     return _TransformersSampler(target, draft, dict(options))
 

@@ -27,6 +27,7 @@ from flashspec.conformance import (
     holm,
     make_binning,
     run_case,
+    transformers_assisted,
     transformers_plain,
 )
 from flashspec.conformance.__main__ import main
@@ -193,3 +194,31 @@ def test_cli_export_oracle(tmp_path: Path) -> None:
     assert main(["export-oracle", str(tmp_path / "oracle")]) == 0
     spec = json.loads((tmp_path / "oracle" / "oracle.json").read_text())
     assert spec["vocab_size"] == 16
+
+
+def test_assistant_settings_take_effect_and_do_not_leak(pair: Pair) -> None:
+    """Draft-length settings reach transformers; the draft's config is restored."""
+    target, draft = pair
+    original = draft.generation_config
+    calls: list[int] = []
+    handle = draft.register_forward_hook(lambda *_: calls.append(1))
+    try:
+        counts = []
+        for tokens in (1, 6):
+            sampler = transformers_assisted(
+                target,
+                draft,
+                num_assistant_tokens=tokens,
+                num_assistant_tokens_schedule="heuristic",
+                assistant_confidence_threshold=0.0,
+            )
+            calls.clear()
+            torch.manual_seed(0)
+            for _ in range(5):
+                sampler(PROMPT, 3, SamplingSettings())
+            counts.append(len(calls))
+    finally:
+        handle.remove()
+    assert counts[0] < counts[1]
+    assert draft.generation_config is original
+    assert original.num_assistant_tokens is None  # the heuristic's write-back did not stick

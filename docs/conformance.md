@@ -53,11 +53,17 @@ the noise floor are noise.
 
 | suite | what it runs |
 |---|---|
-| `transformers` | `generate(assistant_model=...)` with a dynamic and a static cache, temperature, top-k, top-p, min-p and repetition penalty, the heuristic token schedule, a confidence threshold, and prompt lookup |
+| `transformers` | `generate(assistant_model=...)` with its defaults, with a dynamic and a static cache, temperature, top-k, top-p, min-p and repetition penalty, the heuristic token schedule, a confidence threshold, and prompt lookup |
 | `flashspec` | FlashSpec's `SpeculativeEngine` with its default drafter strategy and the bandit |
 
 A setting an engine cannot express is recorded as `unsupported`, never tested
 as something else.
+
+`transformers` reads `num_assistant_tokens`, `num_assistant_tokens_schedule` and
+`assistant_confidence_threshold` from the draft model's `generation_config`; as
+`generate()` arguments they are ignored (up to at least 5.26). The suite sets them
+on a copy of the draft's config for each call, and each case records the options
+it ran with.
 
 ## Testing another engine
 
