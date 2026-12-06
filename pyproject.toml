@@ -164,7 +164,7 @@ type = "layers"
 # Higher layers may import lower layers. Siblings in one layer may not
 # import each other. utils is the base.
 layers = [
-    "flashspec.serve | flashspec.conformance",
+    "flashspec.serve | flashspec.conformance | flashspec.advisor",
     "flashspec.engine",
     "flashspec.export | flashspec.sampling | flashspec.bandit | flashspec.metrics | flashspec.kernels",
     "flashspec.utils",
