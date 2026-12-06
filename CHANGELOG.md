@@ -26,6 +26,14 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   generated block is current, that no README table is wider than six columns
   or has a cell over 100 characters, and that no unrounded number appears.
 
+### Fixed
+- `SamplingConfig(top_p=...)` below 1 now raises unless `variant="typical"`.
+  It was documented as a nucleus threshold, but the lossless `"rejection"`
+  variant ignored it and sampled from the full target distribution, so a
+  caller asking for nucleus sampling silently got something else. The
+  conformance kit's `flashspec` suite found it. Lossless nucleus sampling is
+  not implemented; `typical` keeps using `top_p` as its acceptance threshold.
+
 ### Added
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
