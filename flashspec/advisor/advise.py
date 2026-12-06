@@ -264,6 +264,7 @@ def _advise(
         context,
         lengths,
         max_draft=max(p.num_assistant_tokens for p in policies),
+        calibration_tokens=max(max_new_tokens, 2),  # calibrate at the length being predicted
         eos_token_id=eos_token_id,
     )
     plain_total = sum(plain)

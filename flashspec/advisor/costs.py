@@ -15,8 +15,9 @@ Wall-clock seconds, medians after a warmup:
 * ``call_overhead``, ``round_overhead`` and ``draft_token``: the fixed cost
   of a ``generate`` call, of a round (the draft's ``generate`` call, the
   comparison, cache cropping) and of one drafted token. All three are
-  fitted by non-negative least squares to short real assisted runs at
-  several draft lengths and two output lengths on a fixed random prompt,
+  fitted by non-negative least squares to real assisted runs at several
+  draft lengths and two output lengths (the advisor uses the output length
+  being predicted and half of it) on a fixed random prompt,
   never on the prompts being advised on, using the exact round structure
   :func:`~flashspec.advisor.replay.replay` gives for those runs.
 """
