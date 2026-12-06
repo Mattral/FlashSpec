@@ -48,6 +48,15 @@ class TestSamplingConfig:
         with pytest.raises(ValidationError):
             SamplingConfig(top_p=1.1)
 
+    def test_top_p_below_one_needs_the_typical_variant(self) -> None:
+        """A nucleus threshold the lossless variants would ignore is refused."""
+        with pytest.raises(ValidationError, match="no effect"):
+            SamplingConfig(top_p=0.9)
+        with pytest.raises(ValidationError, match="no effect"):
+            SamplingConfig(temperature=0.0, top_p=0.9)
+        assert SamplingConfig(top_p=0.9, variant="typical").top_p == 0.9
+        assert SamplingConfig(top_p=1.0).top_p == 1.0
+
 
 class TestBanditConfig:
     """Tests for BanditConfig validation."""

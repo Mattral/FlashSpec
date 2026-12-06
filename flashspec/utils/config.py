@@ -73,7 +73,11 @@ class SamplingConfig(BaseModel):
         Use 1.0 for unscaled probabilities. ``0`` means greedy decoding and
         selects ``variant="greedy"``.
     top_p : float
-        Nucleus sampling threshold.  Set to 1.0 to disable.
+        Only for ``variant="typical"``, where it is the typical-acceptance
+        threshold (``typical_p``). Leave it at 1.0 otherwise: the lossless
+        variants do not apply nucleus filtering, so a value below 1 raises
+        instead of being silently ignored. (Up to 0.3.2 it was documented as
+        a nucleus threshold but ignored by ``"rejection"``.)
     seed : int or None
         Random seed for reproducibility.  ``None`` means non-deterministic.
     variant : {"rejection", "typical", "greedy"}
@@ -90,7 +94,8 @@ class SamplingConfig(BaseModel):
     Raises
     ------
     ValueError
-        If ``gamma`` < 1, ``temperature`` < 0, ``top_p`` not in (0, 1], or
+        If ``gamma`` < 1, ``temperature`` < 0, ``top_p`` not in (0, 1],
+        ``top_p < 1`` with a variant other than ``"typical"``, or
         ``temperature == 0`` and ``variant`` disagree.
     """
 
@@ -118,6 +123,18 @@ class SamplingConfig(BaseModel):
                 f"variant='greedy' requires temperature=0 and temperature=0 requires "
                 f"variant='greedy'; got variant={self.variant!r}, "
                 f"temperature={self.temperature}."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _top_p_only_for_typical(self) -> SamplingConfig:
+        """Refuse a nucleus threshold the lossless variants would not apply."""
+        if self.top_p < 1.0 and self.variant != "typical":
+            raise ValueError(
+                f"top_p={self.top_p} has no effect with variant={self.variant!r}: the lossless "
+                "variants sample from the full target distribution and do not apply nucleus "
+                "filtering. Leave top_p at 1.0, or use variant='typical' (lossy), where top_p "
+                "is the typical-acceptance threshold."
             )
         return self
 

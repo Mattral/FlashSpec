@@ -1,0 +1,238 @@
+{
+  "schema": 1,
+  "suite": "flashspec",
+  "date": "2026-12-06",
+  "plan": {
+    "alpha_familywise": 0.01,
+    "correction": "holm",
+    "test": "one-sample Pearson chi-square, bins fixed from the exact pmf",
+    "n_per_case": 20000,
+    "seed": 0,
+    "new_tokens": 3,
+    "prompt_ids": [
+      0,
+      3,
+      7,
+      11,
+      3,
+      7,
+      11,
+      3
+    ],
+    "cases": [
+      "control-plain-T1",
+      "control-plain-topp0.8",
+      "flashspec-auto-T1",
+      "flashspec-auto-T0.7",
+      "flashspec-auto-topp0.8",
+      "flashspec-bandit-T1"
+    ]
+  },
+  "oracle": {
+    "vocab_size": 16,
+    "hidden_size": 32,
+    "intermediate_size": 64,
+    "num_layers": 2,
+    "num_heads": 4,
+    "num_kv_heads": 2,
+    "max_positions": 128,
+    "logit_scale": 20.0,
+    "draft_noise": 0.5,
+    "seed": 0,
+    "eos_token_id": null
+  },
+  "versions": {
+    "python": "3.12.3",
+    "torch": "2.15.0+cpu",
+    "transformers": "5.26.0",
+    "flashspec": "0.3.2"
+  },
+  "cases": [
+    {
+      "name": "control-plain-T1",
+      "control": true,
+      "settings": {
+        "temperature": 1.0,
+        "top_k": null,
+        "top_p": null,
+        "min_p": null,
+        "repetition_penalty": null
+      },
+      "settings_label": "T=1",
+      "options": {},
+      "n_planned": 20000,
+      "bins": 312,
+      "support": 4096,
+      "status": "ran",
+      "seconds": 70.168,
+      "ms_per_sample": 3.508,
+      "gof": {
+        "n": 20000,
+        "bins": 312,
+        "statistic": 280.5112378715305,
+        "df": 311,
+        "p_value": 0.8921288664052162,
+        "tv_binned": 0.03566015189363991,
+        "tv_null_q99": 0.04198840079587317,
+        "impossible_samples": 0,
+        "impossible_examples": []
+      },
+      "passed_alone": true,
+      "verdict": "pass"
+    },
+    {
+      "name": "control-plain-topp0.8",
+      "control": true,
+      "settings": {
+        "temperature": 1.0,
+        "top_k": null,
+        "top_p": 0.8,
+        "min_p": null,
+        "repetition_penalty": null
+      },
+      "settings_label": "T=1, top_p=0.8",
+      "options": {},
+      "n_planned": 20000,
+      "bins": 50,
+      "support": 50,
+      "status": "ran",
+      "seconds": 85.12,
+      "ms_per_sample": 4.256,
+      "gof": {
+        "n": 20000,
+        "bins": 50,
+        "statistic": 42.036210375849436,
+        "df": 49,
+        "p_value": 0.7490816503734601,
+        "tv_binned": 0.014701137863153255,
+        "tv_null_q99": 0.02173569943154219,
+        "impossible_samples": 0,
+        "impossible_examples": []
+      },
+      "passed_alone": true,
+      "verdict": "pass"
+    },
+    {
+      "name": "flashspec-auto-T1",
+      "control": false,
+      "settings": {
+        "temperature": 1.0,
+        "top_k": null,
+        "top_p": null,
+        "min_p": null,
+        "repetition_penalty": null
+      },
+      "settings_label": "T=1",
+      "options": {},
+      "n_planned": 20000,
+      "bins": 312,
+      "support": 4096,
+      "status": "ran",
+      "seconds": 204.78,
+      "ms_per_sample": 10.239,
+      "gof": {
+        "n": 20000,
+        "bins": 312,
+        "statistic": 278.28975995506977,
+        "df": 311,
+        "p_value": 0.9088344306872533,
+        "tv_binned": 0.03408464483685147,
+        "tv_null_q99": 0.04198840079587317,
+        "impossible_samples": 0,
+        "impossible_examples": []
+      },
+      "passed_alone": true,
+      "verdict": "pass"
+    },
+    {
+      "name": "flashspec-auto-T0.7",
+      "control": false,
+      "settings": {
+        "temperature": 0.7,
+        "top_k": null,
+        "top_p": null,
+        "min_p": null,
+        "repetition_penalty": null
+      },
+      "settings_label": "T=0.7",
+      "options": {},
+      "n_planned": 20000,
+      "bins": 158,
+      "support": 4096,
+      "status": "ran",
+      "seconds": 201.43,
+      "ms_per_sample": 10.072,
+      "gof": {
+        "n": 20000,
+        "bins": 158,
+        "statistic": 197.3205622832749,
+        "df": 157,
+        "p_value": 0.0160833450898967,
+        "tv_binned": 0.027595081649454074,
+        "tv_null_q99": 0.029012648339380356,
+        "impossible_samples": 0,
+        "impossible_examples": []
+      },
+      "passed_alone": true,
+      "verdict": "pass"
+    },
+    {
+      "name": "flashspec-auto-topp0.8",
+      "control": false,
+      "settings": {
+        "temperature": 1.0,
+        "top_k": null,
+        "top_p": 0.8,
+        "min_p": null,
+        "repetition_penalty": null
+      },
+      "settings_label": "T=1, top_p=0.8",
+      "options": {},
+      "n_planned": 20000,
+      "bins": 50,
+      "support": 50,
+      "status": "unsupported",
+      "reason": "FlashSpec refuses these settings: 1 validation error for SamplingConfig\n  Value error, top_p=0.8 has no effect with variant='rejection': the lossless variants sample from the full target distribution and do not apply nucleus filtering. Leave top_p at 1.0, or use variant='typical' (lossy), where top_p is the typical-acceptance threshold. [type=value_error, input_value={'gamma': 4, 'temperature': 1.0, 'top_p': 0.8}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    },
+    {
+      "name": "flashspec-bandit-T1",
+      "control": false,
+      "settings": {
+        "temperature": 1.0,
+        "top_k": null,
+        "top_p": null,
+        "min_p": null,
+        "repetition_penalty": null
+      },
+      "settings_label": "T=1",
+      "options": {
+        "drafter_strategy": "bandit"
+      },
+      "n_planned": 20000,
+      "bins": 312,
+      "support": 4096,
+      "status": "ran",
+      "seconds": 196.641,
+      "ms_per_sample": 9.832,
+      "gof": {
+        "n": 20000,
+        "bins": 312,
+        "statistic": 341.7078574461504,
+        "df": 311,
+        "p_value": 0.11133582444432502,
+        "tv_binned": 0.03589128588226833,
+        "tv_null_q99": 0.04198840079587317,
+        "impossible_samples": 0,
+        "impossible_examples": []
+      },
+      "passed_alone": true,
+      "verdict": "pass"
+    }
+  ],
+  "verdict": "pass",
+  "failures": [],
+  "source": {
+    "commit": "8d69d1917fe93178df5405f48ed29cee6d7a93b3",
+    "dirty": false
+  }
+}

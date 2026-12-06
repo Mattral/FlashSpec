@@ -66,6 +66,7 @@ nav:
   - Home: index.md
   - Install: install.md
   - Examples: examples.md
+  - Conformance: conformance.md
   - Advisor: advisor.md
   - Architecture: architecture.md
   - Kernels: kernels.md
