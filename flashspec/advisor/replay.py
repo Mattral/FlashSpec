@@ -190,8 +190,9 @@ def replay(trace: GreedyTrace, policy: Policy) -> list[Iteration]:
     Returns
     -------
     list[Iteration]
-        One entry per target forward after the prompt, in order. Their
-        ``emitted`` counts add up to the output length.
+        One entry per target forward, in order; the first one runs over
+        the prompt and the first draft together. Their ``emitted`` counts
+        add up to the output length.
     """
     length = len(trace.matches)
     threshold = policy.confidence_threshold or 0.0

@@ -11,7 +11,8 @@ their probabilities.
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +21,16 @@ from transformers import GenerationConfig, PreTrainedModel
 
 from flashspec.advisor.replay import GreedyTrace
 
-__all__ = ["EosIds", "TracedRun", "eos_set", "greedy_trace", "plain_generation_config"]
+__all__ = [
+    "EosIds",
+    "TracedRun",
+    "checkpoint_overrides",
+    "eos_set",
+    "greedy_trace",
+    "neutral_generation_configs",
+    "plain_generation_config",
+    "resolve_eos",
+]
 
 #: One end-of-sequence id, several (chat models often have two), or none.
 EosIds = int | Sequence[int] | None
@@ -35,8 +45,82 @@ def eos_set(eos_token_id: EosIds) -> frozenset[int]:
     return frozenset(int(t) for t in eos_token_id)
 
 
+def resolve_eos(model: PreTrainedModel, eos_token_id: EosIds) -> EosIds:
+    """Return ``eos_token_id``, or the model's own when it is ``None`` (what ``generate`` does).
+
+    Pass an empty sequence for no end-of-sequence token.
+    """
+    return model.generation_config.eos_token_id if eos_token_id is None else eos_token_id
+
+
+#: ``GenerationConfig`` fields that change what greedy decoding emits, or when
+#: it stops, when a checkpoint sets them away from the library default.
+GREEDY_CHANGING_FIELDS = (
+    "do_sample",
+    "num_beams",
+    "penalty_alpha",
+    "dola_layers",
+    "repetition_penalty",
+    "encoder_repetition_penalty",
+    "no_repeat_ngram_size",
+    "encoder_no_repeat_ngram_size",
+    "bad_words_ids",
+    "min_length",
+    "min_new_tokens",
+    "forced_bos_token_id",
+    "forced_eos_token_id",
+    "suppress_tokens",
+    "begin_suppress_tokens",
+    "sequence_bias",
+    "exponential_decay_length_penalty",
+    "renormalize_logits",
+    "stop_strings",
+    "guidance_scale",
+    "max_time",
+    "watermarking_config",
+)
+
+
+def checkpoint_overrides(model: PreTrainedModel) -> dict[str, Any]:
+    """Return the fields of ``model.generation_config`` that change greedy decoding.
+
+    ``generate`` fills every field a caller leaves unset from the model's
+    ``generation_config``, so a checkpoint that ships, say,
+    ``repetition_penalty: 1.05`` changes every call that does not override
+    it. The advisor runs without these (see
+    :func:`neutral_generation_configs`); this lists what a production call
+    has to turn off for its predictions to hold.
+    """
+    config = model.generation_config
+    defaults = GenerationConfig()._get_default_generation_params()  # type: ignore[no-untyped-call]
+    found = {}
+    for name in GREEDY_CHANGING_FIELDS:
+        value = getattr(config, name, None)
+        if value is not None and value != defaults.get(name, None) and value is not False:
+            found[name] = value
+    return found
+
+
+@contextmanager
+def neutral_generation_configs(*models: PreTrainedModel) -> Iterator[None]:
+    """Give each model a library-default ``generation_config`` for the duration.
+
+    Without this, ``generate`` inherits penalties and processors from the
+    checkpoint into both the target and the draft, and the greedy trace (a
+    plain argmax of the draft) no longer describes the real run.
+    """
+    saved = [m.generation_config for m in models]
+    try:
+        for m in models:
+            m.generation_config = GenerationConfig()  # type: ignore[no-untyped-call]
+        yield
+    finally:
+        for m, config in zip(models, saved, strict=True):
+            m.generation_config = config
+
+
 def plain_generation_config(eos_token_id: EosIds, max_new_tokens: int) -> GenerationConfig:
-    """Build a neutral greedy config, without penalties or warpers from the checkpoint."""
+    """Build a greedy config; use it inside :func:`neutral_generation_configs`."""
     ids = sorted(eos_set(eos_token_id))
     return GenerationConfig(  # type: ignore[no-untyped-call]
         do_sample=False,
@@ -100,13 +184,15 @@ class _AfterMismatch:
             device=self._prefix.device,
         ).view(1, -1)
         model: Any = self._draft
-        out = model.generate(
-            input_ids=ids,
-            attention_mask=torch.ones_like(ids),
-            generation_config=plain_generation_config(self._eos, n),
-            output_scores=True,
-            return_dict_in_generate=True,
-        )
+        # Runs lazily, during replay, so it isolates the draft's config itself.
+        with torch.no_grad(), neutral_generation_configs(self._draft):
+            out = model.generate(
+                input_ids=ids,
+                attention_mask=torch.ones_like(ids),
+                generation_config=plain_generation_config(self._eos, n),
+                output_scores=True,
+                return_dict_in_generate=True,
+            )
         new = out.sequences[0, ids.shape[1] :].tolist()
         confidences = [
             float(torch.softmax(score[0].float(), -1)[token])
@@ -137,12 +223,25 @@ def greedy_trace(
     max_new_tokens : int
         Output budget, as passed to ``generate``.
     eos_token_id : int or Sequence[int], optional
-        End-of-sequence id(s) for both models.
+        End-of-sequence id(s) for both models; ``None`` takes the target's,
+        as ``generate`` does, and an empty sequence means none.
 
     Returns
     -------
     TracedRun
     """
+    eos_token_id = resolve_eos(target, eos_token_id)
+    with neutral_generation_configs(target, draft):
+        return _greedy_trace(target, draft, prompt_ids, max_new_tokens, eos_token_id)
+
+
+def _greedy_trace(
+    target: PreTrainedModel,
+    draft: PreTrainedModel,
+    prompt_ids: torch.Tensor,
+    max_new_tokens: int,
+    eos_token_id: EosIds,
+) -> TracedRun:
     device = next(target.parameters()).device
     prompt = prompt_ids.reshape(-1).to(device=device, dtype=torch.long)
     ids = prompt.view(1, -1)

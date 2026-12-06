@@ -183,6 +183,71 @@ def test_replay_counts_the_forwards_transformers_runs(seed: int, eos: int | None
         }, policy.label()
 
 
+@pytest.mark.parametrize("max_new", [1, 2, 3])
+def test_replay_is_exact_for_tiny_budgets(max_new: int) -> None:
+    """The draft-length cap near the end of the budget, including no draft at all."""
+    target, draft = _pair(1, 0.1, 5)
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(9))
+    run = greedy_trace(target, draft, prompt, max_new, 5)
+    for policy in POLICIES:
+        assert _counted(target, draft, prompt, max_new, policy, 5) == _replayed(run, policy)
+
+
+def test_checkpoint_penalties_do_not_leak_into_the_trace() -> None:
+    """A checkpoint's repetition penalty is turned off for every advisor call, and reported."""
+    from flashspec.advisor.trace import checkpoint_overrides
+
+    target, draft = _pair(0, 0.2, 5)
+    for model in (target, draft):
+        model.generation_config.repetition_penalty = 1.5
+        model.generation_config.no_repeat_ngram_size = 2
+    saved = (target.generation_config, draft.generation_config)
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(0))
+    run = greedy_trace(target, draft, prompt, 30, 5)
+    for policy in POLICIES:
+        assert _counted(target, draft, prompt, 30, policy, 5) == _replayed(run, policy)
+    assert (target.generation_config, draft.generation_config) == saved
+    assert checkpoint_overrides(target) == {"repetition_penalty": 1.5, "no_repeat_ngram_size": 2}
+
+
+def test_eos_defaults_to_the_target_s_like_generate() -> None:
+    """Leaving eos_token_id out means the model's EOS, in the trace as in generate."""
+    target, draft = _pair(2, 0.5, 5)
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(2))
+    run = greedy_trace(target, draft, prompt, 30)
+    assert run.trace.draft_stops_at_eos
+    for policy in POLICIES:
+        assert _counted(target, draft, prompt, 30, policy, None) == _replayed(run, policy)
+
+
+def _counted(
+    target: LlamaForCausalLM,
+    draft: LlamaForCausalLM,
+    prompt: torch.Tensor,
+    max_new: int,
+    policy: Policy,
+    eos: int | None,
+) -> dict[str, int]:
+    counts = {"target": 0, "draft": 0}
+    hooks = [
+        model.register_forward_hook(
+            lambda *_, name=name: counts.__setitem__(name, counts[name] + 1)
+        )  # type: ignore[misc]
+        for name, model in (("target", target), ("draft", draft))
+    ]
+    try:
+        assisted_generate(target, draft, prompt, max_new, policy, eos)
+    finally:
+        for hook in hooks:
+            hook.remove()
+    return counts
+
+
+def _replayed(run: object, policy: Policy) -> dict[str, int]:
+    rounds = replay(run.trace, policy)  # type: ignore[attr-defined]
+    return {"target": len(rounds), "draft": sum(r.drafted for r in rounds)}
+
+
 def test_assisted_generate_restores_the_draft_config() -> None:
     """The policy is set on the draft for the call only."""
     target, draft = _pair(0, 0.1, None)
@@ -191,20 +256,49 @@ def test_assisted_generate_restores_the_draft_config() -> None:
     assert draft.generation_config is before
 
 
-def test_predict_seconds_adds_the_parts() -> None:
-    """Prefills, then per round: overhead, draft tokens and one verify forward."""
-    costs = Costs(
+def _costs() -> Costs:
+    return Costs(
         context=10,
         target_forward={1: 1.0, 2: 1.5, 3: 2.0},
         draft_token=0.1,
         round_overhead=0.01,
+        call_overhead=0.3,
+        max_draft=2,
         target_prefill={4: 5.0},
+        target_first={4: 6.0},
         draft_prefill={4: 0.5},
     )
+
+
+def test_predict_seconds_adds_the_parts() -> None:
+    """First round: draft prefill, the rest of its draft, one forward over prompt and draft.
+
+    Later rounds: overhead, draft tokens and one verify forward.
+    """
+    costs = _costs()
     rounds = replay(_trace([1, 1, 0, 0], max_new=10), Policy(2))
-    expected = 5.5 + sum(0.01 + r.drafted * 0.1 + costs.verify(r.verified) for r in rounds)
+    first, rest = rounds[0], rounds[1:]
+    assert first.drafted == 2
+    expected = 0.3 + 0.01 + 6.0 + 0.5 + 0.1  # call, round, prompt+2 drafted, draft prefill, 1 token
+    expected += sum(0.01 + r.drafted * 0.1 + costs.verify(r.verified) for r in rest)
     assert predict_seconds(rounds, 4, costs) == pytest.approx(expected)
-    assert costs.verify(5) == pytest.approx(3.0)  # extrapolated from the last step
+    assert costs.first_forward(4, 1) == pytest.approx(5.5)  # interpolated in the draft length
+    assert costs.verify(5) == pytest.approx(3.0)  # along the slope of the upper half
+
+
+def test_one_new_token_is_one_target_forward() -> None:
+    """With max_new_tokens=1 there is no draft: one prefill, nothing else."""
+    rounds = replay(_trace([1], max_new=1), Policy(4))
+    assert [(r.drafted, r.emitted) for r in rounds] == [(0, 1)]
+    assert predict_seconds(rounds, 4, _costs()) == pytest.approx(0.3 + 0.01 + 5.0)
+
+
+def test_forward_times_are_made_monotone_without_upward_bias() -> None:
+    """Pool adjacent violators: a noisy dip is averaged, not lifted to the maximum."""
+    from flashspec.advisor.costs import _isotonic
+
+    assert _isotonic([1.0, 3.0, 2.0, 4.0]) == pytest.approx([1.0, 2.5, 2.5, 4.0])
+    assert _isotonic([1.0, 2.0, 3.0]) == [1.0, 2.0, 3.0]
 
 
 def test_break_even() -> None:
@@ -283,18 +377,18 @@ def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     printed = capsys.readouterr().out
     assert "recommendation:" in printed and "break-even acceptance" in printed
     record = json.loads(out.read_text())
-    assert record["prompts"] == 2 and len(record["predictions"]) == 13
+    assert record["prompts"] == 2 and len(record["predictions"]) == 12
 
 
-def test_fit_two_recovers_costs_and_stays_non_negative() -> None:
-    """Exact data gives the exact costs; an infeasible optimum falls back to one term."""
-    from flashspec.advisor.costs import _fit_two
+def test_nnls_recovers_costs_and_stays_non_negative() -> None:
+    """Exact data gives the exact costs; an infeasible optimum is clipped to the best feasible."""
+    from flashspec.advisor.costs import _nnls
 
-    rows = [(r, d, 0.002 * r + 0.0005 * d) for r, d in ((36, 35), (21, 83), (18, 144))]
-    a, b = _fit_two(rows)
-    assert a == pytest.approx(0.002) and b == pytest.approx(0.0005)
-    a, b = _fit_two([(10, 10, -1.0), (10, 20, 0.5)])
-    assert a >= 0 and b >= 0
+    shapes = ((36, 35), (21, 83), (18, 144), (18, 17), (11, 41), (9, 72))
+    rows = [(1.0, r, d, 0.05 + 0.002 * r + 0.0005 * d) for r, d in shapes]
+    assert _nnls(rows) == pytest.approx([0.05, 0.002, 0.0005])
+    fitted = _nnls([(1.0, 10, 10, -1.0), (1.0, 10, 20, 0.5), (1.0, 5, 5, 0.2)])
+    assert all(c >= 0 for c in fitted)
 
 
 def test_validation_rules() -> None:
@@ -322,6 +416,20 @@ def test_validation_rules() -> None:
     assert not too_cautious["R2_pass"]
     inaccurate = module._evaluate(rules, {"g=1": 0.92, "g=4": 1.8}, measured, "g=4")
     assert not inaccurate["R1_pass"]
+    # On assisted time: the speedups agree, but only because the two plain baselines differ.
+    timed = {**rules, "R1_accuracy": {**rules["R1_accuracy"], "basis": "assisted_seconds"}}
+    seconds = module._evaluate(
+        timed,
+        {"g=1": 0.92, "g=4": 1.38},
+        measured,
+        "g=4",
+        {"g=1": 8.0, "g=4": 5.0},
+        {"g=1": 10.0, "g=4": 6.0},
+    )
+    assert seconds["basis"] == "assisted_seconds" and not seconds["R1_pass"]
+    assert seconds["relative_error"]["g=1"] == pytest.approx(-0.2)
+    with pytest.raises(ValueError, match="basis"):
+        module._evaluate(timed, {"g=1": 1.0}, {"g=1": 1.0}, None)
 
 
 def test_every_timed_call_waits_for_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,14 +465,3 @@ def test_docs_validation_block_is_generated_from_stored_results() -> None:
     block = text[text.index(BEGIN) + len(BEGIN) : text.index(END)]
     assert block == render(), "run: python scripts/advisor_report.py"
     assert "No stored validation results yet." not in block
-
-
-def test_docs_prose_about_the_validation_matches_the_results() -> None:
-    """The sentence after the table: every error positive, largest with the 410m draft."""
-    root = Path(__file__).resolve().parents[2]
-    report = json.loads((root / "benchmarks/results/advisor/validation-cpu-1.json").read_text())
-    errors = {p["name"]: p["evaluation"]["relative_error"] for p in report["pairs"]}
-    assert all(e > 0 for pair in errors.values() for e in pair.values())
-    medians = {p["name"]: p["evaluation"]["median_abs_error"] for p in report["pairs"]}
-    assert max(medians, key=lambda k: medians[k]) == "pythia-1b+410m"
-    assert "Every error in this run is positive" in (root / "docs/advisor.md").read_text()

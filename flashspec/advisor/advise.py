@@ -13,6 +13,7 @@ prediction error comes from timing alone.
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import statistics
 import time
@@ -26,7 +27,15 @@ from transformers import GenerationConfig, PreTrainedModel
 
 from flashspec.advisor.costs import Costs, measure_costs, predict_seconds, synchronize
 from flashspec.advisor.replay import Policy, replay
-from flashspec.advisor.trace import EosIds, TracedRun, greedy_trace, plain_generation_config
+from flashspec.advisor.trace import (
+    EosIds,
+    TracedRun,
+    checkpoint_overrides,
+    greedy_trace,
+    neutral_generation_configs,
+    plain_generation_config,
+    resolve_eos,
+)
 
 __all__ = [
     "DEFAULT_POLICIES",
@@ -71,12 +80,14 @@ def replay_verified() -> bool:
 
 TRANSFORMERS_DEFAULTS = library_defaults()
 
-#: Policies compared by default: fixed draft lengths with no threshold,
-#: the library defaults, and the heuristic schedule.
+#: Policies compared by default: fixed draft lengths with no threshold, and
+#: the library defaults. The "heuristic" schedule is left out: transformers
+#: writes its final draft length back to the draft model, so in a server the
+#: next request starts from wherever the last one ended, which no per-prompt
+#: replay can predict. :func:`replay` still handles it for a single call.
 DEFAULT_POLICIES: tuple[Policy, ...] = (
     *(Policy(g) for g in (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20)),
     TRANSFORMERS_DEFAULTS,
-    Policy(4, "heuristic"),
 )
 
 
@@ -108,6 +119,12 @@ class Advice:
     margin: float
     costs: dict[str, Any]
     break_even_acceptance: dict[str, float | None] = field(default_factory=dict)
+    #: Fields of the checkpoints' ``generation_config`` that change greedy
+    #: decoding; the advisor ran without them, so production must too.
+    checkpoint_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Whether scikit-learn is importable: then transformers adapts a
+    #: confidence threshold during generation, which the replay keeps static.
+    adaptive_threshold: bool = False
 
     def best(self) -> Prediction:
         """Return the policy with the highest predicted speedup."""
@@ -126,7 +143,7 @@ def _time_plain(
     config = plain_generation_config(eos_token_id, max_new_tokens)
     times = []
     device = next(target.parameters()).device
-    for _ in range(repeats):
+    for _ in range(repeats):  # the caller warms up
         synchronize(device)
         start = time.perf_counter()
         with torch.no_grad():
@@ -136,6 +153,17 @@ def _time_plain(
         synchronize(device)
         times.append(time.perf_counter() - start)
     return statistics.median(times)
+
+
+def _warmup(target: PreTrainedModel, prompt: torch.Tensor, eos_token_id: EosIds) -> None:
+    ids = prompt.reshape(1, -1).to(next(target.parameters()).device)
+    model: Any = target
+    with torch.no_grad():
+        model.generate(
+            input_ids=ids,
+            attention_mask=torch.ones_like(ids),
+            generation_config=plain_generation_config(eos_token_id, 4),
+        )
 
 
 def _break_even(costs: Costs, per_token: float, gamma: int) -> float | None:
@@ -183,7 +211,8 @@ def advise(
     max_new_tokens : int
         Output length per prompt, as in production.
     eos_token_id : int or Sequence[int], optional
-        End-of-sequence id(s) for both models.
+        End-of-sequence id(s) for both models; ``None`` takes the target's,
+        as ``generate`` does, and an empty sequence means none.
     policies : Sequence[Policy]
         Draft-length policies to compare.
     repeats : int
@@ -197,9 +226,35 @@ def advise(
     """
     if not prompts:
         raise ValueError("at least one prompt is needed")
+    eos_token_id = resolve_eos(target, eos_token_id)
+    overrides = {
+        role: found
+        for role, model in (("target", target), ("draft", draft))
+        if (found := checkpoint_overrides(model))
+    }
+    with neutral_generation_configs(target, draft):
+        advice = _advise(target, draft, prompts, max_new_tokens, eos_token_id, policies, repeats)
+    advice.margin = margin
+    best = advice.best()
+    advice.recommended = best.policy if best.speedup >= margin else None
+    advice.checkpoint_overrides = overrides
+    advice.adaptive_threshold = importlib.util.find_spec("sklearn") is not None
+    return advice
+
+
+def _advise(
+    target: PreTrainedModel,
+    draft: PreTrainedModel,
+    prompts: Sequence[torch.Tensor],
+    max_new_tokens: int,
+    eos_token_id: EosIds,
+    policies: Sequence[Policy],
+    repeats: int,
+) -> Advice:
     runs: list[TracedRun] = [
         greedy_trace(target, draft, p, max_new_tokens, eos_token_id) for p in prompts
     ]
+    _warmup(target, prompts[0], eos_token_id)
     plain = [_time_plain(target, p, max_new_tokens, eos_token_id, repeats) for p in prompts]
     lengths = [r.prompt_length for r in runs]
     context = int(statistics.median(lengths)) + max_new_tokens // 2
@@ -237,16 +292,21 @@ def advise(
         )
     tokens = sum(len(r.output) for r in runs)
     matches = sum(sum(r.trace.matches) for r in runs)
-    per_token = plain_total / tokens
-    best = max(predictions, key=lambda p: p.speedup)
+    # Plain time per decoded token: without the prefills, which emit the first tokens.
+    prefills = sum(costs.prefill(r.prompt_length) for r in runs)
+    decoded = sum(max(len(r.output) - 1, 0) for r in runs)
+    per_token = max(plain_total - prefills, 0.0) / decoded if decoded else 0.0
+    break_even = (
+        {f"g={g}": _break_even(costs, per_token, g) for g in (1, 2, 4, 8)} if per_token > 0 else {}
+    )
     return Advice(
         prompts=len(prompts),
         tokens=tokens,
         plain_seconds=plain_total,
-        acceptance=matches / tokens,
+        acceptance=matches / tokens if tokens else 0.0,
         predictions=predictions,
-        recommended=best.policy if best.speedup >= margin else None,
-        margin=margin,
+        recommended=None,
+        margin=0.0,
         costs=asdict(costs),
-        break_even_acceptance={f"g={g}": _break_even(costs, per_token, g) for g in (1, 2, 4, 8)},
+        break_even_acceptance=break_even,
     )

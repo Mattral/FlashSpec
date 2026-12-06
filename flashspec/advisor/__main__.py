@@ -17,7 +17,7 @@ from typing import Any
 
 import torch
 
-from flashspec.advisor.advise import Advice, advise, replay_verified
+from flashspec.advisor.advise import Advice, Prediction, advise, replay_verified
 
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}
 
@@ -66,6 +66,7 @@ def render(advice: Advice) -> str:
     for p in advice.predictions:
         lines.append(f"{p.policy:<24}{p.speedup:>17.2f}x{p.rounds:>17}")
     lines.append("")
+    chosen: Prediction | None = None
     if advice.recommended is None:
         best = advice.best()
         lines.append(
@@ -82,6 +83,18 @@ def render(advice: Advice) -> str:
             "    draft.generation_config.assistant_confidence_threshold = "
             f"{chosen.confidence_threshold or 0.0}",
         ]
+    if chosen is not None and chosen.confidence_threshold and advice.adaptive_threshold:
+        lines.append(
+            "note: scikit-learn is installed, so transformers adapts the confidence threshold "
+            "during generation; the prediction assumes it stays fixed."
+        )
+    for role, fields in advice.checkpoint_overrides.items():
+        settings = ", ".join(f"{k}={v!r}" for k, v in fields.items())
+        lines.append(
+            f"warning: the {role}'s generation_config sets {settings}; generate() applies it "
+            "unless the call overrides it. The advisor ran without it (greedy, no penalties), "
+            "so the prediction holds only for calls that turn it off."
+        )
     needed = ", ".join(
         f"{k}: {'never' if v is None else f'{v:.0%}'}"
         for k, v in advice.break_even_acceptance.items()

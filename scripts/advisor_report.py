@@ -23,7 +23,17 @@ BEGIN = "<!-- BEGIN GENERATED: advisor-validation (scripts/advisor_report.py) --
 END = "<!-- END GENERATED: advisor-validation -->"
 BLOB = "https://github.com/Mattral/FlashSpec/blob/main/"
 
-__all__ = ["BEGIN", "END", "render", "replace_block"]
+__all__ = ["BEGIN", "END", "assisted_time_errors", "render", "replace_block"]
+
+#: Runs made with an earlier version of the cost model, kept as a record.
+SUPERSEDED = {
+    "advisor-validation-cpu-1": (
+        "Made with the first cost model, which charged the first round's verify separately "
+        "from the prefill and had no per-call term; superseded by the run below, kept as a "
+        "record. It passed its rules, which measured error on the speedup; on assisted time "
+        "its predictions were further off, as the time columns show."
+    ),
+}
 
 
 def _pct(value: float) -> str:
@@ -34,17 +44,34 @@ def _verdict(advice: dict[str, Any]) -> str:
     return advice["recommended"] or "do not speculate"
 
 
+def assisted_time_errors(pair: dict[str, Any]) -> dict[str, float]:
+    """Predicted / measured assisted seconds - 1 per policy (no plain baseline involved)."""
+    seconds = pair["measured"]["seconds_per_prompt"]
+    return {
+        p["policy"]: p["predicted_seconds"] / sum(seconds[p["policy"]]) - 1
+        for p in pair["advice"]["predictions"]
+        if p["policy"] in seconds
+    }
+
+
 def _pair_rows(pair: dict[str, Any]) -> list[str]:
     measured = pair["measured"]["speedup"]
     predicted = pair["predicted_speedup"]
-    errors = pair["evaluation"]["relative_error"]
+    errors = {k: predicted[k] / measured[k] - 1 for k in measured}
+    times = assisted_time_errors(pair)
     rows = []
     for name in predicted:
         rows.append(
             f"| {pair['name']} | {name} | {predicted[name]:.2f}x | {measured[name]:.2f}x | "
-            f"{_pct(errors[name])} |"
+            f"{_pct(errors[name])} | {_pct(times[name])} |"
         )
     return rows
+
+
+def _median_abs(values: list[float]) -> float:
+    ordered = sorted(abs(v) for v in values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 
 def _report(report: dict[str, Any], path: Path) -> list[str]:
@@ -52,15 +79,21 @@ def _report(report: dict[str, Any], path: Path) -> list[str]:
     source = report["source"]
     dirty = " (uncommitted changes)" if source.get("dirty") else ""
     prompts = sum(len(block["indices"]) for block in plan["prompts"])
+    basis = report["pairs"][0]["evaluation"].get("basis", "speedup") if report["pairs"] else ""
+    rule = "assisted time" if basis == "assisted_seconds" else "speedup"
+    note = [f"*{SUPERSEDED[plan['name']]}*", ""] if plan["name"] in SUPERSEDED else []
     lines = [
+        *note,
         f"**`{plan['name']}`: {'pass' if report['pass'] else 'fail'}.** {platform['cpu']}, "
         f"{platform['threads']} threads, torch {platform['torch']}, transformers "
         f"{platform['transformers']}, at `{source['commit'][:7]}`{dirty}. {prompts} prompts "
         f"held out from tuning, {plan['max_new_tokens']} new tokens, greedy. Rules and plan: "
         f"[`{plan_path(report)}`]({BLOB}{plan_path(report)}); result: "
-        f"[`{path.relative_to(ROOT)}`]({BLOB}{path.relative_to(ROOT)}).",
+        f"[`{path.relative_to(ROOT)}`]({BLOB}{path.relative_to(ROOT)}). Its accuracy rule is "
+        f"on the {rule} error.",
         "",
-        "| pair | advisor's choice | measured best | median error | worst error | rules |",
+        "| pair | advisor's choice | measured best | speedup error, median / worst | "
+        "assisted-time error, median / worst | rules |",
         "|---|---|---|---|---|---|",
     ]
     for pair in report["pairs"]:
@@ -68,17 +101,22 @@ def _report(report: dict[str, Any], path: Path) -> list[str]:
         best = max(measured, key=lambda k: measured[k])
         ev = pair["evaluation"]
         rules = "pass" if ev["pass"] else "fail"
+        speed = [pair["predicted_speedup"][k] / measured[k] - 1 for k in measured]
+        times = list(assisted_time_errors(pair).values())
         lines.append(
             f"| {pair['name']} | {_verdict(pair['advice'])} | {best} at {measured[best]:.2f}x | "
-            f"{ev['median_abs_error']:.1%} | {ev['max_abs_error']:.1%} | {rules} |"
+            f"{_median_abs(speed):.1%} / {max(abs(e) for e in speed):.1%} | "
+            f"{_median_abs(times):.1%} / {max(abs(e) for e in times):.1%} | {rules} |"
         )
     lines += [
         "",
-        "Predicted and measured speedup per policy (plain generation = 1.00x; error is "
-        "predicted / measured - 1):",
+        "Predicted and measured speedup per policy (plain generation = 1.00x). Errors are "
+        "predicted / measured - 1, of the speedup and of the assisted time; the speedups "
+        "divide by two plain timings taken separately (the advisor's and the measurement's), "
+        "the assisted times do not:",
         "",
-        "| pair | policy | predicted | measured | error |",
-        "|---|---|---|---|---|",
+        "| pair | policy | predicted | measured | speedup error | assisted-time error |",
+        "|---|---|---|---|---|---|",
     ]
     for pair in report["pairs"]:
         lines += _pair_rows(pair)
@@ -87,7 +125,7 @@ def _report(report: dict[str, Any], path: Path) -> list[str]:
 
 def plan_path(report: dict[str, Any]) -> str:
     """Repository path of the pre-registration the run used."""
-    return str(report["config"]).lstrip("./")
+    return str(report["config"]).removeprefix("./")
 
 
 def render() -> str:

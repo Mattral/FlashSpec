@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib.util
 import json
 import platform
 import statistics
@@ -41,7 +42,10 @@ sys.path.insert(0, str(ROOT))
 
 from flashspec.advisor import Policy, advise, assisted_generate  # noqa: E402
 from flashspec.advisor.costs import synchronize  # noqa: E402
-from flashspec.advisor.trace import plain_generation_config  # noqa: E402
+from flashspec.advisor.trace import (  # noqa: E402
+    neutral_generation_configs,
+    plain_generation_config,
+)
 
 
 def _git(*args: str) -> str:
@@ -102,6 +106,19 @@ def _measure(
     repeats: int,
 ) -> dict[str, Any]:
     """Median seconds per prompt for plain and each policy, interleaved."""
+    with neutral_generation_configs(target, draft):
+        return _measure_isolated(target, draft, prompts, policies, max_new, eos, repeats)
+
+
+def _measure_isolated(
+    target: Any,  # noqa: ANN401
+    draft: Any,  # noqa: ANN401
+    prompts: list[torch.Tensor],
+    policies: list[Policy],
+    max_new: int,
+    eos: Any,  # noqa: ANN401
+    repeats: int,
+) -> dict[str, Any]:
     names = ["plain"] + [p.label() for p in policies]
     per_prompt: dict[str, list[float]] = {n: [] for n in names}
     config = plain_generation_config(eos, max_new)
@@ -134,6 +151,7 @@ def _measure(
     return {
         "seconds_per_prompt": per_prompt,
         "plain_seconds": plain_total,
+        "assisted_seconds": {p.label(): sum(per_prompt[p.label()]) for p in policies},
         "speedup": {p.label(): plain_total / sum(per_prompt[p.label()]) for p in policies},
     }
 
@@ -143,11 +161,31 @@ def _evaluate(
     predicted: dict[str, float],
     measured: dict[str, float],
     recommended: str | None,
+    predicted_seconds: dict[str, float] | None = None,
+    measured_seconds: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    """Apply the pre-registered rules to one pair."""
-    errors = {k: predicted[k] / measured[k] - 1 for k in measured}
-    abs_errors = sorted(abs(e) for e in errors.values())
+    """Apply the pre-registered rules to one pair.
+
+    ``R1_accuracy.basis`` picks what the error is computed on: ``speedup``
+    (predicted / measured speedup - 1; each speedup has its own plain
+    baseline, timed separately) or ``assisted_seconds`` (predicted /
+    measured assisted time - 1, independent of the plain baselines).
+    """
     r1_rule = rules["R1_accuracy"]
+    speedup_errors = {k: predicted[k] / measured[k] - 1 for k in measured}
+    time_errors = (
+        {k: predicted_seconds[k] / measured_seconds[k] - 1 for k in measured_seconds}
+        if predicted_seconds is not None and measured_seconds is not None
+        else None
+    )
+    basis = r1_rule.get("basis", "speedup")
+    if basis == "speedup":
+        errors = speedup_errors
+    elif basis == "assisted_seconds" and time_errors is not None:
+        errors = time_errors
+    else:
+        raise ValueError(f"R1 basis {basis!r} needs predicted and measured seconds")
+    abs_errors = sorted(abs(e) for e in errors.values())
     median_ok = statistics.median(abs_errors) <= float(r1_rule["median_abs_relative_error"])
     max_ok = abs_errors[-1] <= float(r1_rule["max_abs_relative_error"])
     r1 = median_ok and max_ok
@@ -167,7 +205,10 @@ def _evaluate(
             f"best measured {best_name} {best:.3f}x"
         )
     return {
+        "basis": basis,
         "relative_error": errors,
+        "speedup_error": speedup_errors,
+        "assisted_seconds_error": time_errors,
         "median_abs_error": statistics.median(abs_errors),
         "max_abs_error": abs_errors[-1],
         "R1_pass": r1,
@@ -206,6 +247,7 @@ def main() -> int:
             "torch": torch.__version__,
             "transformers": __import__("transformers").__version__,
             "threads": torch.get_num_threads(),
+            "sklearn": importlib.util.find_spec("sklearn") is not None,
         },
         "pairs": [],
     }
@@ -237,7 +279,14 @@ def main() -> int:
             target, draft, prompts, policies, max_new, eos, int(config["measurement"]["repeats"])
         )
         predicted = {p.policy: p.speedup for p in advice.predictions}
-        verdict = _evaluate(config["rules"], predicted, measured["speedup"], advice.recommended)
+        verdict = _evaluate(
+            config["rules"],
+            predicted,
+            measured["speedup"],
+            advice.recommended,
+            {p.policy: p.predicted_seconds for p in advice.predictions},
+            measured["assisted_seconds"],
+        )
         report["pairs"].append(
             {
                 "name": pair["name"],

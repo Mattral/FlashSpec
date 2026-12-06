@@ -58,15 +58,25 @@ the first token the draft gives a probability below 0.4.
    `transformers` runs: draft up to the length the policy allows, stop at
    the confidence threshold or at EOS, verify, accept the agreeing prefix,
    add the target's token, adjust the length for the heuristic schedule.
-   For greedy decoding this is exact: the tests count the target and draft
-   forwards of real assisted generation and compare them with the replay,
-   for every policy.
+   For greedy decoding in float32 this is exact: the tests count the target
+   and draft forwards of real assisted generation and compare them with the
+   replay, for fixed and heuristic draft lengths, confidence thresholds,
+   one or several EOS ids, and output budgets down to one token.
 3. **Costs.** On your machine: the target's forward over `k` new tokens
-   with a warm cache for every `k` a policy can verify, the prefills, and
-   the cost of a round and of a drafted token, fitted to short assisted
-   runs on a fixed random prompt (not your prompts).
+   with a warm cache for every `k` a policy can verify; the prefills; the
+   target's first forward, which covers the prompt and the first draft at
+   once; and the fixed cost of a `generate` call, of a round and of a
+   drafted token, fitted to short assisted runs at two output lengths on a
+   fixed random prompt (not your prompts).
 4. **Prediction.** Rounds times costs gives the predicted time of each
    policy; plain generation is measured, not predicted.
+
+The advisor runs both models with library-default generation settings.
+`generate()` otherwise fills every setting a call leaves unset from the
+checkpoint's `generation_config`, and some checkpoints ship a repetition
+penalty or sampling there. When yours do, the output names those settings:
+the prediction holds for calls that turn them off (for example
+`repetition_penalty=1.0, do_sample=False`).
 
 The output also gives a break-even acceptance per draft length: the
 fraction of draft tokens that must be accepted for that length to tie
@@ -85,40 +95,41 @@ is only right if no policy measures above 1.05x; a recommended policy never
 measures slower than plain generation.
 
 <!-- BEGIN GENERATED: advisor-validation (scripts/advisor_report.py) -->
-**`advisor-validation-cpu-1`: pass.** Intel(R) Core(TM) Ultra 5 226V, 4 threads, torch 2.15.0+cpu, transformers 5.26.0, at `734309b`. 12 prompts held out from tuning, 96 new tokens, greedy. Rules and plan: [`benchmarks/advisor/validation_cpu_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/advisor/validation_cpu_1.yaml); result: [`benchmarks/results/advisor/validation-cpu-1.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/advisor/validation-cpu-1.json).
+*Made with the first cost model, which charged the first round's verify separately from the prefill and had no per-call term; superseded by the run below, kept as a record. It passed its rules, which measured error on the speedup; on assisted time its predictions were further off, as the time columns show.*
 
-| pair | advisor's choice | measured best | median error | worst error | rules |
+**`advisor-validation-cpu-1`: pass.** Intel(R) Core(TM) Ultra 5 226V, 4 threads, torch 2.15.0+cpu, transformers 5.26.0, at `734309b`. 12 prompts held out from tuning, 96 new tokens, greedy. Rules and plan: [`benchmarks/advisor/validation_cpu_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/advisor/validation_cpu_1.yaml); result: [`benchmarks/results/advisor/validation-cpu-1.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/advisor/validation-cpu-1.json). Its accuracy rule is on the speedup error.
+
+| pair | advisor's choice | measured best | speedup error, median / worst | assisted-time error, median / worst | rules |
 |---|---|---|---|---|---|
-| pythia-1b+70m | g=20, conf=0.4 | g=20, conf=0.4 at 1.37x | 2.4% | 3.5% | pass |
-| pythia-1b+410m | do not speculate | g=20, conf=0.4 at 0.92x | 6.8% | 7.8% | pass |
-| smollm2-360m+135m | do not speculate | g=4 at 0.83x | 4.0% | 5.0% | pass |
+| pythia-1b+70m | g=20, conf=0.4 | g=20, conf=0.4 at 1.37x | 2.4% / 3.5% | 1.5% / 3.2% | pass |
+| pythia-1b+410m | do not speculate | g=20, conf=0.4 at 0.92x | 6.8% / 7.8% | 10.9% / 11.7% | pass |
+| smollm2-360m+135m | do not speculate | g=4 at 0.83x | 4.0% / 5.0% | 5.4% / 6.3% | pass |
 
-Predicted and measured speedup per policy (plain generation = 1.00x; error is predicted / measured - 1):
+Predicted and measured speedup per policy (plain generation = 1.00x). Errors are predicted / measured - 1, of the speedup and of the assisted time; the speedups divide by two plain timings taken separately (the advisor's and the measurement's), the assisted times do not:
 
-| pair | policy | predicted | measured | error |
-|---|---|---|---|---|
-| pythia-1b+70m | g=1 | 0.84x | 0.82x | +2.7% |
-| pythia-1b+70m | g=2 | 1.02x | 0.99x | +2.5% |
-| pythia-1b+70m | g=4 | 1.22x | 1.21x | +0.7% |
-| pythia-1b+70m | g=6 | 1.26x | 1.24x | +2.4% |
-| pythia-1b+70m | g=8 | 1.28x | 1.23x | +3.5% |
-| pythia-1b+70m | g=20, conf=0.4 | 1.39x | 1.37x | +1.5% |
-| pythia-1b+410m | g=1 | 0.69x | 0.64x | +7.8% |
-| pythia-1b+410m | g=2 | 0.80x | 0.75x | +6.5% |
-| pythia-1b+410m | g=4 | 0.89x | 0.84x | +5.8% |
-| pythia-1b+410m | g=6 | 0.88x | 0.82x | +7.4% |
-| pythia-1b+410m | g=8 | 0.87x | 0.81x | +7.1% |
-| pythia-1b+410m | g=20, conf=0.4 | 0.97x | 0.92x | +5.4% |
-| smollm2-360m+135m | g=1 | 0.76x | 0.73x | +3.6% |
-| smollm2-360m+135m | g=2 | 0.84x | 0.81x | +3.7% |
-| smollm2-360m+135m | g=4 | 0.85x | 0.83x | +3.1% |
-| smollm2-360m+135m | g=6 | 0.79x | 0.75x | +4.7% |
-| smollm2-360m+135m | g=8 | 0.74x | 0.71x | +4.3% |
-| smollm2-360m+135m | g=20, conf=0.4 | 0.85x | 0.81x | +5.0% |
+| pair | policy | predicted | measured | speedup error | assisted-time error |
+|---|---|---|---|---|---|
+| pythia-1b+70m | g=1 | 0.84x | 0.82x | +2.7% | +1.3% |
+| pythia-1b+70m | g=2 | 1.02x | 0.99x | +2.5% | +1.4% |
+| pythia-1b+70m | g=4 | 1.22x | 1.21x | +0.7% | +3.2% |
+| pythia-1b+70m | g=6 | 1.26x | 1.24x | +2.4% | +1.6% |
+| pythia-1b+70m | g=8 | 1.28x | 1.23x | +3.5% | +0.4% |
+| pythia-1b+70m | g=20, conf=0.4 | 1.39x | 1.37x | +1.5% | +2.4% |
+| pythia-1b+410m | g=1 | 0.69x | 0.64x | +7.8% | -11.7% |
+| pythia-1b+410m | g=2 | 0.80x | 0.75x | +6.5% | -10.6% |
+| pythia-1b+410m | g=4 | 0.89x | 0.84x | +5.8% | -10.0% |
+| pythia-1b+410m | g=6 | 0.88x | 0.82x | +7.4% | -11.4% |
+| pythia-1b+410m | g=8 | 0.87x | 0.81x | +7.1% | -11.1% |
+| pythia-1b+410m | g=20, conf=0.4 | 0.97x | 0.92x | +5.4% | -9.7% |
+| smollm2-360m+135m | g=1 | 0.76x | 0.73x | +3.6% | -5.1% |
+| smollm2-360m+135m | g=2 | 0.84x | 0.81x | +3.7% | -5.1% |
+| smollm2-360m+135m | g=4 | 0.85x | 0.83x | +3.1% | -4.6% |
+| smollm2-360m+135m | g=6 | 0.79x | 0.75x | +4.7% | -6.1% |
+| smollm2-360m+135m | g=8 | 0.74x | 0.71x | +4.3% | -5.7% |
+| smollm2-360m+135m | g=20, conf=0.4 | 0.85x | 0.81x | +5.0% | -6.3% |
 <!-- END GENERATED: advisor-validation -->
 
-Every error in this run is positive: the advisor was slightly optimistic, most
-with the largest draft. Treat a predicted speedup near the margin as a tie.
+Treat a predicted speedup near the margin as a tie.
 
 ## Limits
 
@@ -130,4 +141,11 @@ with the largest draft. Treat a predicted speedup near the margin as a tie.
   the output); very long generations change the cost per token.
 - Timing on a busy machine is noisy; run the advisor where you will serve.
 - A confidence threshold that `transformers` adapts (it does when
-  scikit-learn is installed) is replayed as static.
+  scikit-learn is installed) is replayed as static; the output says so
+  when it applies.
+- The heuristic schedule is not among the default candidates:
+  `transformers` writes its final draft length back to the draft model, so
+  each request starts where the previous one ended.
+- Exactness is tested in float32. In half precision, a one-pass forward and
+  a token-by-token forward can break near-ties differently, so a few rounds
+  may differ.
