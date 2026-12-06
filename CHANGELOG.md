@@ -35,6 +35,14 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   not implemented; `typical` keeps using `top_p` as its acceptance threshold.
 
 ### Added
+- `flashspec.conformance`: a statistical check that a speculative decoding
+  implementation samples from the same distribution as its target model.
+  Two tiny Llama oracle models, an exact reference by full recomputation, a
+  one-sample chi-square test with bins fixed before sampling, Holm-Bonferroni
+  across cases, and plain-sampling controls that validate the reference.
+  Suites for `transformers` assisted generation and for FlashSpec; any
+  callable can be checked, and `export-oracle` saves the models for other
+  engines. CPU only. See `docs/conformance.md`.
 - `gpu_runs/`: a Modal launcher for pre-registered GPU measurements. It refuses a
   commit whose engine, harness or prompt sets differ from 0.3.2, records the host
   CPU, driver and package versions in `diagnostics/modal_env.json`, and keeps a
