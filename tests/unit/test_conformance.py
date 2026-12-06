@@ -222,3 +222,13 @@ def test_assistant_settings_take_effect_and_do_not_leak(pair: Pair) -> None:
     assert counts[0] < counts[1]
     assert draft.generation_config is original
     assert original.num_assistant_tokens is None  # the heuristic's write-back did not stick
+
+
+def test_docs_results_block_is_generated_from_stored_reports() -> None:
+    """docs/conformance.md shows exactly what the stored reports say."""
+    from scripts.conformance_report import BEGIN, END, render
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "conformance.md").read_text()
+    block = text[text.index(BEGIN) + len(BEGIN) : text.index(END)]
+    assert block == render(), "run: python scripts/conformance_report.py"
+    assert "No stored reports yet." not in block

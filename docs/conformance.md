@@ -65,6 +65,44 @@ as something else.
 on a copy of the draft's config for each call, and each case records the options
 it ran with.
 
+## Results
+
+<!-- BEGIN GENERATED: conformance (scripts/conformance_report.py) -->
+**Suite `flashspec`: pass.** N = 20,000 per case, 3 new tokens, seed 0, Holm at a family-wise alpha of 0.01. torch 2.15.0+cpu, transformers 5.26.0, flashspec 0.3.2 at `8d69d19`; [`benchmarks/results/conformance/flashspec-2026-12-06.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance/flashspec-2026-12-06.json).
+
+| case | settings | verdict | p-value | TV / noise floor |
+|---|---|---|---|---|
+| `control-plain-T1` | T=1 | pass (control) | 0.892 | 0.0357 / 0.042 |
+| `control-plain-topp0.8` | T=1, top_p=0.8 | pass (control) | 0.749 | 0.0147 / 0.0217 |
+| `flashspec-auto-T1` | T=1 | pass | 0.909 | 0.0341 / 0.042 |
+| `flashspec-auto-T0.7` | T=0.7 | pass | 0.0161 | 0.0276 / 0.029 |
+| `flashspec-auto-topp0.8` | T=1, top_p=0.8 | unsupported | | |
+| `flashspec-bandit-T1` | T=1 | pass | 0.111 | 0.0359 / 0.042 |
+
+**Suite `transformers`: pass.** N = 20,000 per case, 3 new tokens, seed 0, Holm at a family-wise alpha of 0.01. torch 2.15.0+cpu, transformers 5.26.0, flashspec 0.3.2 at `666b968`; [`benchmarks/results/conformance/transformers-2026-12-06.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance/transformers-2026-12-06.json).
+
+| case | settings | verdict | p-value | TV / noise floor |
+|---|---|---|---|---|
+| `control-plain-T1` | T=1 | pass (control) | 0.892 | 0.0357 / 0.042 |
+| `control-plain-topk5` | T=1.3, top_k=5 | pass (control) | 0.322 | 0.0268 / 0.0304 |
+| `control-plain-rep1.3` | T=1, repetition_penalty=1.3 | pass (control) | 0.061 | 0.0373 / 0.0429 |
+| `assisted-dynamic-T1` | T=1 | pass | 0.71 | 0.0355 / 0.042 |
+| `assisted-dynamic-T0.7` | T=0.7 | pass | 0.788 | 0.0209 / 0.029 |
+| `assisted-dynamic-T1.3-topk5` | T=1.3, top_k=5 | pass | 0.703 | 0.0266 / 0.0304 |
+| `assisted-dynamic-topp0.8` | T=1, top_p=0.8 | pass | 0.624 | 0.0174 / 0.0217 |
+| `assisted-dynamic-minp0.1` | T=1, min_p=0.1 | pass | 0.858 | 0.0161 / 0.0247 |
+| `assisted-dynamic-rep1.3` | T=1, repetition_penalty=1.3 | pass | 0.0951 | 0.0419 / 0.0429 |
+| `assisted-defaults-T1` | T=1 | pass | 0.842 | 0.0354 / 0.042 |
+| `assisted-heuristic-T1` | T=1 | pass | 0.642 | 0.0351 / 0.042 |
+| `assisted-confidence0.4-T1` | T=1 | pass | 0.935 | 0.0373 / 0.042 |
+| `assisted-static-T1` | T=1 | pass | 0.153 | 0.0375 / 0.042 |
+| `assisted-static-rep1.3` | T=1, repetition_penalty=1.3 | pass | 0.431 | 0.038 / 0.0429 |
+| `assisted-static-compiled-T1` | T=1 | pass | 0.607 | 0.0352 / 0.042 |
+| `prompt-lookup-T1` | T=1 | pass | 0.896 | 0.0341 / 0.042 |
+
+TV is the total variation distance between observed and exact bin frequencies; the noise floor is its 99th percentile under exact sampling at the same N.
+<!-- END GENERATED: conformance -->
+
 ## Testing another engine
 
 `python -m flashspec.conformance export-oracle DIR` saves the target and draft
