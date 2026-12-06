@@ -74,8 +74,56 @@ plain generation, under the usual simplification that each token is
 accepted independently. The policies' predictions do not use that
 simplification.
 
+## Validation
+
+The prediction was checked against measured assisted generation on held-out
+prompts, with the pairs, prompts, protocol and pass rules committed before the
+run (`benchmarks/advisor/validation_cpu_1.yaml`). Rules, per pair: the median
+prediction error is at most 10% and the worst at most 20%; the recommended
+policy reaches at least 0.95 of the best measured one, and "do not speculate"
+is only right if no policy measures above 1.05x; a recommended policy never
+measures slower than plain generation.
+
+<!-- BEGIN GENERATED: advisor-validation (scripts/advisor_report.py) -->
+**`advisor-validation-cpu-1`: pass.** Intel(R) Core(TM) Ultra 5 226V, 4 threads, torch 2.15.0+cpu, transformers 5.26.0, at `734309b`. 12 prompts held out from tuning, 96 new tokens, greedy. Rules and plan: [`benchmarks/advisor/validation_cpu_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/advisor/validation_cpu_1.yaml); result: [`benchmarks/results/advisor/validation-cpu-1.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/advisor/validation-cpu-1.json).
+
+| pair | advisor's choice | measured best | median error | worst error | rules |
+|---|---|---|---|---|---|
+| pythia-1b+70m | g=20, conf=0.4 | g=20, conf=0.4 at 1.37x | 2.4% | 3.5% | pass |
+| pythia-1b+410m | do not speculate | g=20, conf=0.4 at 0.92x | 6.8% | 7.8% | pass |
+| smollm2-360m+135m | do not speculate | g=4 at 0.83x | 4.0% | 5.0% | pass |
+
+Predicted and measured speedup per policy (plain generation = 1.00x; error is predicted / measured - 1):
+
+| pair | policy | predicted | measured | error |
+|---|---|---|---|---|
+| pythia-1b+70m | g=1 | 0.84x | 0.82x | +2.7% |
+| pythia-1b+70m | g=2 | 1.02x | 0.99x | +2.5% |
+| pythia-1b+70m | g=4 | 1.22x | 1.21x | +0.7% |
+| pythia-1b+70m | g=6 | 1.26x | 1.24x | +2.4% |
+| pythia-1b+70m | g=8 | 1.28x | 1.23x | +3.5% |
+| pythia-1b+70m | g=20, conf=0.4 | 1.39x | 1.37x | +1.5% |
+| pythia-1b+410m | g=1 | 0.69x | 0.64x | +7.8% |
+| pythia-1b+410m | g=2 | 0.80x | 0.75x | +6.5% |
+| pythia-1b+410m | g=4 | 0.89x | 0.84x | +5.8% |
+| pythia-1b+410m | g=6 | 0.88x | 0.82x | +7.4% |
+| pythia-1b+410m | g=8 | 0.87x | 0.81x | +7.1% |
+| pythia-1b+410m | g=20, conf=0.4 | 0.97x | 0.92x | +5.4% |
+| smollm2-360m+135m | g=1 | 0.76x | 0.73x | +3.6% |
+| smollm2-360m+135m | g=2 | 0.84x | 0.81x | +3.7% |
+| smollm2-360m+135m | g=4 | 0.85x | 0.83x | +3.1% |
+| smollm2-360m+135m | g=6 | 0.79x | 0.75x | +4.7% |
+| smollm2-360m+135m | g=8 | 0.74x | 0.71x | +4.3% |
+| smollm2-360m+135m | g=20, conf=0.4 | 0.85x | 0.81x | +5.0% |
+<!-- END GENERATED: advisor-validation -->
+
+Every error in this run is positive: the advisor was slightly optimistic, most
+with the largest draft. Treat a predicted speedup near the margin as a tie.
+
 ## Limits
 
+- Validated on one CPU so far. The timing code waits for the device on CUDA
+  and MPS, but GPU predictions have not been checked against measurements yet.
 - Greedy decoding only. Sampling changes acceptance and is not modelled yet.
 - Batch size 1, one device.
 - The costs are measured at one context length (a typical prompt plus half

@@ -347,3 +347,24 @@ def test_library_defaults_match_the_installed_transformers() -> None:
     assert policy.schedule == defaults["num_assistant_tokens_schedule"]
     assert policy.confidence_threshold == defaults["assistant_confidence_threshold"]
     assert replay_verified()
+
+
+def test_docs_validation_block_is_generated_from_stored_results() -> None:
+    """docs/advisor.md shows exactly what the stored validation results say."""
+    from scripts.advisor_report import BEGIN, END, render
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "advisor.md").read_text()
+    block = text[text.index(BEGIN) + len(BEGIN) : text.index(END)]
+    assert block == render(), "run: python scripts/advisor_report.py"
+    assert "No stored validation results yet." not in block
+
+
+def test_docs_prose_about_the_validation_matches_the_results() -> None:
+    """The sentence after the table: every error positive, largest with the 410m draft."""
+    root = Path(__file__).resolve().parents[2]
+    report = json.loads((root / "benchmarks/results/advisor/validation-cpu-1.json").read_text())
+    errors = {p["name"]: p["evaluation"]["relative_error"] for p in report["pairs"]}
+    assert all(e > 0 for pair in errors.values() for e in pair.values())
+    medians = {p["name"]: p["evaluation"]["median_abs_error"] for p in report["pairs"]}
+    assert max(medians, key=lambda k: medians[k]) == "pythia-1b+410m"
+    assert "Every error in this run is positive" in (root / "docs/advisor.md").read_text()
