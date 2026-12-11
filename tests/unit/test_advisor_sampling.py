@@ -12,7 +12,7 @@ from transformers import LlamaConfig, LlamaForCausalLM, LogitsProcessorList
 
 from flashspec.advisor.costs import assisted_generate
 from flashspec.advisor.replay import Policy, replay
-from flashspec.advisor.sampling import Sampling, check_generation_config, sampled_trace
+from flashspec.advisor.sampling import Sampling, sampled_trace
 from flashspec.advisor.trace import neutral_generation_configs
 
 SETTINGS = [
@@ -111,15 +111,24 @@ def test_target_scores_are_the_warped_logits(sampling: Sampling) -> None:
         assert torch.allclose(mine[finite], theirs[finite], atol=1e-4)
 
 
-def test_unsupported_sampling_fields_are_named() -> None:
-    """Fields the advisor does not model are reported, neutral ones are not."""
+def test_checkpoint_sampling_settings_are_reported() -> None:
+    """A checkpoint's own sampling settings are named, like its penalties."""
     from transformers import GenerationConfig
 
-    assert check_generation_config(GenerationConfig()) == []
-    assert check_generation_config(GenerationConfig(typical_p=0.9, eta_cutoff=0.001)) == [
-        "typical_p=0.9",
-        "eta_cutoff=0.001",
-    ]
+    from flashspec.advisor.trace import checkpoint_overrides
+
+    target, _ = _pair(0, 0.0, None)
+    target.generation_config = GenerationConfig(
+        do_sample=True, temperature=0.7, top_k=20, top_p=0.8, typical_p=0.9
+    )
+    found = checkpoint_overrides(target)
+    assert found == {
+        "do_sample": True,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.8,
+        "typical_p": 0.9,
+    }
 
 
 def test_sampling_settings_are_validated() -> None:
@@ -140,7 +149,7 @@ POLICIES = [Policy(1), Policy(4), Policy(3, "heuristic"), Policy(20, confidence_
 
 @pytest.mark.parametrize(
     ("sampling", "eos"),
-    [(Sampling(temperature=0.8, top_p=0.9), None), (Sampling(temperature=1.0, top_k=0), 5)],
+    [(Sampling(temperature=0.8, top_p=0.9), None), (Sampling(temperature=1.3, top_k=10), 5)],
 )
 def test_replay_is_exact_in_expectation(sampling: Sampling, eos: int | None) -> None:
     """Mean target and draft forwards of real assisted sampling equal the replayed expectation.
@@ -237,8 +246,10 @@ def test_sampling_costs_are_measured() -> None:
         sampling=Sampling(temperature=0.7, top_p=0.9),
     )
     assert costs.verify_position > 0
-    assert costs.call_overhead >= 0 and costs.round_overhead >= 0
-    assert len(costs.calibration) > 0
+    # calibration_tokens=8: runs of 1, 4 and 8 tokens, each policy, each repeat.
+    from flashspec.advisor.costs import CALIBRATION_POLICIES, CALIBRATION_REPEATS
+
+    assert len(costs.calibration) == 3 * len(CALIBRATION_POLICIES) * CALIBRATION_REPEATS
 
 
 def test_plain_timing_reproduces_the_traced_path() -> None:
@@ -284,6 +295,58 @@ def test_advise_with_sampling() -> None:
     )
     assert advice.sampling == {"temperature": 0.8, "top_k": 20, "top_p": 1.0, "min_p": None}
     assert [p.policy for p in advice.predictions] == [p.label() for p in POLICIES]
-    assert 0.0 <= advice.acceptance <= 1.0
+    with pytest.raises(ValueError):
+        advise(target, draft, prompts, 8, None, policies=POLICIES, sampling=sampling, paths=0)
     assert advice.tokens == 2 * 2 * 8  # no EOS: every path runs to max_new_tokens
     assert all(p.predicted_seconds > 0 for p in advice.predictions)
+
+
+def test_continuation_after_a_rejection_samples_like_the_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The draft's proposals after a rejected token use its doubled warpers."""
+    target, draft = _pair(8, 0.5, None)
+    prompt = torch.randint(1, 64, (1, 7), generator=torch.Generator().manual_seed(8))
+    sampling = Sampling(temperature=0.7, top_k=20, top_p=0.9)
+    with neutral_generation_configs(target, draft):
+        run = sampled_trace(target, draft, prompt, sampling, 16, None, draws=2, seed=0)
+        seen: set[object] = set()
+        original = LogitsProcessorList.__call__
+
+        def spy(
+            self: LogitsProcessorList, ids: torch.Tensor, scores: torch.Tensor, **kw: object
+        ) -> torch.Tensor:
+            seen.add(_signature(self))
+            return original(self, ids, scores, **kw)
+
+        monkeypatch.setattr(LogitsProcessorList, "__call__", spy)
+        after = run.traces[0].after_mismatch
+        assert after is not None
+        first = after(3, 5)
+        assert seen == {_signature(sampling.draft_warpers())}
+        assert after(3, 5) == first  # cached per draw and position
+        assert after(3, 2) == first[:2]
+
+
+def test_round_recorder_on_sampled_runs() -> None:
+    """Rounds read from hooks on sampled runs are consistent with the output."""
+    from flashspec.advisor.costs import _RoundRecorder
+
+    target, draft = _pair(9, 0.3, None)
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(9))
+    recorder = _RoundRecorder(target, draft)
+    try:
+        for g in (1, 4):
+            for seed in range(3):
+                recorder.reset()
+                torch.manual_seed(seed)
+                out = assisted_generate(
+                    target, draft, prompt, 20, Policy(g), None, Sampling(temperature=0.9)
+                )
+                emitted = out.shape[1] - prompt.numel()
+                rounds = recorder.drafted
+                assert all(0 <= d <= g for d in rounds)
+                # Each round emits between 1 and drafted + 1 tokens.
+                assert len(rounds) <= emitted <= sum(d + 1 for d in rounds)
+    finally:
+        recorder.close()

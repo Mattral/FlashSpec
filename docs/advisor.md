@@ -126,9 +126,12 @@ applies the sampling warpers twice. Its `generate` receives the target's
 processor list, which already holds them, and adds them again from the
 generation config, so with `temperature=0.7` the draft samples at an
 effective `0.49`, and top-k and top-p run twice. The output is still
-distributed as the target's, but the draft's tokens are accepted less often
-than with the warpers applied once. The advisor predicts what `transformers`
-does; a test pins both lists, so a release that changes this fails it.
+distributed as the target's, but the draft's tokens are accepted at a
+different rate than with the warpers applied once: lower when sharpening
+moves the draft away from the target, higher in other cases (for example
+when the draft is flatter than the target). The advisor predicts what
+`transformers` does; a test pins both lists, so a release that changes this
+fails it.
 
 ## Validation
 

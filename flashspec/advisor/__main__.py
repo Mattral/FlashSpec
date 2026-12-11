@@ -117,6 +117,17 @@ def render(advice: Advice) -> str:
             "the sampling settings given here), so the prediction holds only for calls that "
             "turn it off."
         )
+    checkpoint_sampling = {
+        k: v
+        for k, v in advice.checkpoint_overrides.get("target", {}).items()
+        if k in ("temperature", "top_k", "top_p", "min_p")
+    }
+    if checkpoint_sampling:
+        flags = " ".join(f"--{k.replace('_', '-')} {v}" for k, v in checkpoint_sampling.items())
+        lines.append(
+            "to predict sampling with the target checkpoint's own settings, run again with "
+            f"--sample {flags}"
+        )
     if advice.sampling is not None:
         lines.append(
             "note: transformers 5.x applies the sampling warpers twice to the draft model "

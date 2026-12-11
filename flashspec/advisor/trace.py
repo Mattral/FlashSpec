@@ -81,8 +81,24 @@ GREEDY_CHANGING_FIELDS = (
 )
 
 
+#: Sampling fields of ``GenerationConfig``. A checkpoint that sets them changes
+#: what ``generate(do_sample=True)`` does when the call leaves them unset.
+SAMPLING_FIELDS = (
+    "temperature",
+    "top_k",
+    "top_p",
+    "min_p",
+    "typical_p",
+    "epsilon_cutoff",
+    "eta_cutoff",
+    "top_h",
+)
+
+
 def checkpoint_overrides(model: PreTrainedModel) -> dict[str, Any]:
-    """Return the fields of ``model.generation_config`` that change greedy decoding.
+    """Return the fields of ``model.generation_config`` that change decoding.
+
+    The fields that change greedy decoding, and the sampling settings.
 
     ``generate`` fills every field a caller leaves unset from the model's
     ``generation_config``, so a checkpoint that ships, say,
@@ -94,7 +110,7 @@ def checkpoint_overrides(model: PreTrainedModel) -> dict[str, Any]:
     config = model.generation_config
     defaults = GenerationConfig()._get_default_generation_params()  # type: ignore[no-untyped-call]
     found = {}
-    for name in GREEDY_CHANGING_FIELDS:
+    for name in (*GREEDY_CHANGING_FIELDS, *SAMPLING_FIELDS):
         value = getattr(config, name, None)
         if value is not None and value != defaults.get(name, None) and value is not False:
             found[name] = value

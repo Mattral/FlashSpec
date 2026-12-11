@@ -282,24 +282,29 @@ def _draft_token_time(
     return max(num / den, 0.0)
 
 
-def _verify_position_time(vocab: int, sampling: Sampling, repeats: int) -> float:
+def _verify_position_time(
+    vocab: int, sampling: Sampling, repeats: int, device: torch.device
+) -> float:
     """Seconds per verified position that sampling adds to a round.
 
     ``_assisted_decoding`` applies the warpers to each verified position in a
     Python loop, and ``_speculative_sampling`` takes the softmax of the
-    target's and the draft's scores. Timed on one row of the vocabulary size.
+    target's and the draft's scores. Timed on one row of the vocabulary size,
+    on the models' device.
     """
     generator = torch.Generator().manual_seed(11)
-    rows = torch.randn((64, vocab), generator=generator) * 4
-    ids = torch.zeros((1, 1), dtype=torch.long)
+    rows = (torch.randn((64, vocab), generator=generator) * 4).to(device)
+    ids = torch.zeros((1, 1), dtype=torch.long, device=device)
     warpers = sampling.warpers()
     samples = []
     for rep_index in range(max(repeats, 1) + 1):
+        synchronize(device)
         start = time.perf_counter()
         for row in rows:
             scores = warpers(cast(torch.LongTensor, ids), row.view(1, -1).clone())
             torch.softmax(scores, dim=-1)
             torch.softmax(row, dim=-1)
+        synchronize(device)
         if rep_index:  # the first pass is a warmup
             samples.append((time.perf_counter() - start) / len(rows))
     return statistics.median(samples)
@@ -529,7 +534,7 @@ def _measure_costs(
     costs.draft_token = _draft_token_time(draft, length, repeats, sampling)
     if sampling is not None:
         costs.verify_position = _verify_position_time(
-            int(target.config.vocab_size), sampling, repeats
+            int(target.config.vocab_size), sampling, repeats, device
         )
     between()
 
@@ -599,12 +604,13 @@ def _sampled_calibration(
         for policy in CALIBRATION_POLICIES:
             for repeat in range(CALIBRATION_REPEATS + 1):
                 recorder.reset()
-                torch.manual_seed(repeat)
-                synchronize(device)
-                start = time.perf_counter()
-                assisted_generate(target, draft, prompt, tokens, policy, eos_token_id, sampling)
-                synchronize(device)
-                measured = time.perf_counter() - start
+                with torch.random.fork_rng():  # leave the caller's random state alone
+                    torch.manual_seed(repeat)
+                    synchronize(device)
+                    start = time.perf_counter()
+                    assisted_generate(target, draft, prompt, tokens, policy, eos_token_id, sampling)
+                    synchronize(device)
+                    measured = time.perf_counter() - start
                 if not repeat:  # the first run is a warmup
                     continue
                 rounds = recorder.rounds()

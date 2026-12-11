@@ -254,6 +254,8 @@ def advise(
     """
     if not prompts:
         raise ValueError("at least one prompt is needed")
+    if sampling is not None and (paths < 1 or draws < 1):
+        raise ValueError("paths and draws must be >= 1")
     eos_token_id = resolve_eos(target, eos_token_id)
     overrides = {
         role: found

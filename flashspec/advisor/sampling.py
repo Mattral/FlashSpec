@@ -24,6 +24,7 @@ sampling and checks both lists, so a change in ``transformers`` fails it.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -31,7 +32,6 @@ from typing import Any, cast
 
 import torch
 from transformers import (
-    GenerationConfig,
     LogitsProcessorList,
     MinPLogitsWarper,
     PreTrainedModel,
@@ -44,21 +44,10 @@ from flashspec.advisor.replay import GreedyTrace
 from flashspec.advisor.trace import EosIds, eos_set, neutral_generation_configs
 
 __all__ = [
-    "UNSUPPORTED_SAMPLING_FIELDS",
-    "check_generation_config",
     "SampledRun",
     "Sampling",
     "sampled_trace",
 ]
-
-#: Sampling fields of ``GenerationConfig`` this module does not model, with
-#: the value at which they have no effect.
-UNSUPPORTED_SAMPLING_FIELDS: dict[str, Any] = {
-    "typical_p": 1.0,
-    "epsilon_cutoff": 0.0,
-    "eta_cutoff": 0.0,
-    "top_h": None,
-}
 
 
 @dataclass(frozen=True)
@@ -130,22 +119,18 @@ class Sampling:
         return LogitsProcessorList([*self.warpers(), *self.warpers()])
 
 
-def check_generation_config(config: GenerationConfig) -> list[str]:
-    """Name the sampling fields set in ``config`` that are not modelled."""
-    found = []
-    for name, neutral in UNSUPPORTED_SAMPLING_FIELDS.items():
-        value = getattr(config, name, None)
-        if value is not None and value != neutral:
-            found.append(f"{name}={value!r}")
-    return found
-
-
 def _probabilities(
     warpers: LogitsProcessorList, ids: torch.Tensor, logits: torch.Tensor
 ) -> torch.Tensor:
     """Apply ``warpers`` to one position's logits and return probabilities."""
     scores = warpers(cast(torch.LongTensor, ids), logits.float().unsqueeze(0).clone())[0]
     return torch.softmax(scores, dim=-1)
+
+
+def _stream_seed(*parts: int) -> int:
+    """Return a seed for one random stream, distinct for every tuple of ``parts``."""
+    digest = hashlib.sha256(":".join(map(str, parts)).encode()).digest()
+    return int.from_bytes(digest[:8], "little") & (2**63 - 1)
 
 
 @dataclass
@@ -197,7 +182,7 @@ class _SampledAfterMismatch:
         # A fixed seed per (position, draw): the continuation is the same
         # however many tokens a policy asks for.
         with torch.no_grad(), neutral_generation_configs(self._draft), torch.random.fork_rng():
-            torch.manual_seed(self._seed + 1_000_003 * self._draw + position)
+            torch.manual_seed(_stream_seed(self._seed, self._draw, position))
             out = model.generate(
                 input_ids=ids,
                 attention_mask=torch.ones_like(ids),
@@ -287,7 +272,8 @@ def sampled_trace(
     full = out.sequences[:, :-1] if len(output) > 0 else ids
     draft_logits = draft(input_ids=full, attention_mask=torch.ones_like(full)).logits[0]
     draft_warpers = sampling.draft_warpers()
-    generator = torch.Generator().manual_seed(seed + 7919)
+    # Draws run on the CPU, whatever the models' device.
+    generator = torch.Generator().manual_seed(_stream_seed(seed, -1))
     prompt_length = ids.shape[1]
     positions: list[_Position] = []
     for t, token in enumerate(output):
@@ -296,7 +282,7 @@ def sampled_trace(
         q = _probabilities(draft_warpers, prefix, draft_logits[prompt_length + t - 1])
         p_y, q_y = float(p[token]), float(q[token])
         accept = 1.0 if p_y <= 0 else min(1.0, q_y / p_y)
-        residual = (q - p).clamp(min=0)
+        residual = (q - p).clamp(min=0).cpu()
         if float(residual.sum()) > 0:
             rejected = torch.multinomial(
                 residual / residual.sum(), draws, replacement=True, generator=generator
