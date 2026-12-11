@@ -39,6 +39,17 @@ model answer and are omitted. Reference answers and sample code from
 that file are omitted. Human-judgment annotations
 (`lmsys/mt_bench_human_judgments`, CC-BY-4.0) are not included.
 
+## MT-Bench 2 (`mt_bench_2.json`)
+
+Twenty-four more first-turn MT-Bench questions, none of them in
+`mt_bench.json`, for the advisor's sampling validation. Built by
+`scripts/build_mt_bench_2.py` from `question.jsonl` at FastChat commit
+`b494d0c6`, checked by sha256. Selection, fixed before any measurement:
+for each of the eight categories in file order, the first three questions
+not already used. Rows 0-7 are the first of each category (tuning); rows
+8-23 are the second and third of each category (held out for testing).
+Same license and exclusions as above: first turns only.
+
 ## HumanEval
 
 The ten shortest prompts (by character count) from OpenAI human-eval
