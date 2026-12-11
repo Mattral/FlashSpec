@@ -94,6 +94,42 @@ plain generation, under the usual simplification that each token is
 accepted independently. The policies' predictions do not use that
 simplification.
 
+## Sampling
+
+Add `--sample` to predict `do_sample=True` with `generate`'s defaults, or
+set any of `--temperature`, `--top-k`, `--top-p` and `--min-p`:
+
+```bash
+python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct \
+    --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat \
+    --temperature 0.7 --top-p 0.8 --top-k 20
+```
+
+With sampling, assisted generation accepts the draft's token `x` with
+probability `min(1, p(x) / q(x))`, where `p` and `q` are the target's and the
+draft's distributions after the warpers, and otherwise samples from the
+residual. Every output token still follows the target alone. So the advisor
+samples outputs with plain generation (`--paths` per prompt) and, along each
+one, draws which positions the draft would have had accepted (`--draws`):
+given the output, position `t` is accepted with probability
+`min(1, q_t(y_t) / p_t(y_t))`, independently of the others. Each draw is
+replayed like a greedy trace, and the prediction is the average. The tests
+compare the mean target and draft forwards of real assisted sampling, over
+many seeds, with this average.
+
+Plain generation is timed on the same seeds, which reproduce the traced
+outputs, so each output's predicted assisted time is compared with the plain
+time of that same output.
+
+One detail matters for the numbers: in `transformers` 5.x the draft model
+applies the sampling warpers twice. Its `generate` receives the target's
+processor list, which already holds them, and adds them again from the
+generation config, so with `temperature=0.7` the draft samples at an
+effective `0.49`, and top-k and top-p run twice. The output is still
+distributed as the target's, but the draft's tokens are accepted less often
+than with the warpers applied once. The advisor predicts what `transformers`
+does; a test pins both lists, so a release that changes this fails it.
+
 ## Validation
 
 The prediction was checked against measured assisted generation on held-out
@@ -191,7 +227,9 @@ near the threshold as a tie.
 - Validated on one CPU so far, and the current run's prompts are code tasks
   (completion and editing); chat and prose prompts were in the first run only. The timing code waits for the device on CUDA
   and MPS, but GPU predictions have not been checked against measurements yet.
-- Greedy decoding only. Sampling changes acceptance and is not modelled yet.
+- Sampling (temperature, top-k, top-p, min-p) is replayed exactly in
+  expectation, but its predictions have not been checked against timed runs
+  yet. Typical, epsilon, eta and top-h sampling are not modelled.
 - Batch size 1, one device.
 - The costs are measured at one context length (a typical prompt plus half
   the output); very long generations change the cost per token.

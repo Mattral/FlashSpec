@@ -10,6 +10,15 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Advisor: sampling support (`--sample`, `--temperature`, `--top-k`, `--top-p`,
+  `--min-p`). Predictions are expectations over sampled outputs and acceptance
+  draws; a test compares them with the mean forwards of real assisted sampling.
+  Not yet validated against timed runs.
+- The advisor models what `transformers` 5.x does in assisted sampling: the
+  draft model applies the sampling warpers twice (temperature `T` acts as
+  `T**2`). A test pins this, and the output says so.
+
 ## [0.4.0] — 2026-12-11 — Advisor, conformance kit, nucleus sampling fix
 
 Development status stays Alpha. Two tools that work without the engine, and
