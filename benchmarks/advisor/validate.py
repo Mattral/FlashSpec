@@ -169,8 +169,9 @@ def _measure_isolated(
                     for p in policies
                 },
             }
-            for fn in runs.values():  # warmup
-                fn()
+            if seed == 0:  # warm up once per prompt, not per seed
+                for fn in runs.values():
+                    fn()
             samples: dict[str, list[float]] = {n: [] for n in names}
             for rep in range(repeats):
                 order = names[rep % len(names) :] + names[: rep % len(names)]
