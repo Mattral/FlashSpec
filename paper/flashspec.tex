@@ -205,7 +205,8 @@ Section~\ref{sec:testing}, which runs in the CPU test job of CI.
         measured only with one drafter, and a Triton verification kernel
         with $O(1)$ SRAM usage in vocabulary size
         (Section~\ref{sec:kernel}), which the engine does not call and
-        which was slower than the PyTorch reference at batch 1 on a T4.
+        which at batch 1 on a T4 took longer than the PyTorch reference
+        timed on the host CPU.
 \end{itemize}
 
 % ── 2. Background ────────────────────────────────────────────────────────────
@@ -645,7 +646,7 @@ It is not a measured speedup, and it is not taken from an end-to-end run.
 \begin{table}[t]
 \centering
 \caption{%
-  Verification kernel latency on Tesla T4.
+  Verification kernel latency: Triton on a Tesla T4, reference on the host CPU.
   \emph{Reference}: pure-PyTorch implementation.
   \emph{Triton}: \flashspec{} on-device kernel.
   All times are means over 100 steps after 10 warmup steps.
@@ -663,8 +664,10 @@ It is not a measured speedup, and it is not taken from an end-to-end run.
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:kernel} is the measured Tesla~T4 comparison in
-\texttt{notebooks/03\_kernel\_profiling.ipynb} cell 3.
+Table~\ref{tab:kernel} is the measured comparison in
+\texttt{notebooks/03\_kernel\_profiling.ipynb} cell 3. The reference was
+timed on the Colab host's CPU and the Triton kernel on the Tesla~T4, so the
+ratio is not a same-device speedup.
 The Triton kernel is faster only at $B=8$ ($1.6\times$) and slower at
 $B=1$: 0.785~ms against a 0.151~ms reference at $\gamma=4$ and
 $V=32\mathrm{k}$.
@@ -872,8 +875,9 @@ than HuggingFace \texttt{generate} compiled the same way
 plain \texttt{generate}.
 The draft selector is experimental: a single registered drafter does not
 let the bandit adapt, and every measured run used one.
-The Triton kernel is experimental, not on the critical path, and was
-slower than the pure-PyTorch reference at batch 1 on a T4.
+The Triton kernel is experimental and not on the critical path; at batch 1
+on a T4 it took longer than the PyTorch reference on the host CPU, and no
+same-device comparison has been measured.
 The 0.1.5-engine pairs in Table~\ref{tab:measured} are slower than
 autoregressive decoding on the same prompts.
 The UCB1 regret bound is $O(\sqrt{KT\ln T})$.

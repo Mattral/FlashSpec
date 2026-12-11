@@ -2,10 +2,10 @@
 
 Speculative decoding promises the same output distribution as sampling from the
 target model alone. Bugs break that promise quietly: the output still looks
-fine, but it is drawn from a slightly different distribution. Such bugs were
-found in 2026 in widely used implementations, in the residual distribution, in
-the draft probabilities reported to the verifier, and in interactions with
-structured output.
+fine, but it is drawn from a slightly different distribution. Typical places
+for such bugs are the residual distribution after a rejection, the draft
+probabilities passed to the verifier, and interactions with other logits
+processing such as structured output.
 
 `flashspec.conformance` tests the promise directly. It works with any
 implementation that can generate from a Hugging Face model, and it needs no GPU.
@@ -153,3 +153,10 @@ has a single cause.
   compiled path is not covered there.
 - A pass is evidence at the stated power, not proof: very small deviations can
   hide under the noise floor at the chosen `N`.
+- The default continuation is 3 new tokens (`--new-tokens`), so a sequence
+  spans only a few draft-and-verify rounds. Bugs that need many rounds, or a
+  long rejected history, need a larger `--new-tokens` (the reference grows
+  with the vocabulary to that power).
+- Run time grows with `N` and the number of cases. At the default `N`, the
+  stored reports' per-case seconds add up to about 13 minutes for the
+  `flashspec` suite and about 30 for the `transformers` suite.

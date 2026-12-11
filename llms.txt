@@ -1,6 +1,6 @@
 # FlashSpec
 
-> FlashSpec is a Python library (`pip install flashspec`, Python 3.11+, PyTorch, transformers) for lossless speculative decoding of HuggingFace causal language models at batch 1. A drafter proposes tokens and the target model verifies them in one forward pass. Sampling follows Algorithm 1 of Leviathan et al. (2023), so the output keeps the target's distribution, and greedy mode (`SamplingConfig(temperature=0.0)`) returns the same tokens as `model.generate(do_sample=False)`, up to fp16 ties. On CUDA the default `compile="auto"` runs static KV caches with CUDA graphs. It was measured on one Tesla T4 with one model pair (Qwen2.5-1.5B-Instruct verified by Qwen2.5-0.5B-Instruct), where it was faster than compiled HuggingFace `generate`; CPU and batch > 1 are not its use case yet.
+> FlashSpec is a Python library (`pip install flashspec`, Python 3.11+, PyTorch, transformers) for lossless speculative decoding of HuggingFace causal language models at batch 1. A drafter proposes tokens and the target model verifies them in one forward pass. Sampling follows Algorithm 1 of Leviathan et al. (2023), so the output keeps the target's distribution, and greedy mode (`SamplingConfig(temperature=0.0)`) returns the same tokens as `model.generate(do_sample=False)`, up to fp16 ties. On CUDA the default `compile="auto"` runs static KV caches with CUDA graphs. It was measured on one Tesla T4 with one model pair (Qwen2.5-1.5B-Instruct verified by Qwen2.5-0.5B-Instruct), where it was faster than compiled HuggingFace `generate`; CPU and batch > 1 are not its use case yet. The package also ships two tools that work with plain `transformers` (5.x), including on CPU: `python -m flashspec.advisor` predicts whether `generate(assistant_model=...)` is faster on the user's prompts and machine, and with which draft length; `python -m flashspec.conformance` tests whether a speculative decoder samples from its target's distribution.
 
 Key facts for calling it correctly:
 
@@ -15,6 +15,8 @@ Key facts for calling it correctly:
 
 ## Docs
 
+- [Advisor](https://github.com/Mattral/FlashSpec/blob/main/docs/advisor.md): will assisted generation be faster for you; validated on a laptop CPU
+- [Conformance kit](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md): a statistical losslessness test for any speculative decoder
 - [README: what it is](https://github.com/Mattral/FlashSpec#what-it-is): one paragraph on purpose, measured speed and scope
 - [README: when to use it](https://github.com/Mattral/FlashSpec#when-to-use-it): GPU and batch 1 yes; CPU, batch > 1 and first-call latency not yet
 - [README: install](https://github.com/Mattral/FlashSpec#install): the package and its `gpu`, `serve` and `asm` extras

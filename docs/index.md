@@ -13,6 +13,8 @@ are experimental and not on the generation critical path.
 
 ## Navigation
 
+- **[Advisor](advisor.md)** — will `transformers` assisted generation be faster for your models, prompts and machine? Works without the engine, on CPU
+- **[Conformance kit](conformance.md)** — is a speculative decoder lossless? A statistical test for any implementation
 - **[Install](install.md)** — every install route, platform notes, requirements
 - **[Examples](examples.md)** — a CPU example with `load_drafters`, your own drafter, and the server's container image; the README has the quickstart and recipes
 - **[Architecture](architecture.md)** — system design, sequence diagram, correctness guarantee

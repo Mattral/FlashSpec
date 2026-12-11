@@ -17,7 +17,7 @@ a number. A file whose hardware string contains H100 is rejected by
 `scripts/update_benchmark_results.py` unless `status` is `measured` and
 the metrics are not the all-zero placeholder.
 
-`flashspec_ucb_tiny_llama.json` is the 0.1.3 single-prompt T4 record.
+`flashspec_ucb_tiny_llama.json` is a 0.1.3 single-prompt record; see the note on it below.
 Fields stored as `0.0` in that file were not measured. Do not invent a
 replacement. A new paired run comes from
 `notebooks/04_gpu_measurement.ipynb`.
@@ -148,7 +148,8 @@ An older notebook cell assigns 44.2 tok/s, acceptance 0.75, p50 22.1 ms; no timi
 `paper/figures/bandit_regret.jpg` and the K=3 regret numbers (UCB1 100.2,
 Thompson 18.9, T=10,000) are a synthetic arm experiment.
 `notebooks/03_kernel_profiling.ipynb` is the historical Tesla T4 kernel
-profile. At batch 1 the Triton kernel was slower than the PyTorch
-reference (0.2× at B=1, γ=4, V=32k).
+profile. Its reference column was timed on the host CPU and the Triton
+kernel on the T4, so the ratio (0.2× at B=1, γ=4, V=32k) is not a
+same-device comparison.
 
 Add another negation in `.gitignore` only for a file you have actually produced.

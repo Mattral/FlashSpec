@@ -85,8 +85,9 @@ For each element at flat offset `k`:
 The figures below are arithmetic from the NVIDIA H100 whitepaper
 (989 TFLOP/s bfloat16, 3.35 TB/s HBM). They were not produced by a
 profiler. No H100 run has been committed, and this section does not
-add one. The measured T4 comparison is in the README: at batch 1 the
-Triton kernel was slower than the pure-PyTorch reference.
+add one. The measured T4 comparison is below. It does not compare like
+with like: the PyTorch reference ran on the Colab host's CPU, the Triton
+kernel on the T4.
 
 - The verification kernel is memory-bandwidth bound on paper (it reads 2 scalars per token).
 - At 3.35 TB/s, a gather-limited estimate for B=32, γ=4 is about 6 μs.
@@ -112,11 +113,13 @@ the residual are microseconds and run in PyTorch on the device.
   millisecond model forwards, so it does not change end-to-end
   throughput.
 
-### Triton verification kernel vs the PyTorch reference — measured (Tesla T4)
+### Triton kernel on a Tesla T4 vs the PyTorch reference on the host CPU
 
 Saved output of `notebooks/03_kernel_profiling.ipynb` cell 3 (0-based
-index, execution count 4), printed there as a Tesla T4 run. At batch 1
-the Triton kernel is slower than the PyTorch reference.
+index, execution count 4). The notebook builds the reference's tensors
+on the CPU, so the "Reference" column is the Colab host's CPU and the
+"Triton" column is the T4. The ratio is therefore not a kernel-vs-kernel
+speedup on one device; a same-device comparison has not been measured.
 
 | Shape | Reference (ms) | Triton (ms) | Speedup |
 |---|---|---|---|
@@ -125,8 +128,10 @@ the Triton kernel is slower than the PyTorch reference.
 | B=1 γ=8 V=32k | 0.231 | 1.248 | 0.2× |
 | B=32 γ=4 V=32k | 0.091 | 0.222 | 0.4× |
 
-> The Triton kernel is slower than the pure-PyTorch reference at batch 1
-> on this T4 measurement. A faster H100 result has not been measured.
+> At batch 1 the Triton kernel on the T4 took longer than the PyTorch
+> reference on the host CPU (kernel launch and transfer overheads dominate
+> at this size). A PyTorch-on-GPU reference and an H100 run have not been
+> measured.
 > Do not treat the H100 roofline above as a profile.
 
 ### Assembly residual (`[asm]` extra) — Linux, git `4e48c55`, then git `1b0cda3`
