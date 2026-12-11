@@ -16,9 +16,23 @@ python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct \
     --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat
 ```
 
-`prompts.jsonl` holds one `{"prompt": "..."}` per line (or use a text file
-with one prompt per line). Use prompts like the ones you serve, and
-`--max-new-tokens` like your production setting.
+`prompts.jsonl` holds one `{"prompt": "..."}` per line, for example
+`{"prompt": "def add(a, b):\n    \"\"\"Add two numbers.\"\"\""}`; a prompt may
+contain newlines inside the string. A `.json` file with a list of strings,
+or with FlashSpec's prompt-set layout (`{"prompts": [{"text": "..."}]}`),
+also works. A `.txt` file holds one prompt per line, so it cannot hold
+multi-line prompts. Use prompts like the ones you serve (the validations
+used 12), and `--max-new-tokens` like your production setting.
+
+What to expect: the advisor needs `transformers` 5.x and has been
+validated on a laptop CPU only (see [Limits](#limits)). A run takes many
+times as long as generating your prompts once, because it traces them,
+times plain generation at five points and calibrates on assisted runs;
+each stored validation result records it as `advise_seconds` per pair.
+When it says "do not speculate", the useful levers are a smaller draft
+model (the draft's cost often decides the outcome) and prompt lookup
+(`generate(prompt_lookup_num_tokens=...)`), which the advisor does not
+evaluate.
 
 The output lists the predicted speedup of each policy, then either a
 recommendation with the lines to set it, or "do not speculate" when no
@@ -197,7 +211,7 @@ near the threshold as a tie.
   the output); very long generations change the cost per token.
 - Timing on a busy machine is noisy; run the advisor where you will serve,
   with the threads and background load you serve with. The validation
-  below ran on an otherwise idle laptop, so it shows the advisor at its
+  above ran on an otherwise idle laptop, so it shows the advisor at its
   most accurate; a loaded server will see more noise (which the advisor
   measures and reports, and which raises its bar for recommending).
 - A confidence threshold that `transformers` adapts (it does when

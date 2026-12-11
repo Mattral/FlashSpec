@@ -393,6 +393,18 @@ def test_read_prompts(tmp_path: Path) -> None:
     (tmp_path / "p.txt").write_text("a b\n\nc\n")
     assert read_prompts(tmp_path / "p.jsonl") == ["a b", "c"]
     assert read_prompts(tmp_path / "p.txt") == ["a b", "c"]
+    (tmp_path / "multi.jsonl").write_text('{"prompt": "def f():\\n    return 1"}\n')
+    assert read_prompts(tmp_path / "multi.jsonl") == ["def f():\n    return 1"]
+    (tmp_path / "set.json").write_text('{"prompts": [{"id": "1", "text": "x\\ny"}, {"text": "z"}]}')
+    assert read_prompts(tmp_path / "set.json") == ["x\ny", "z"]
+    (tmp_path / "list.json").write_text('["a", "b"]')
+    assert read_prompts(tmp_path / "list.json") == ["a", "b"]
+    (tmp_path / "bad.jsonl").write_text('{"text": "a"}\n')
+    with pytest.raises(ValueError, match='"prompt" field'):
+        read_prompts(tmp_path / "bad.jsonl")
+    (tmp_path / "p.md").write_text("a\n")
+    with pytest.raises(ValueError, match="unknown prompt file type"):
+        read_prompts(tmp_path / "p.md")
 
 
 def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

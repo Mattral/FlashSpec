@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flashspec"
-version = "0.4.0"
-description = "Lossless speculative decoding for HuggingFace causal LMs, with a static-cache CUDA-graph fast path; bandit draft selection and Triton kernels are experimental"
+version = "0.4.1"
+description = "Lossless speculative decoding for HuggingFace causal LMs, plus an advisor that predicts whether transformers assisted generation pays off on your machine and a conformance kit that tests any speculative decoder for losslessness"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = { file = "LICENSE" }
 authors = [{ name = "Min Htet Myet (Mattral)" }]
 requires-python = ">=3.11"
-keywords = ["speculative decoding", "inference", "triton", "llm", "bandits"]
+keywords = ["speculative decoding", "assisted generation", "inference", "llm", "transformers", "benchmarking", "lossless", "triton"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

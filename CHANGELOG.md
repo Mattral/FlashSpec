@@ -10,6 +10,40 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-11 — Notebook and docs refresh, easier advisor input
+
+Development status stays Alpha. No engine or measurement change.
+
+### Removed
+- `notebooks/Colab_Benchmarks_T4.ipynb`, an early exploratory notebook,
+  superseded by `04_gpu_measurement.ipynb`, which produces the stored T4
+  results. Its last version is in commit `8251784`; the notebooks page now
+  links the measurement notebook.
+
+### Changed
+- Kernel table (`docs/kernels.md`, `benchmarks/results/README.md`,
+  `paper/flashspec.tex`): clarified that the PyTorch reference column was
+  timed on the Colab host's CPU and the Triton column on the T4.
+- Advisor prompt files: `.jsonl` (`"prompt"` field, with a clear error when
+  it is missing), `.json` (a list, or FlashSpec's prompt-set layout) and
+  `.txt` (one prompt per line) are accepted; other suffixes are rejected, so
+  multi-line prompts are never split by line.
+- Advisor output: says what it is about to do and how long that takes
+  relative to plain generation; after "do not speculate" it names the
+  options (a smaller draft, prompt lookup). `docs/advisor.md` shows a
+  multi-line prompt example and what to expect.
+- The advisor and the conformance kit need `transformers` 5.x; the README and
+  `docs/install.md` say so.
+- The README opens with a "which part do you need" table; `docs/index.md`,
+  `llms.txt` and the PyPI summary name the advisor and the conformance kit.
+- `docs/conformance.md`: the limits name the 3-token default and the stored
+  run times; the introduction describes where such bugs typically sit.
+- Notebooks: descriptions updated (the bandit notebook is a regret
+  simulation; the quickstart notebook is a walkthrough without a model),
+  installs pinned to `flashspec>=0.4,<0.5`, and old install logs cleared from
+  the quickstart's outputs. The regret numbers `docs/bandit.md` cites (UCB1
+  100.2, Thompson 18.9) were re-run on this release's code and are unchanged.
+
 ## [0.4.0] — 2026-12-11 — Advisor, conformance kit, nucleus sampling fix
 
 Development status stays Alpha. Two tools that work without the engine, and

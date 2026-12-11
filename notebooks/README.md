@@ -1,9 +1,15 @@
 # FlashSpec Notebooks
 
 This checkout ships `01_quickstart.py`, `01_quickstart.ipynb`,
-`02_bandit_analysis.ipynb`, `03_kernel_profiling.ipynb`,
-`04_gpu_measurement.ipynb`, and `Colab_Benchmarks_T4.ipynb`.
-`01_quickstart.py` is the CPU toy. The notebooks are the longer walkthroughs.
+`02_bandit_analysis.ipynb`, `03_kernel_profiling.ipynb`, and
+`04_gpu_measurement.ipynb`. `01_quickstart.py` is the CPU toy. The
+notebooks are the longer walkthroughs. To generate text with the engine,
+start from the Quickstart in the top-level README instead.
+
+The two tools that work without the engine need no notebook: the advisor
+(`python -m flashspec.advisor`, [docs/advisor.md](../docs/advisor.md))
+and the conformance kit (`python -m flashspec.conformance`,
+[docs/conformance.md](../docs/conformance.md)).
 
 `04_gpu_measurement.ipynb` is the notebook that was run on a free Colab
 T4. The `n_samples=8` JSON and the bar chart are in
@@ -22,15 +28,15 @@ those tests.
 
 The Colab badges below point at `main`. The matching notebooks are in
 this checkout: `01_quickstart.ipynb`, `02_bandit_analysis.ipynb`,
-`03_kernel_profiling.ipynb`, and `Colab_Benchmarks_T4.ipynb`.
+`03_kernel_profiling.ipynb`, and `04_gpu_measurement.ipynb`.
 
 Easily launch and explore FlashSpec notebooks in Google Colab:
 
 | Notebook | Launch Badge | Description |
 |----------|--------------|-------------|
-| Quickstart | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/01_quickstart.ipynb"><img alt="Quickstart" src="https://img.shields.io/badge/Open%20Quickstart-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | Introductory walkthrough of FlashSpec APIs and workflows |
-| Bandit Analysis | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/02_bandit_analysis.ipynb"><img alt="Bandit Analysis" src="https://img.shields.io/badge/Open%20Bandit%20Analysis-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | Contextual bandit experiments and evaluation pipelines |
-| Kernel Profiling | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/03_kernel_profiling.ipynb"><img alt="Kernel Profiling" src="https://img.shields.io/badge/Open%20Kernel%20Profiling-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | Profiling kernels and analyzing performance bottlenecks |
-| Benchmarks T4 | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/Colab_Benchmarks_T4.ipynb"><img alt="Benchmarks T4" src="https://img.shields.io/badge/Open%20Benchmarks%20T4-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | GPU benchmarks on NVIDIA T4, comparing throughput and latency |
+| Quickstart | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/01_quickstart.ipynb"><img alt="Quickstart" src="https://img.shields.io/badge/Open%20Quickstart-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | Toy walkthrough of the building blocks (draft-length bandit, rejection sampling, trackers); no model |
+| Bandit Analysis | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/02_bandit_analysis.ipynb"><img alt="Bandit Analysis" src="https://img.shields.io/badge/Open%20Bandit%20Analysis-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | Regret simulation of the draft-length bandits (UCB1, Thompson, oracle); not contextual |
+| Kernel Profiling | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/03_kernel_profiling.ipynb"><img alt="Kernel Profiling" src="https://img.shields.io/badge/Open%20Kernel%20Profiling-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | Triton verification kernel timings; the reference column was timed on the host CPU |
+| GPU measurement | <a href="https://colab.research.google.com/github/Mattral/FlashSpec/blob/main/notebooks/04_gpu_measurement.ipynb"><img alt="GPU measurement" src="https://img.shields.io/badge/Open%20GPU%20Measurement-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white"></a> | The measurement protocol behind the stored T4 results; pinned to the measured commit |
 
 ---

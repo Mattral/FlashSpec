@@ -2,8 +2,8 @@
 # Schema: https://citation-file-format.github.io/
 #
 # GitHub renders a "Cite this repository" button from this file.
-# Zenodo reads this file when archiving GitHub releases (for code DOIs).
-# release, and uses it to pre-populate the deposit metadata.
+# Zenodo reads this file when archiving GitHub releases (for code DOIs)
+# and uses it to pre-populate the deposit metadata.
 
 cff-version: 1.2.0
 message: >-
@@ -35,7 +35,7 @@ abstract: >-
   UCB1/Thompson draft selector is experimental: measured once over seven
   arms, it did not beat the best fixed arm. The Triton and assembly
   kernels are experimental and not on the generation critical path.
-version: 0.4.0
+version: 0.4.1
 date-released: "2026-12-11"
 license: Apache-2.0
 repository-code: "https://github.com/Mattral/FlashSpec"

@@ -45,7 +45,7 @@ No row is classified LOGGED in this revision.
 
 | Figure | Evidence |
 |---|---|
-| NF4 TinyLlama on Tesla T4: 44.2 tok/s, acceptance 0.75, p50 22.1 ms | Values assigned in `notebooks/Colab_Benchmarks_T4.ipynb` cell 25 (0-based index, execution count 63). `benchmarks/results/flashspec_ucb_tiny_llama.json` stores the same three fields. No timing log is in this repository. The row is not used as a result. |
+| NF4 TinyLlama on Tesla T4: 44.2 tok/s, acceptance 0.75, p50 22.1 ms | Values assigned in `notebooks/Colab_Benchmarks_T4.ipynb` cell 25 (0-based index, execution count 63); the notebook was removed in 0.4.1 and its last version is in commit `8251784`. `benchmarks/results/flashspec_ucb_tiny_llama.json` stores the same three fields. No timing log is in this repository. The row is not used as a result. |
 | `~1800 ms saved per hit` | No committed run. The phrase is not in this tree. |
 
 ## TARGET
