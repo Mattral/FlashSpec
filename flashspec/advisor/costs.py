@@ -41,6 +41,7 @@ import torch
 from transformers import PreTrainedModel
 
 from flashspec.advisor.replay import Iteration, Policy, replay
+from flashspec.advisor.sampling import Sampling
 from flashspec.advisor.trace import (
     EosIds,
     greedy_trace,
@@ -270,8 +271,11 @@ def assisted_generate(
     max_new_tokens: int,
     policy: Policy,
     eos_token_id: EosIds = None,
+    sampling: Sampling | None = None,
 ) -> torch.Tensor:
-    """Greedy ``generate(assistant_model=draft)`` with ``policy`` set where transformers reads it.
+    """``generate(assistant_model=draft)`` with ``policy`` set where transformers reads it.
+
+    Greedy, or sampled with ``sampling``.
 
     ``transformers`` takes the draft-length settings from the draft's own
     ``generation_config``; as ``generate`` arguments they are ignored. Both
@@ -285,6 +289,10 @@ def assisted_generate(
     configured.num_assistant_tokens = policy.num_assistant_tokens
     configured.num_assistant_tokens_schedule = policy.schedule
     configured.assistant_confidence_threshold = policy.confidence_threshold or 0.0
+    call = plain_generation_config(eos_token_id, max_new_tokens)
+    if sampling is not None:
+        for name, value in sampling.generate_kwargs().items():
+            setattr(call, name, value)
     model: Any = target
     with neutral_generation_configs(target, draft):
         draft.generation_config = configured
@@ -293,7 +301,7 @@ def assisted_generate(
                 input_ids=ids,
                 attention_mask=torch.ones_like(ids),
                 assistant_model=draft,
-                generation_config=plain_generation_config(eos_token_id, max_new_tokens),
+                generation_config=call,
             )
     return out
 
