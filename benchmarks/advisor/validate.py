@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT))
 
 from flashspec.advisor import Policy, advise, assisted_generate  # noqa: E402
 from flashspec.advisor.costs import synchronize  # noqa: E402
+from flashspec.advisor.sampling import Sampling  # noqa: E402
 from flashspec.advisor.trace import (  # noqa: E402
     neutral_generation_configs,
     plain_generation_config,
@@ -104,10 +105,20 @@ def _measure(
     max_new: int,
     eos: Any,  # noqa: ANN401
     repeats: int,
+    sampling: Sampling | None = None,
+    seeds: int = 1,
 ) -> dict[str, Any]:
-    """Median seconds per prompt for plain and each policy, interleaved."""
+    """Seconds per prompt for plain and each policy, interleaved.
+
+    Greedy: the median of ``repeats`` timings per prompt. Sampling: each
+    prompt runs with ``seeds`` seeds (each seed gives a different output),
+    the median of ``repeats`` timings per seed, and the mean over seeds is
+    the prompt's expected time.
+    """
     with neutral_generation_configs(target, draft):
-        return _measure_isolated(target, draft, prompts, policies, max_new, eos, repeats)
+        return _measure_isolated(
+            target, draft, prompts, policies, max_new, eos, repeats, sampling, seeds
+        )
 
 
 def _measure_isolated(
@@ -118,35 +129,57 @@ def _measure_isolated(
     max_new: int,
     eos: Any,  # noqa: ANN401
     repeats: int,
+    sampling: Sampling | None = None,
+    seeds: int = 1,
 ) -> dict[str, Any]:
     names = ["plain"] + [p.label() for p in policies]
     per_prompt: dict[str, list[float]] = {n: [] for n in names}
     config = plain_generation_config(eos, max_new)
+    if sampling is not None:
+        for key, value in sampling.generate_kwargs().items():
+            setattr(config, key, value)
     device = next(target.parameters()).device
+
+    def seeded(fn: Any, seed: int) -> Any:  # noqa: ANN401
+        def run() -> None:
+            with torch.random.fork_rng():
+                torch.manual_seed(seed)
+                fn()
+
+        return run
+
     for prompt in prompts:
         ids = prompt.view(1, -1)
-        runs = {
-            "plain": lambda ids=ids: target.generate(
-                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config
-            ),
-            **{
-                p.label(): (
-                    lambda p=p, prompt=prompt: assisted_generate(
-                        target, draft, prompt, max_new, p, eos
+        per_seed: dict[str, list[float]] = {n: [] for n in names}
+        for seed in range(seeds if sampling is not None else 1):
+            runs = {
+                "plain": seeded(
+                    lambda ids=ids: target.generate(
+                        input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config
+                    ),
+                    seed,
+                ),
+                **{
+                    p.label(): seeded(
+                        lambda p=p, prompt=prompt: assisted_generate(
+                            target, draft, prompt, max_new, p, eos, sampling
+                        ),
+                        seed,
                     )
-                )
-                for p in policies
-            },
-        }
-        for fn in runs.values():  # warmup
-            fn()
-        samples: dict[str, list[float]] = {n: [] for n in names}
-        for rep in range(repeats):
-            order = names[rep % len(names) :] + names[: rep % len(names)]
-            for name in order:
-                samples[name].append(_time(runs[name], device))
+                    for p in policies
+                },
+            }
+            for fn in runs.values():  # warmup
+                fn()
+            samples: dict[str, list[float]] = {n: [] for n in names}
+            for rep in range(repeats):
+                order = names[rep % len(names) :] + names[: rep % len(names)]
+                for name in order:
+                    samples[name].append(_time(runs[name], device))
+            for name in names:
+                per_seed[name].append(statistics.median(samples[name]))
         for name in names:
-            per_prompt[name].append(statistics.median(samples[name]))
+            per_prompt[name].append(statistics.fmean(per_seed[name]))
     plain_total = sum(per_prompt["plain"])
     return {
         "seconds_per_prompt": per_prompt,
@@ -264,6 +297,8 @@ def main() -> int:
         prompts = _prompts(config, tokenizer, bool(pair.get("chat", False)))
         eos = target.generation_config.eos_token_id
         max_new = int(config["max_new_tokens"])
+        sampling = Sampling(**config["sampling"]) if config.get("sampling") else None
+        advisor_options = config.get("advisor", {})
         start = time.perf_counter()
         advice = advise(
             target,
@@ -273,10 +308,21 @@ def main() -> int:
             eos,
             policies=policies,
             margin=float(config.get("margin", 1.05)),
+            sampling=sampling,
+            paths=int(advisor_options.get("paths", 2)),
+            draws=int(advisor_options.get("draws", 8)),
         )
         advise_seconds = time.perf_counter() - start
         measured = _measure(
-            target, draft, prompts, policies, max_new, eos, int(config["measurement"]["repeats"])
+            target,
+            draft,
+            prompts,
+            policies,
+            max_new,
+            eos,
+            int(config["measurement"]["repeats"]),
+            sampling,
+            int(config["measurement"].get("seeds", 1)),
         )
         predicted = {p.policy: p.speedup for p in advice.predictions}
         verdict = _evaluate(

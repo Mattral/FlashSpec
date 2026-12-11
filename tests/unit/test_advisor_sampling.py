@@ -392,3 +392,29 @@ def test_render_names_the_flags_for_the_checkpoint_s_sampling() -> None:
     assert "--sample --temperature 0.7 --top-k 20 --top-p 0.8" in text
     assert "greedy decoding" in text
     assert "applies the sampling warpers twice" not in text  # only said when sampling
+
+
+def test_validation_harness_measures_sampled_runs() -> None:
+    """The validation harness times sampled plain and assisted runs over seeds."""
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "validate", root / "benchmarks/advisor/validate.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    target, draft = _pair(10, 0.3, None)
+    prompts = [
+        torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(s)) for s in (1, 2)
+    ]
+    state = torch.random.get_rng_state()
+    measured = module._measure(
+        target, draft, prompts, [Policy(2)], 6, None, 1, Sampling(temperature=0.8), seeds=2
+    )
+    assert torch.equal(state, torch.random.get_rng_state())  # seeded runs leave the RNG alone
+    assert set(measured["seconds_per_prompt"]) == {"plain", "g=2"}
+    assert all(len(v) == 2 for v in measured["seconds_per_prompt"].values())
+    assert measured["speedup"]["g=2"] > 0
