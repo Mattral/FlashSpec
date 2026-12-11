@@ -23,11 +23,37 @@ DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch
 
 
 def read_prompts(path: Path) -> list[str]:
-    """Prompts from a ``.jsonl`` file (``"prompt"`` field) or one per line of text."""
+    """Read prompts from a file.
+
+    * ``.jsonl``: one JSON object per line with a ``"prompt"`` field (a
+      prompt may span several lines inside the string);
+    * ``.json``: a list of strings, or ``{"prompts": [{"text": ...}, ...]}``
+      (the layout of FlashSpec's prompt sets);
+    * ``.txt``: one prompt per line, so a prompt cannot contain a newline.
+    """
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".jsonl":
-        return [json.loads(line)["prompt"] for line in text.splitlines() if line.strip()]
-    return [line for line in text.splitlines() if line.strip()]
+        prompts = []
+        for number, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict) or "prompt" not in row:
+                raise ValueError(f'{path}:{number}: expected an object with a "prompt" field')
+            prompts.append(str(row["prompt"]))
+        return prompts
+    if path.suffix == ".json":
+        data = json.loads(text)
+        rows = data["prompts"] if isinstance(data, dict) and "prompts" in data else data
+        if not isinstance(rows, list):
+            raise ValueError(f'{path}: expected a list of prompts or {{"prompts": [...]}}')
+        return [str(r["text"]) if isinstance(r, dict) else str(r) for r in rows]
+    if path.suffix == ".txt":
+        return [line for line in text.splitlines() if line.strip()]
+    raise ValueError(
+        f"{path}: unknown prompt file type {path.suffix!r}; use .jsonl, .json or .txt "
+        "(.txt holds one prompt per line, so multi-line prompts need .jsonl or .json)"
+    )
 
 
 def _load(args: argparse.Namespace) -> tuple[Any, Any, Any]:
@@ -72,10 +98,13 @@ def render(advice: Advice) -> str:
     chosen: Prediction | None = None
     if advice.recommended is None:
         best = advice.best()
-        lines.append(
+        lines += [
             f"recommendation: do not speculate. The best policy ({best.policy}) is predicted "
-            f"at {best.speedup:.2f}x, below the {advice.threshold:.2f}x needed."
-        )
+            f"at {best.speedup:.2f}x, below the {advice.threshold:.2f}x needed.",
+            "    options: a smaller draft model (the draft's cost often decides the outcome), "
+            "prompt lookup (generate(prompt_lookup_num_tokens=...), not evaluated here), "
+            "or plain generation.",
+        ]
     else:
         chosen = next(p for p in advice.predictions if p.policy == advice.recommended)
         lines += [
@@ -137,6 +166,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     tokenizer, target, draft = _load(args)
     prompts = [_encode(tokenizer, p, args.chat) for p in read_prompts(args.prompts)]
+    print(
+        f"advisor: {len(prompts)} prompts, {args.max_new_tokens} new tokens each. It traces them, "
+        "times plain generation at five points, measures costs and calibrates on assisted "
+        "runs: expect many times the time of generating these prompts once.",
+        file=sys.stderr,
+        flush=True,
+    )
     eos = target.generation_config.eos_token_id
     advice = advise(target, draft, prompts, args.max_new_tokens, eos, margin=args.margin)
     print(render(advice))

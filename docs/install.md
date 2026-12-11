@@ -26,8 +26,8 @@ git clone https://github.com/Mattral/FlashSpec && cd FlashSpec
 pip install -e ".[dev,gpu]"   # omit ",gpu" on Windows/macOS
 
 # Container image (Linux + NVIDIA GPU), published for each release:
-docker pull ghcr.io/mattral/flashspec:0.4.0
-docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.4.0
+docker pull ghcr.io/mattral/flashspec:0.4.1
+docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.4.1
 ```
 
 **The container image** (`ghcr.io/mattral/flashspec:<version>` and `:latest`) is
@@ -48,7 +48,7 @@ built by `.github/workflows/container.yml` when a release is published:
 To build it yourself from a released version:
 
 ```bash
-docker build -f deploy/Dockerfile --build-arg FLASHSPEC_VERSION=0.4.0 -t flashspec deploy/
+docker build -f deploy/Dockerfile --build-arg FLASHSPEC_VERSION=0.4.1 -t flashspec deploy/
 ```
 
 A development checkout, by platform:
@@ -94,7 +94,7 @@ it with `model=`, as the README quickstart does.
 | flashspec-asm-kernel | ≥ 0.1.2, < 2 | Optional · Linux x86-64 · `pip install flashspec[asm]`. 0.1.2 ships a manylinux wheel with `libflashspec_asm.so`. |
 | FastAPI, uvicorn, httpx, accelerate | see `serve` extra | Optional · `pip install flashspec[serve]` |
 | CUDA | ≥ 12.0 | GPU path only |
-| transformers | ≥ 4.40 | For HuggingFace model loading |
+| transformers | ≥ 4.40 (5.x for the advisor and the conformance kit) | For HuggingFace model loading |
 
 ## The `asm` extra
 

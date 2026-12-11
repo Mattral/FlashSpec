@@ -15,6 +15,14 @@ FlashSpec wraps an existing HuggingFace causal LM and a smaller drafter that sha
 
 The measured scope is one Colab Tesla T4 running `Qwen/Qwen2.5-1.5B-Instruct` verified by `Qwen/Qwen2.5-0.5B-Instruct` at batch 1, where FlashSpec with default settings was faster than HuggingFace `generate` compiled the same way in every measured cell ([results](https://github.com/Mattral/FlashSpec#results)). The same config also ran as single runs on Modal T4, A100 and H100 GPUs, each on a different host; those are not general results for any GPU ([other GPUs](https://github.com/Mattral/FlashSpec#other-gpus-on-modal)). No other model pair has been measured. FlashSpec is a single-device library with a small HTTP server, not a serving stack.
 
+Which part do you need?
+
+| You want to know | Use | Needs |
+|---|---|---|
+| Will `transformers` assisted generation be faster for my models and prompts? | the [advisor](https://github.com/Mattral/FlashSpec#two-tools-that-work-without-the-engine) | `transformers` 5.x; validated on CPU |
+| Is my speculative decoder lossless? | the [conformance kit](https://github.com/Mattral/FlashSpec#two-tools-that-work-without-the-engine) | CPU |
+| A faster lossless decoder for one GPU at batch 1 | the engine ([quickstart](https://github.com/Mattral/FlashSpec#quickstart)) | a CUDA GPU |
+
 ## When to use it
 
 Use it when:
@@ -42,13 +50,13 @@ pip install flashspec
 | `flashspec[serve]` | FastAPI, uvicorn, httpx, accelerate | The OpenAI-compatible server. |
 | `flashspec[asm]` | `flashspec-asm-kernel` (Linux x86-64) | An experimental CPU kernel; no end-to-end speedup. |
 
-You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.40 or later. Source installs, Windows and macOS: [docs/install.md](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md).
+You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.40 or later (the advisor and the conformance kit: transformers 5.x). Source installs, Windows and macOS: [docs/install.md](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md).
 
 **Container image.** Each release is also a server image on GitHub Container Registry, built from the PyPI release on CUDA 13.0 and run as a non-root user. It needs an NVIDIA GPU and the NVIDIA Container Toolkit, and by default serves the measured pair in fp16 on port 8000.
 
 ```bash
-docker pull ghcr.io/mattral/flashspec:0.4.0
-docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.4.0
+docker pull ghcr.io/mattral/flashspec:0.4.1
+docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.4.1
 ```
 
 ## Quickstart
@@ -279,7 +287,7 @@ With `compile` on, both models run on static KV caches and the fixed-shape decod
 
 ## Status and limitations
 
-FlashSpec is alpha, version 0.4.0.
+FlashSpec is alpha, version 0.4.1.
 
 - **Measured scope.** The Colab T4 run in [Results](https://github.com/Mattral/FlashSpec#results): one model pair, fp16, batch 1, default settings. The Modal runs are single runs on different hosts, and Rule B failed, so they are not general results for their GPUs. Other model pairs and batch sizes are not measured; the Llama-3-8B H100 numbers in the docs are design targets.
 - **The first call compiles** (minutes on CUDA); later calls reuse the graphs, and the tables exclude that call.
