@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 import torch
 from transformers import PreTrainedModel
@@ -87,6 +87,9 @@ class Costs:
     round_overhead: float
     call_overhead: float = 0.0
     max_draft: int = 0
+    #: Sampling only: seconds per verified position for the warpers and the
+    #: two softmaxes ``_speculative_sampling`` adds. Zero for greedy.
+    verify_position: float = 0.0
     target_prefill: dict[int, float] = field(default_factory=dict)
     target_first: dict[int, float] = field(default_factory=dict)
     draft_prefill: dict[int, float] = field(default_factory=dict)
@@ -231,7 +234,9 @@ DRAFT_STEPS = (1, 2, 3, 4, 6, 8)
 
 
 @torch.no_grad()
-def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> float:
+def _draft_token_time(
+    draft: PreTrainedModel, length: int, repeats: int, sampling: Sampling | None = None
+) -> float:
     """Seconds per token of the draft's own ``generate`` loop, loop overhead included.
 
     Times ``draft.generate`` for several fixed lengths, interleaved, and
@@ -239,11 +244,21 @@ def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> floa
     intercept (prefill, call setup) belongs to the round, the slope to each
     drafted token. Measured directly rather than fitted to assisted runs,
     where it is confounded with the per-round cost.
+
+    With ``sampling``, the draft samples the way it does inside assisted
+    generation: the target's warpers passed as a processor list, and the
+    same warpers again from the generation config.
     """
     device = next(draft.parameters()).device
     ids = _random_ids(length, int(draft.config.vocab_size), 5, device)
     model: Any = draft
     configs = {k: plain_generation_config([], k) for k in DRAFT_STEPS}
+    extra: dict[str, Any] = {}
+    if sampling is not None:
+        for config in configs.values():
+            for name, value in sampling.generate_kwargs().items():
+                setattr(config, name, value)
+        extra["logits_processor"] = sampling.warpers()
     samples: dict[int, list[float]] = {k: [] for k in DRAFT_STEPS}
     for rep in range(repeats + 1):
         order = DRAFT_STEPS[rep % len(DRAFT_STEPS) :] + DRAFT_STEPS[: rep % len(DRAFT_STEPS)]
@@ -251,7 +266,10 @@ def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> floa
             synchronize(device)
             start = time.perf_counter()
             model.generate(
-                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=configs[k]
+                input_ids=ids,
+                attention_mask=torch.ones_like(ids),
+                generation_config=configs[k],
+                **extra,
             )
             synchronize(device)
             if rep:  # the first pass is a warmup
@@ -262,6 +280,62 @@ def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> floa
     num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
     den = sum((x - mean_x) ** 2 for x in xs)
     return max(num / den, 0.0)
+
+
+def _verify_position_time(vocab: int, sampling: Sampling, repeats: int) -> float:
+    """Seconds per verified position that sampling adds to a round.
+
+    ``_assisted_decoding`` applies the warpers to each verified position in a
+    Python loop, and ``_speculative_sampling`` takes the softmax of the
+    target's and the draft's scores. Timed on one row of the vocabulary size.
+    """
+    generator = torch.Generator().manual_seed(11)
+    rows = torch.randn((64, vocab), generator=generator) * 4
+    ids = torch.zeros((1, 1), dtype=torch.long)
+    warpers = sampling.warpers()
+    samples = []
+    for rep_index in range(max(repeats, 1) + 1):
+        start = time.perf_counter()
+        for row in rows:
+            scores = warpers(cast(torch.LongTensor, ids), row.view(1, -1).clone())
+            torch.softmax(scores, dim=-1)
+            torch.softmax(row, dim=-1)
+        if rep_index:  # the first pass is a warmup
+            samples.append((time.perf_counter() - start) / len(rows))
+    return statistics.median(samples)
+
+
+class _RoundRecorder:
+    """Rebuilds the rounds of a real assisted run from forward hooks.
+
+    Every target forward closes a round; the draft forwards since the
+    previous one are its drafted tokens.
+    """
+
+    def __init__(self, target: PreTrainedModel, draft: PreTrainedModel) -> None:
+        self.drafted: list[int] = []
+        self._pending = 0
+        self._handles = [
+            target.register_forward_hook(self._target),
+            draft.register_forward_hook(self._draft),
+        ]
+
+    def _target(self, *_: object) -> None:
+        self.drafted.append(self._pending)
+        self._pending = 0
+
+    def _draft(self, *_: object) -> None:
+        self._pending += 1
+
+    def reset(self) -> None:
+        self.drafted, self._pending = [], 0
+
+    def rounds(self) -> list[Iteration]:
+        return [Iteration(start=0, drafted=d, accepted=0, emitted=0) for d in self.drafted]
+
+    def close(self) -> None:
+        for handle in self._handles:
+            handle.remove()
 
 
 def assisted_generate(
@@ -315,7 +389,7 @@ def predict_seconds(rounds: Sequence[Iteration], prompt_length: int, costs: Cost
     """
     seconds = costs.call_overhead
     for index, r in enumerate(rounds):
-        seconds += costs.round_overhead
+        seconds += costs.round_overhead + r.verified * costs.verify_position
         if index == 0:
             seconds += costs.first_forward(prompt_length, r.drafted)
             if r.drafted:
@@ -380,6 +454,7 @@ def measure_costs(
     calibration_tokens: int = 48,
     eos_token_id: EosIds = None,
     between: Callable[[], None] | None = None,
+    sampling: Sampling | None = None,
 ) -> Costs:
     """Measure :class:`Costs` for this pair on this machine.
 
@@ -421,6 +496,7 @@ def measure_costs(
             calibration_tokens,
             eos_token_id,
             between or (lambda: None),
+            sampling,
         )
 
 
@@ -434,6 +510,7 @@ def _measure_costs(
     calibration_tokens: int,
     eos_token_id: EosIds,
     between: Callable[[], None],
+    sampling: Sampling | None = None,
 ) -> Costs:
     costs = Costs(
         context=context,
@@ -449,7 +526,11 @@ def _measure_costs(
         costs.target_prefill[n] = _prefill_time(target, n, repeats)
         costs.target_first[n] = _prefill_time(target, n + max_draft, repeats, keep=max_draft + 1)
         costs.draft_prefill[n] = _prefill_time(draft, n, repeats)
-    costs.draft_token = _draft_token_time(draft, length, repeats)
+    costs.draft_token = _draft_token_time(draft, length, repeats, sampling)
+    if sampling is not None:
+        costs.verify_position = _verify_position_time(
+            int(target.config.vocab_size), sampling, repeats
+        )
     between()
 
     # Fit per-call and per-round cost on a fixed random prompt.
@@ -458,6 +539,15 @@ def _measure_costs(
     long_runs = (max(2, calibration_tokens // 2), calibration_tokens)
     short_runs = tuple(n for n in (1, 4) if n < long_runs[0])
     for tokens in (*short_runs, *long_runs):
+        if sampling is not None:
+            rows.extend(
+                _sampled_calibration(
+                    target, draft, prompt, tokens, eos_token_id, sampling, costs, device
+                )
+            )
+            if tokens in long_runs:
+                between()
+            continue
         run = greedy_trace(target, draft, prompt, tokens, eos_token_id)
         for policy in CALIBRATION_POLICIES:
             rounds = replay(run.trace, policy)
@@ -486,3 +576,51 @@ def _measure_costs(
             between()
     costs.call_overhead, costs.round_overhead = _nnls(rows)
     return costs
+
+
+def _sampled_calibration(
+    target: PreTrainedModel,
+    draft: PreTrainedModel,
+    prompt: torch.Tensor,
+    tokens: int,
+    eos_token_id: EosIds,
+    sampling: Sampling,
+    costs: Costs,
+    device: torch.device,
+) -> list[tuple[float, float, float]]:
+    """Calibration rows from sampled assisted runs, one row per run.
+
+    Each sampled run takes its own number of rounds, so the runs are not
+    pooled: every run is timed, and its rounds are read from forward hooks.
+    """
+    rows = []
+    recorder = _RoundRecorder(target, draft)
+    try:
+        for policy in CALIBRATION_POLICIES:
+            for repeat in range(CALIBRATION_REPEATS + 1):
+                recorder.reset()
+                torch.manual_seed(repeat)
+                synchronize(device)
+                start = time.perf_counter()
+                assisted_generate(target, draft, prompt, tokens, policy, eos_token_id, sampling)
+                synchronize(device)
+                measured = time.perf_counter() - start
+                if not repeat:  # the first run is a warmup
+                    continue
+                rounds = recorder.rounds()
+                fixed = predict_seconds(rounds, prompt.numel(), costs)
+                rows.append((1.0, float(len(rounds)), measured - fixed))
+                costs.calibration.append(
+                    {
+                        "max_new_tokens": float(tokens),
+                        "num_assistant_tokens": float(policy.num_assistant_tokens),
+                        "rounds": float(len(rounds)),
+                        "drafted": float(sum(r.drafted for r in rounds)),
+                        "charged_draft_tokens": float(charged_draft_tokens(rounds)),
+                        "measured_seconds": measured,
+                        "forward_seconds": fixed,
+                    }
+                )
+    finally:
+        recorder.close()
+    return rows

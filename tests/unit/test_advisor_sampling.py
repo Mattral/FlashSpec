@@ -195,3 +195,95 @@ def test_replay_is_exact_in_expectation(sampling: Sampling, eos: int | None) -> 
                 statistics.fmean(b),
                 se,
             )
+
+
+@pytest.mark.parametrize("eos", [None, 5])
+def test_round_recorder_rebuilds_the_rounds_replay_predicts(eos: int | None) -> None:
+    """On greedy runs, rounds read from forward hooks equal the replayed rounds."""
+    from flashspec.advisor.costs import _RoundRecorder
+    from flashspec.advisor.trace import greedy_trace
+
+    target, draft = _pair(4, 0.3, eos)
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(4))
+    run = greedy_trace(target, draft, prompt, 24, eos)
+    recorder = _RoundRecorder(target, draft)
+    try:
+        for policy in POLICIES:
+            recorder.reset()
+            assisted_generate(target, draft, prompt, 24, policy, eos)
+            assert recorder.drafted == [r.drafted for r in replay(run.trace, policy)], (
+                policy.label()
+            )
+    finally:
+        recorder.close()
+    recorder.reset()
+    assisted_generate(target, draft, prompt, 24, POLICIES[0], eos)
+    assert recorder.drafted == []  # hooks removed
+
+
+def test_sampling_costs_are_measured() -> None:
+    """With sampling, the per-position cost is positive and the overheads are fitted."""
+    from flashspec.advisor.costs import measure_costs
+
+    target, draft = _pair(5, 0.3, None)
+    costs = measure_costs(
+        target,
+        draft,
+        context=16,
+        prompt_lengths=[7],
+        max_draft=4,
+        repeats=1,
+        calibration_tokens=8,
+        sampling=Sampling(temperature=0.7, top_p=0.9),
+    )
+    assert costs.verify_position > 0
+    assert costs.call_overhead >= 0 and costs.round_overhead >= 0
+    assert len(costs.calibration) > 0
+
+
+def test_plain_timing_reproduces_the_traced_path() -> None:
+    """A plain sampled run with a path's seed produces that path's output.
+
+    The advisor compares each path's predicted assisted time with the plain
+    time of the same output, so the two must be the same run.
+    """
+    import importlib
+
+    advise_module = importlib.import_module("flashspec.advisor.advise")
+    target, draft = _pair(6, 0.3, 5)
+    prompt = torch.randint(1, 64, (1, 7), generator=torch.Generator().manual_seed(6))
+    sampling = Sampling(temperature=0.9, top_p=0.95)
+    outputs = []
+    original = target.generate
+
+    def capture(*args: object, **kwargs: object) -> torch.Tensor:
+        out = original(*args, **kwargs)  # type: ignore[arg-type]
+        outputs.append(out[0, prompt.shape[1] :].tolist())
+        return out  # type: ignore[no-any-return]
+
+    with neutral_generation_configs(target, draft):
+        for seed in (0, 1, 2):
+            run = sampled_trace(target, draft, prompt, sampling, 16, 5, draws=1, seed=seed)
+            target.generate = capture  # type: ignore[method-assign]
+            advise_module._time_plain(target, prompt[0], 16, 5, sampling, seed)
+            target.generate = original  # type: ignore[method-assign]
+            assert outputs[-1] == run.output
+
+
+def test_advise_with_sampling() -> None:
+    """``advise`` returns a prediction per policy and records the sampling settings."""
+    from flashspec.advisor import advise
+
+    target, draft = _pair(7, 0.3, None)
+    prompts = [
+        torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(s)) for s in (1, 2)
+    ]
+    sampling = Sampling(temperature=0.8, top_k=20)
+    advice = advise(
+        target, draft, prompts, 8, None, policies=POLICIES, sampling=sampling, paths=2, draws=3
+    )
+    assert advice.sampling == {"temperature": 0.8, "top_k": 20, "top_p": 1.0, "min_p": None}
+    assert [p.policy for p in advice.predictions] == [p.label() for p in POLICIES]
+    assert 0.0 <= advice.acceptance <= 1.0
+    assert advice.tokens == 2 * 2 * 8  # no EOS: every path runs to max_new_tokens
+    assert all(p.predicted_seconds > 0 for p in advice.predictions)

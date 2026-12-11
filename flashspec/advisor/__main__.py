@@ -18,6 +18,7 @@ from typing import Any
 import torch
 
 from flashspec.advisor.advise import Advice, Prediction, advise, replay_verified
+from flashspec.advisor.sampling import Sampling
 
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}
 
@@ -53,13 +54,30 @@ def _encode(tokenizer: Any, prompt: str, chat: bool) -> torch.Tensor:  # noqa: A
     return torch.as_tensor(tokenizer(prompt, return_tensors="pt")["input_ids"]).reshape(-1)
 
 
+def _sampling(args: argparse.Namespace) -> Sampling | None:
+    """Return the sampling settings the arguments ask for, or ``None`` for greedy."""
+    given = {
+        name: value
+        for name in ("temperature", "top_k", "top_p", "min_p")
+        if (value := getattr(args, name)) is not None
+    }
+    if not (args.sample or given):
+        return None
+    return Sampling(**given)
+
+
 def render(advice: Advice) -> str:
     """Human-readable summary of an :class:`Advice`."""
+    if advice.sampling is None:
+        mode = "greedy decoding"
+        agreement = f"the draft agrees with the target on {advice.acceptance:.0%} of tokens"
+    else:
+        settings = ", ".join(f"{k}={v}" for k, v in advice.sampling.items() if v is not None)
+        mode = f"sampling ({settings}); predictions are expectations over sampled outputs"
+        agreement = f"mean probability that a draft token is accepted: {advice.acceptance:.0%}"
     lines = [
-        f"greedy decoding; plain generation: {advice.plain_seconds:.3g} s for "
-        f"{advice.tokens} tokens "
-        f"({advice.prompts} prompts); the draft agrees with the target on "
-        f"{advice.acceptance:.0%} of tokens",
+        f"{mode}; plain generation: {advice.plain_seconds:.3g} s for {advice.tokens} tokens "
+        f"({advice.prompts} prompts); {agreement}",
         f"timing noise: plain generation varied by +/-{advice.timing_noise:.0%} during this run; "
         f"a policy is recommended only at {advice.threshold:.2f}x or more "
         f"(margin {advice.margin:.2f}x)",
@@ -95,8 +113,14 @@ def render(advice: Advice) -> str:
         settings = ", ".join(f"{k}={v!r}" for k, v in fields.items())
         lines.append(
             f"warning: the {role}'s generation_config sets {settings}; generate() applies it "
-            "unless the call overrides it. The advisor ran without it (greedy, no penalties), "
-            "so the prediction holds only for calls that turn it off."
+            "unless the call overrides it. The advisor ran without it (no penalties; greedy, or "
+            "the sampling settings given here), so the prediction holds only for calls that "
+            "turn it off."
+        )
+    if advice.sampling is not None:
+        lines.append(
+            "note: transformers 5.x applies the sampling warpers twice to the draft model "
+            "(temperature T acts as T**2); the prediction includes this."
         )
     needed = ", ".join(
         f"{k}: {'never' if v is None else f'{v:.0%}'}"
@@ -121,6 +145,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dtype", choices=sorted(DTYPES), default="float32")
     parser.add_argument("--threads", type=int, default=None, help="torch CPU threads")
     parser.add_argument("--margin", type=float, default=1.05)
+    sampling = parser.add_argument_group(
+        "sampling", "predict do_sample=True; any of these turns sampling on"
+    )
+    sampling.add_argument("--sample", action="store_true", help="sample with generate's defaults")
+    sampling.add_argument("--temperature", type=float, default=None)
+    sampling.add_argument("--top-k", type=int, default=None)
+    sampling.add_argument("--top-p", type=float, default=None)
+    sampling.add_argument("--min-p", type=float, default=None)
+    sampling.add_argument("--paths", type=int, default=2, help="sampled outputs per prompt")
+    sampling.add_argument("--draws", type=int, default=8, help="acceptance draws per output")
     parser.add_argument("--out", type=Path, default=None, help="write the full result as JSON")
     args = parser.parse_args(argv)
 
@@ -138,7 +172,17 @@ def main(argv: list[str] | None = None) -> int:
     tokenizer, target, draft = _load(args)
     prompts = [_encode(tokenizer, p, args.chat) for p in read_prompts(args.prompts)]
     eos = target.generation_config.eos_token_id
-    advice = advise(target, draft, prompts, args.max_new_tokens, eos, margin=args.margin)
+    advice = advise(
+        target,
+        draft,
+        prompts,
+        args.max_new_tokens,
+        eos,
+        margin=args.margin,
+        sampling=_sampling(args),
+        paths=args.paths,
+        draws=args.draws,
+    )
     print(render(advice))
     if args.out:
         args.out.write_text(json.dumps(asdict(advice), indent=2) + "\n", encoding="utf-8")

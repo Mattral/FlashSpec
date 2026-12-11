@@ -26,10 +26,10 @@ import transformers
 from transformers import GenerationConfig, PreTrainedModel
 
 from flashspec.advisor.costs import Costs, measure_costs, predict_seconds, synchronize
-from flashspec.advisor.replay import Policy, replay
+from flashspec.advisor.replay import GreedyTrace, Policy, replay
+from flashspec.advisor.sampling import Sampling, sampled_trace
 from flashspec.advisor.trace import (
     EosIds,
-    TracedRun,
     checkpoint_overrides,
     greedy_trace,
     neutral_generation_configs,
@@ -131,6 +131,8 @@ class Advice:
     #: Speedup a policy must reach to be recommended: the larger of
     #: ``margin`` and ``1 + timing_noise``.
     threshold: float = 0.0
+    #: The sampling settings, or ``None`` for greedy decoding.
+    sampling: dict[str, Any] | None = None
 
     def best(self) -> Prediction:
         """Return the policy with the highest predicted speedup."""
@@ -142,18 +144,31 @@ def _time_plain(
     prompt: torch.Tensor,
     max_new_tokens: int,
     eos_token_id: EosIds,
+    sampling: Sampling | None = None,
+    seed: int = 0,
 ) -> float:
-    """Return the seconds of one plain greedy ``generate`` (the caller warms up)."""
+    """Return the seconds of one plain ``generate`` (the caller warms up).
+
+    With ``sampling``, the run is seeded with ``seed`` and produces the same
+    output as :func:`sampled_trace` with that seed.
+    """
     ids = prompt.reshape(1, -1).to(next(target.parameters()).device)
     model: Any = target
     config = plain_generation_config(eos_token_id, max_new_tokens)
+    if sampling is not None:
+        for name, value in sampling.generate_kwargs().items():
+            setattr(config, name, value)
     device = next(target.parameters()).device
-    synchronize(device)
-    start = time.perf_counter()
-    with torch.no_grad():
-        model.generate(input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config)
-    synchronize(device)
-    return time.perf_counter() - start
+    with torch.random.fork_rng():
+        torch.manual_seed(seed)
+        synchronize(device)
+        start = time.perf_counter()
+        with torch.no_grad():
+            model.generate(
+                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=config
+            )
+        synchronize(device)
+        return time.perf_counter() - start
 
 
 def _warmup(target: PreTrainedModel, prompt: torch.Tensor, eos_token_id: EosIds) -> None:
@@ -200,6 +215,9 @@ def advise(
     policies: Sequence[Policy] = DEFAULT_POLICIES,
     repeats: int = 1,
     margin: float = 1.05,
+    sampling: Sampling | None = None,
+    paths: int = 2,
+    draws: int = 8,
 ) -> Advice:
     """Predict the speedup of each policy on these prompts and pick one.
 
@@ -219,6 +237,12 @@ def advise(
     repeats : int
         Plain-generation timings per prompt at each of five points spread
         over the cost measurement; the median of all of them is used.
+    sampling : Sampling, optional
+        Sampling settings (``do_sample=True``); ``None`` predicts greedy
+        decoding. Predictions are then expectations over ``paths`` sampled
+        outputs per prompt and ``draws`` acceptance draws along each.
+    paths, draws : int
+        See ``sampling``; ignored for greedy decoding.
     margin : float
         Recommend a policy only when its predicted speedup is at least this,
         and at least ``1 + timing_noise`` (the machine's own drift during
@@ -237,7 +261,18 @@ def advise(
         if (found := checkpoint_overrides(model))
     }
     with neutral_generation_configs(target, draft):
-        advice = _advise(target, draft, prompts, max_new_tokens, eos_token_id, policies, repeats)
+        advice = _advise(
+            target,
+            draft,
+            prompts,
+            max_new_tokens,
+            eos_token_id,
+            policies,
+            repeats,
+            sampling,
+            paths,
+            draws,
+        )
     advice.margin = margin
     advice.threshold = max(margin, 1.0 + advice.timing_noise)
     best = advice.best()
@@ -245,6 +280,61 @@ def advise(
     advice.checkpoint_overrides = overrides
     advice.adaptive_threshold = importlib.util.find_spec("sklearn") is not None
     return advice
+
+
+@dataclass
+class _Unit:
+    """One output to predict: a prompt and, when sampling, one sampled path."""
+
+    prompt: torch.Tensor
+    seed: int
+    prompt_length: int
+    output_length: int
+    traces: list[GreedyTrace]
+    accept_sum: float  # matches (greedy) or the sum of acceptance probabilities (sampling)
+
+
+def _units(
+    target: PreTrainedModel,
+    draft: PreTrainedModel,
+    prompts: Sequence[torch.Tensor],
+    max_new_tokens: int,
+    eos_token_id: EosIds,
+    sampling: Sampling | None,
+    paths: int,
+    draws: int,
+) -> list[_Unit]:
+    units = []
+    for p in prompts:
+        if sampling is None:
+            run = greedy_trace(target, draft, p, max_new_tokens, eos_token_id)
+            units.append(
+                _Unit(
+                    p,
+                    0,
+                    run.prompt_length,
+                    len(run.output),
+                    [run.trace],
+                    float(sum(run.trace.matches)),
+                )
+            )
+            continue
+        ids = p.reshape(1, -1).to(next(target.parameters()).device)
+        for seed in range(paths):
+            sampled = sampled_trace(
+                target, draft, ids, sampling, max_new_tokens, eos_token_id, draws=draws, seed=seed
+            )
+            units.append(
+                _Unit(
+                    p,
+                    seed,
+                    sampled.prompt_length,
+                    len(sampled.output),
+                    sampled.traces,
+                    sampled.mean_accept * len(sampled.output),
+                )
+            )
+    return units
 
 
 def _advise(
@@ -255,25 +345,28 @@ def _advise(
     eos_token_id: EosIds,
     policies: Sequence[Policy],
     repeats: int,
+    sampling: Sampling | None = None,
+    paths: int = 2,
+    draws: int = 8,
 ) -> Advice:
-    runs: list[TracedRun] = [
-        greedy_trace(target, draft, p, max_new_tokens, eos_token_id) for p in prompts
-    ]
+    units = _units(target, draft, prompts, max_new_tokens, eos_token_id, sampling, paths, draws)
     _warmup(target, prompts[0], eos_token_id)
-    samples: list[list[float]] = [[] for _ in prompts]
+    samples: list[list[float]] = [[] for _ in units]
     totals: list[float] = []  # total plain time at each timing point
 
     def time_plain() -> None:
         for _ in range(repeats):
             point = 0.0
-            for i, p in enumerate(prompts):
-                seconds = _time_plain(target, p, max_new_tokens, eos_token_id)
+            for i, u in enumerate(units):
+                seconds = _time_plain(
+                    target, u.prompt, max_new_tokens, eos_token_id, sampling, u.seed
+                )
                 samples[i].append(seconds)
                 point += seconds
             totals.append(point)
 
     time_plain()
-    lengths = [r.prompt_length for r in runs]
+    lengths = [u.prompt_length for u in units]
     context = int(statistics.median(lengths)) + max_new_tokens // 2
     costs = measure_costs(
         target,
@@ -284,20 +377,23 @@ def _advise(
         calibration_tokens=max(max_new_tokens, 2),  # calibrate at the length being predicted
         eos_token_id=eos_token_id,
         between=time_plain,  # plain timings spread over the same machine states as the costs
+        sampling=sampling,
     )
     plain = [statistics.median(s) for s in samples]
     noise = statistics.pstdev(totals) / statistics.fmean(totals) if len(totals) > 1 else 0.0
     plain_total = sum(plain)
     predictions = []
     for policy in policies:
-        seconds = 0.0
-        drafted = accepted = rounds_total = 0
-        for run in runs:
-            rounds = replay(run.trace, policy)
-            seconds += predict_seconds(rounds, run.prompt_length, costs)
-            drafted += sum(r.drafted for r in rounds)
-            accepted += sum(r.accepted for r in rounds)
-            rounds_total += len(rounds)
+        seconds = drafted = accepted = rounds_total = 0.0
+        for u in units:
+            # The expectation over the draws (one draw when greedy: exact).
+            for trace in u.traces:
+                rounds = replay(trace, policy)
+                share = 1.0 / len(u.traces)
+                seconds += share * predict_seconds(rounds, u.prompt_length, costs)
+                drafted += share * sum(r.drafted for r in rounds)
+                accepted += share * sum(r.accepted for r in rounds)
+                rounds_total += share * len(rounds)
         predictions.append(
             Prediction(
                 policy=policy.label(),
@@ -306,16 +402,15 @@ def _advise(
                 confidence_threshold=policy.confidence_threshold,
                 predicted_seconds=seconds,
                 speedup=plain_total / seconds if seconds > 0 else math.inf,
-                rounds=rounds_total,
-                drafted=drafted,
-                accepted=accepted,
+                rounds=round(rounds_total),
+                drafted=round(drafted),
+                accepted=round(accepted),
             )
         )
-    tokens = sum(len(r.output) for r in runs)
-    matches = sum(sum(r.trace.matches) for r in runs)
+    tokens = sum(u.output_length for u in units)
     # Plain time per decoded token: without the prefills, which emit the first tokens.
-    prefills = sum(costs.prefill(r.prompt_length) for r in runs)
-    decoded = sum(max(len(r.output) - 1, 0) for r in runs)
+    prefills = sum(costs.prefill(u.prompt_length) for u in units)
+    decoded = sum(max(u.output_length - 1, 0) for u in units)
     per_token = max(plain_total - prefills, 0.0) / decoded if decoded else 0.0
     break_even = (
         {f"g={g}": _break_even(costs, per_token, g) for g in (1, 2, 4, 8)} if per_token > 0 else {}
@@ -324,11 +419,12 @@ def _advise(
         prompts=len(prompts),
         tokens=tokens,
         plain_seconds=plain_total,
-        acceptance=matches / tokens if tokens else 0.0,
+        acceptance=sum(u.accept_sum for u in units) / tokens if tokens else 0.0,
         predictions=predictions,
         recommended=None,
         margin=0.0,
         costs=asdict(costs),
         break_even_acceptance=break_even,
         timing_noise=noise,
+        sampling=asdict(sampling) if sampling is not None else None,
     )
