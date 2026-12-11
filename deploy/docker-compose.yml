@@ -7,7 +7,7 @@
 
 services:
   flashspec:
-    image: ghcr.io/mattral/flashspec:0.3.2
+    image: ghcr.io/mattral/flashspec:0.4.0
     ports:
       - "8000:8000"
     volumes:

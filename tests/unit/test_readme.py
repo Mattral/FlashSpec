@@ -391,6 +391,7 @@ def test_readme_order_follows_the_audiences() -> None:
         "Install",
         "Quickstart",
         "Recipes",
+        "Two tools that work without the engine",
         "API at a glance",
         "Results",
         "How it works",

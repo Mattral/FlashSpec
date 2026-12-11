@@ -10,7 +10,17 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-11 — Advisor, conformance kit, nucleus sampling fix
+
+Development status stays Alpha. Two tools that work without the engine, and
+one breaking fix: `SamplingConfig(top_p < 1)` now raises with the lossless
+variants instead of silently sampling from the full distribution (see Fixed).
+The engine's measured scope is unchanged; no new engine measurement.
+
 ### Changed
+- README: a section for the advisor and the conformance kit, which work with
+  plain `transformers` or any speculative decoder, and a pointer to the advisor
+  for CPU users.
 - README rewritten to read as a page: the scope lines say that the Colab T4 run
   is the measured scope and the Modal runs are single runs on different hosts;
   the API table lists objects with one-line descriptions and at most five
