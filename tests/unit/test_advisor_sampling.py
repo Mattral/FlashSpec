@@ -350,3 +350,45 @@ def test_round_recorder_on_sampled_runs() -> None:
                 assert len(rounds) <= emitted <= sum(d + 1 for d in rounds)
     finally:
         recorder.close()
+
+
+def test_render_names_the_flags_for_the_checkpoint_s_sampling() -> None:
+    """A checkpoint that samples gets the command-line flags that predict it."""
+    from flashspec.advisor.__main__ import render
+    from flashspec.advisor.advise import Advice, Prediction
+
+    prediction = Prediction(
+        policy="g=4",
+        num_assistant_tokens=4,
+        schedule="constant",
+        confidence_threshold=None,
+        predicted_seconds=1.0,
+        speedup=0.9,
+        rounds=10,
+        drafted=30,
+        accepted=20,
+    )
+    advice = Advice(
+        prompts=1,
+        tokens=32,
+        plain_seconds=0.9,
+        acceptance=0.6,
+        predictions=[prediction],
+        recommended=None,
+        margin=1.05,
+        costs={},
+        checkpoint_overrides={
+            "target": {
+                "do_sample": True,
+                "temperature": 0.7,
+                "top_k": 20,
+                "top_p": 0.8,
+                "repetition_penalty": 1.05,
+            }
+        },
+        threshold=1.05,
+    )
+    text = render(advice)
+    assert "--sample --temperature 0.7 --top-k 20 --top-p 0.8" in text
+    assert "greedy decoding" in text
+    assert "applies the sampling warpers twice" not in text  # only said when sampling
