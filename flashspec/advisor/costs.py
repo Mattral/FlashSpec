@@ -195,6 +195,10 @@ def _forward_times(
     prefix = _random_ids(context, vocab, 0, device)
     out = model(input_ids=prefix, use_cache=True)
     cache = getattr(out, "cache", None) or out.past_key_values
+    if hasattr(cache, "activate_past_recording"):
+        # As assisted generation does: linear-attention and sliding-window layers
+        # (Qwen3.5, Gemma) can only be cropped while recording past states.
+        cache.activate_past_recording(recurrent_states_to_keep=max(ks))
     inputs = {k: _random_ids(k, vocab, k, device) for k in ks}
     samples: dict[int, list[float]] = {k: [] for k in ks}
     order = list(ks)

@@ -22,6 +22,11 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   counts the repeats, so a fixed release is modelled as it runs; the output
   says so when the repeats apply, and the JSON records `draft_warp_repeats`.
 
+### Fixed
+- Advisor: timing the target's forwards no longer fails on models with
+  linear-attention or sliding-window layers (Qwen3.5, Gemma); the cache records
+  past states before it is rolled back, as assisted generation does.
+
 ## [0.4.1] — 2026-12-11 — Notebook and docs refresh, easier advisor input
 
 Development status stays Alpha. No engine or measurement change.

@@ -14,6 +14,7 @@ from transformers import (
     LlamaForCausalLM,
     LogitsProcessorList,
     MinPLogitsWarper,
+    PreTrainedModel,
     TemperatureLogitsWarper,
     TopKLogitsWarper,
     TopPLogitsWarper,
@@ -488,3 +489,54 @@ def test_draft_warp_repeats_detects_a_fixed_transformers(monkeypatch: pytest.Mon
     monkeypatch.setattr(module, "draft_warp_repeats", lambda: 1)
     s = Sampling(temperature=0.7, top_k=20, top_p=0.8)
     assert _signature(s.draft_warpers()) == _signature(s.warpers())
+
+
+def _hybrid(seed: int) -> PreTrainedModel:
+    """Build a tiny Qwen3.5-style model: linear-attention layers next to full attention."""
+    from transformers import AutoConfig, AutoModelForCausalLM
+
+    config = AutoConfig.for_model(
+        "qwen3_5_text",
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        layer_types=["linear_attention", "full_attention"],
+        linear_num_key_heads=2,
+        linear_num_value_heads=2,
+        linear_key_head_dim=8,
+        linear_value_head_dim=8,
+        max_position_embeddings=128,
+        eos_token_id=None,
+        pad_token_id=None,
+    )
+    torch.manual_seed(seed)
+    return AutoModelForCausalLM.from_config(config).train(False)
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+def test_advise_runs_on_a_hybrid_linear_attention_pair(sampled: bool) -> None:
+    """Qwen3.5-style caches crop only while recording past states, as in assisted generation."""
+    from flashspec.advisor import advise
+
+    target, draft = _hybrid(0), _hybrid(1)
+    prompts = [
+        torch.randint(1, 64, (6,), generator=torch.Generator().manual_seed(s)) for s in (1, 2)
+    ]
+    sampling = Sampling(temperature=0.8, top_k=20) if sampled else None
+    advice = advise(
+        target,
+        draft,
+        prompts,
+        8,
+        None,
+        policies=POLICIES[:2],
+        sampling=sampling,
+        paths=1,
+        draws=2,
+        repeats=1,
+    )
+    assert all(p.predicted_seconds > 0 for p in advice.predictions)
