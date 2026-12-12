@@ -135,17 +135,19 @@ Plain generation is timed on the same seeds, which reproduce the traced
 outputs, so each output's predicted assisted time is compared with the plain
 time of that same output.
 
-One detail matters for the numbers: in `transformers` 5.x the draft model
-applies the sampling warpers twice. Its `generate` receives the target's
-processor list, which already holds them, and adds them again from the
-generation config, so with `temperature=0.7` the draft samples at an
-effective `0.49`, and top-k and top-p run twice. The output is still
-distributed as the target's, but the draft's tokens are accepted at a
-different rate than with the warpers applied once: lower when sharpening
-moves the draft away from the target, higher in other cases (for example
-when the draft is flatter than the target). The advisor predicts what
-`transformers` does; a test pins both lists, so a release that changes this
-fails it.
+One detail matters for the numbers: from `transformers` 4.57 to at least
+5.26, the draft model applies the sampling warpers twice. Its `generate`
+receives the target's processor list, which already holds them, and adds them
+again from the generation config, so with `temperature=0.7` the draft samples
+at an effective `0.49`, and top-k and top-p run twice. The output is still
+distributed as the target's, but the sharper draft clears the confidence
+threshold more often, drafts longer, and has a different share of its tokens
+accepted. This is reported upstream as
+[huggingface/transformers#52027](https://github.com/huggingface/transformers/issues/52027).
+The advisor does not assume either behaviour: once per run it checks how many
+times the installed `transformers` applies the warpers to the draft (assisted
+sampling on two tiny random models) and models that. The JSON output records
+the count as `draft_warp_repeats`.
 
 ## Validation
 

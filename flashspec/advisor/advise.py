@@ -27,7 +27,7 @@ from transformers import GenerationConfig, PreTrainedModel
 
 from flashspec.advisor.costs import Costs, measure_costs, predict_seconds, synchronize
 from flashspec.advisor.replay import GreedyTrace, Policy, replay
-from flashspec.advisor.sampling import Sampling, sampled_trace
+from flashspec.advisor.sampling import Sampling, draft_warp_repeats, sampled_trace
 from flashspec.advisor.trace import (
     EosIds,
     checkpoint_overrides,
@@ -133,6 +133,9 @@ class Advice:
     threshold: float = 0.0
     #: The sampling settings, or ``None`` for greedy decoding.
     sampling: dict[str, Any] | None = None
+    #: With sampling: how many times the installed ``transformers`` applies
+    #: the warpers to the draft (2 for 4.57 to 5.26, see ``sampling``).
+    draft_warp_repeats: int | None = None
 
     def best(self) -> Prediction:
         """Return the policy with the highest predicted speedup."""
@@ -429,4 +432,5 @@ def _advise(
         break_even_acceptance=break_even,
         timing_noise=noise,
         sampling=asdict(sampling) if sampling is not None else None,
+        draft_warp_repeats=draft_warp_repeats() if sampling is not None else None,
     )

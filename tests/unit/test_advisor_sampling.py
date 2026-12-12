@@ -9,7 +9,15 @@ from pathlib import Path
 
 import pytest
 import torch
-from transformers import LlamaConfig, LlamaForCausalLM, LogitsProcessorList
+from transformers import (
+    LlamaConfig,
+    LlamaForCausalLM,
+    LogitsProcessorList,
+    MinPLogitsWarper,
+    TemperatureLogitsWarper,
+    TopKLogitsWarper,
+    TopPLogitsWarper,
+)
 
 from flashspec.advisor.costs import assisted_generate
 from flashspec.advisor.replay import Policy, replay
@@ -63,9 +71,12 @@ def test_warpers_are_the_lists_transformers_runs(
 ) -> None:
     """Spy on real assisted sampling: the target runs ``warpers()``, the draft ``draft_warpers()``.
 
-    This pins the double warping of the draft in ``transformers`` 5.x; if a
-    release changes it, this test fails and ``draft_warpers`` must follow.
+    ``draft_warpers`` follows ``draft_warp_repeats``, so this holds whether or
+    not the installed ``transformers`` warps the draft twice.
     """
+    from flashspec.advisor.sampling import draft_warp_repeats
+
+    draft_warp_repeats()  # run the cached probe before spying, so its lists are not counted
     target, draft = _pair(0, 0.2, None)
     seen: set[object] = set()
     original = LogitsProcessorList.__call__
@@ -305,7 +316,7 @@ def test_advise_with_sampling() -> None:
 def test_continuation_after_a_rejection_samples_like_the_draft(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The draft's proposals after a rejected token use its doubled warpers."""
+    """The draft's proposals after a rejected token use the warpers it runs in assisted sampling."""
     target, draft = _pair(8, 0.5, None)
     prompt = torch.randint(1, 64, (1, 7), generator=torch.Generator().manual_seed(8))
     sampling = Sampling(temperature=0.7, top_k=20, top_p=0.9)
@@ -392,7 +403,14 @@ def test_render_names_the_flags_for_the_checkpoint_s_sampling() -> None:
     text = render(advice)
     assert "--sample --temperature 0.7 --top-k 20 --top-p 0.8" in text
     assert "greedy decoding" in text
-    assert "applies the sampling warpers twice" not in text  # only said when sampling
+    assert "applies the sampling warpers" not in text  # only said when sampling
+    import dataclasses
+
+    sampled = dataclasses.replace(advice, sampling={"temperature": 0.7}, draft_warp_repeats=2)
+    assert "applies the sampling warpers 2 times" in render(sampled)
+    assert "#52027" in render(sampled)
+    fixed = dataclasses.replace(sampled, draft_warp_repeats=1)
+    assert "applies the sampling warpers" not in render(fixed)
 
 
 def test_validation_harness_measures_sampled_runs() -> None:
@@ -441,3 +459,32 @@ def test_validation_harness_saves_atomically_after_each_pair(tmp_path: Path) -> 
     module.write_report(partial, {"pairs": [{"name": "a"}, {"name": "b"}], "complete": False})
     assert len(json.loads(partial.read_text())["pairs"]) == 2
     assert sorted(p.name for p in partial.parent.iterdir()) == ["tuning-out.partial.json"]
+
+
+def test_draft_warp_repeats_detects_a_fixed_transformers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The probe reports 2 on the pinned ``transformers`` and 1 once the draft is warped once.
+
+    The fix is simulated the way huggingface/transformers#52027 proposes: the
+    candidate generator gets the processor list without the warpers.
+    """
+    from transformers.generation.utils import GenerationMixin
+
+    from flashspec.advisor import sampling as module
+
+    assert module.draft_warp_repeats.__wrapped__() == 2
+    original = GenerationMixin._get_candidate_generator
+    warpers = (TemperatureLogitsWarper, TopKLogitsWarper, TopPLogitsWarper, MinPLogitsWarper)
+
+    def fixed(self: object, *args: object, **kwargs: object) -> object:
+        lp = kwargs.get("logits_processor")
+        if lp is not None:
+            kwargs["logits_processor"] = LogitsProcessorList(
+                [p for p in lp if not isinstance(p, warpers)]  # type: ignore[attr-defined]
+            )
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(GenerationMixin, "_get_candidate_generator", fixed)
+    assert module.draft_warp_repeats.__wrapped__() == 1
+    monkeypatch.setattr(module, "draft_warp_repeats", lambda: 1)
+    s = Sampling(temperature=0.7, top_k=20, top_p=0.8)
+    assert _signature(s.draft_warpers()) == _signature(s.warpers())

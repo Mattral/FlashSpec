@@ -38,7 +38,7 @@ from functools import partial
 from typing import Any, cast
 
 import torch
-from transformers import PreTrainedModel
+from transformers import LogitsProcessorList, PreTrainedModel
 
 from flashspec.advisor.replay import Iteration, Policy, replay
 from flashspec.advisor.sampling import Sampling
@@ -246,8 +246,9 @@ def _draft_token_time(
     where it is confounded with the per-round cost.
 
     With ``sampling``, the draft samples the way it does inside assisted
-    generation: the target's warpers passed as a processor list, and the
-    same warpers again from the generation config.
+    generation: the warpers from the generation config, plus any further
+    copies the installed ``transformers`` passes as a processor list
+    (``draft_warp_repeats``).
     """
     device = next(draft.parameters()).device
     ids = _random_ids(length, int(draft.config.vocab_size), 5, device)
@@ -258,7 +259,11 @@ def _draft_token_time(
         for config in configs.values():
             for name, value in sampling.generate_kwargs().items():
                 setattr(config, name, value)
-        extra["logits_processor"] = sampling.warpers()
+        # The config adds the warpers once; pass the rest as the processor
+        # list, as assisted generation does.
+        extra["logits_processor"] = LogitsProcessorList(
+            list(sampling.draft_warpers())[len(sampling.warpers()) :]
+        )
     samples: dict[int, list[float]] = {k: [] for k in DRAFT_STEPS}
     for rep in range(repeats + 1):
         order = DRAFT_STEPS[rep % len(DRAFT_STEPS) :] + DRAFT_STEPS[: rep % len(DRAFT_STEPS)]

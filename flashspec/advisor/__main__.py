@@ -157,10 +157,11 @@ def render(advice: Advice) -> str:
             "to predict sampling with the target checkpoint's own settings, run again with "
             f"--sample {flags}"
         )
-    if advice.sampling is not None:
+    if advice.sampling is not None and (advice.draft_warp_repeats or 1) > 1:
         lines.append(
-            "note: transformers 5.x applies the sampling warpers twice to the draft model "
-            "(temperature T acts as T**2); the prediction includes this."
+            "note: this transformers version applies the sampling warpers "
+            f"{advice.draft_warp_repeats} times to the draft model (huggingface/transformers"
+            "#52027); the prediction includes this."
         )
     needed = ", ".join(
         f"{k}: {'never' if v is None else f'{v:.0%}'}"

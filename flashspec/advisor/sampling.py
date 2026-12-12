@@ -14,16 +14,19 @@ of ``y_t``. So one sampled path and a set of Bernoulli draws give traces the
 greedy replay reads unchanged, and averaging over draws and paths gives the
 expected number of rounds and drafted tokens.
 
-The draft's ``q`` is the distribution ``transformers`` actually uses. In
-``transformers`` 5.x the draft model's ``generate`` receives the target's
+The draft's ``q`` is the distribution ``transformers`` actually uses. Since
+``transformers`` 4.57 the draft model's ``generate`` receives the target's
 processor list, which already holds the warpers, and then adds the warpers
 from the copied generation config again: the draft samples with every warper
-applied twice (temperature ``T`` acts as ``T**2``). A test runs real assisted
-sampling and checks both lists, so a change in ``transformers`` fails it.
+applied twice (temperature ``T`` acts as ``T**2``; reported upstream as
+huggingface/transformers#52027). ``draft_warp_repeats`` probes the installed
+version once per process, so a release that fixes this is modelled as it
+runs. A test runs real assisted sampling and checks both lists.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import time
 from collections.abc import Sequence
@@ -32,6 +35,8 @@ from typing import Any, cast
 
 import torch
 from transformers import (
+    LlamaConfig,
+    LlamaForCausalLM,
     LogitsProcessorList,
     MinPLogitsWarper,
     PreTrainedModel,
@@ -113,10 +118,66 @@ class Sampling:
     def draft_warpers(self) -> LogitsProcessorList:
         """Return the warpers the draft model runs in assisted sampling.
 
-        ``transformers`` 5.x applies the target's warpers and then the same
-        warpers again (see the module docstring).
+        The target's warpers, repeated as often as the installed
+        ``transformers`` applies them to the draft (``draft_warp_repeats``).
         """
-        return LogitsProcessorList([*self.warpers(), *self.warpers()])
+        processors: list[Any] = []
+        for _ in range(draft_warp_repeats()):
+            processors.extend(self.warpers())
+        return LogitsProcessorList(processors)
+
+
+@functools.cache
+def draft_warp_repeats() -> int:
+    """How many times the installed ``transformers`` warps the draft in assisted sampling.
+
+    Probes once per process: assisted sampling on two tiny random models, and
+    the largest number of ``TemperatureLogitsWarper`` in any processor list
+    that runs. 2 for ``transformers`` 4.57 to 5.26 (see the module
+    docstring); 1 once that is fixed. The global random state is untouched.
+    """
+    seen = [1]
+    original = LogitsProcessorList.__call__
+
+    def spy(
+        self: LogitsProcessorList,
+        input_ids: torch.LongTensor,
+        scores: torch.Tensor,
+        **kw: object,
+    ) -> torch.Tensor:
+        seen.append(sum(isinstance(p, TemperatureLogitsWarper) for p in self))
+        return original(self, input_ids, scores, **kw)
+
+    config = LlamaConfig(
+        vocab_size=32,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        max_position_embeddings=64,
+        bos_token_id=0,
+        eos_token_id=None,
+        pad_token_id=None,
+    )
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(0)
+        target: Any = LlamaForCausalLM(config).train(False)
+        draft = LlamaForCausalLM(config).train(False)
+        ids = torch.randint(1, 32, (1, 5))
+        LogitsProcessorList.__call__ = spy  # type: ignore[method-assign]
+        try:
+            target.generate(
+                input_ids=ids,
+                attention_mask=torch.ones_like(ids),
+                assistant_model=draft,
+                do_sample=True,
+                temperature=0.5,
+                max_new_tokens=4,
+            )
+        finally:
+            LogitsProcessorList.__call__ = original  # type: ignore[method-assign]
+    return max(seen)
 
 
 def _probabilities(

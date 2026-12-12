@@ -15,9 +15,12 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   `--min-p`). Predictions are expectations over sampled outputs and acceptance
   draws; a test compares them with the mean forwards of real assisted sampling.
   Not yet validated against timed runs.
-- The advisor models what `transformers` 5.x does in assisted sampling: the
-  draft model applies the sampling warpers twice (temperature `T` acts as
-  `T**2`). A test pins this, and the output says so.
+- The advisor models what the installed `transformers` does in assisted
+  sampling. From 4.57 to at least 5.26 the draft model applies the sampling
+  warpers twice (temperature `T` acts as `T**2`; reported upstream as
+  huggingface/transformers#52027). A short probe at the start of each run
+  counts the repeats, so a fixed release is modelled as it runs; the output
+  says so when the repeats apply, and the JSON records `draft_warp_repeats`.
 
 ## [0.4.1] — 2026-12-11 — Notebook and docs refresh, easier advisor input
 
