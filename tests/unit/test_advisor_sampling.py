@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import math
 import statistics
+from pathlib import Path
 
 import pytest
 import torch
@@ -418,3 +419,25 @@ def test_validation_harness_measures_sampled_runs() -> None:
     assert set(measured["seconds_per_prompt"]) == {"plain", "g=2"}
     assert all(len(v) == 2 for v in measured["seconds_per_prompt"].values())
     assert measured["speedup"]["g=2"] > 0
+
+
+def test_validation_harness_saves_atomically_after_each_pair(tmp_path: Path) -> None:
+    """An interrupted run keeps its finished pairs in a partial report next to the output."""
+    import importlib.util
+    import json
+
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "validate", root / "benchmarks/advisor/validate.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    out = tmp_path / "runs" / "tuning-out.json"
+    partial = module.partial_path(out)
+    assert partial == tmp_path / "runs" / "tuning-out.partial.json"
+    module.write_report(partial, {"pairs": [{"name": "a"}], "complete": False})
+    assert json.loads(partial.read_text()) == {"pairs": [{"name": "a"}], "complete": False}
+    module.write_report(partial, {"pairs": [{"name": "a"}, {"name": "b"}], "complete": False})
+    assert len(json.loads(partial.read_text())["pairs"]) == 2
+    assert sorted(p.name for p in partial.parent.iterdir()) == ["tuning-out.partial.json"]

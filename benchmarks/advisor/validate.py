@@ -25,6 +25,7 @@ import argparse
 import datetime as dt
 import importlib.util
 import json
+import os
 import platform
 import statistics
 import subprocess
@@ -253,6 +254,19 @@ def _evaluate(
     }
 
 
+def partial_path(out: Path) -> Path:
+    """Where the report is saved after each pair, so an interrupted run keeps its finished pairs."""
+    return out.with_name(out.stem + ".partial.json")
+
+
+def write_report(path: Path, report: dict[str, Any]) -> None:
+    """Write the report atomically: a reader never sees a half-written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(report, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
 def main() -> int:
     """Run the validation described by a pre-registered YAML."""
     parser = argparse.ArgumentParser()
@@ -358,14 +372,16 @@ def main() -> int:
             flush=True,
         )
         del target, draft
+        if args.out:
+            write_report(partial_path(args.out), {**report, "complete": False})
+    report["complete"] = True
     report["pass"] = bool(report["pairs"]) and all(p["evaluation"]["pass"] for p in report["pairs"])
-    text = json.dumps(report, indent=2) + "\n"
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text)
+        write_report(args.out, report)
+        partial_path(args.out).unlink(missing_ok=True)
         print(f"wrote {args.out}", file=sys.stderr)
     else:
-        sys.stdout.write(text)
+        sys.stdout.write(json.dumps(report, indent=2) + "\n")
     return 0
 
 
