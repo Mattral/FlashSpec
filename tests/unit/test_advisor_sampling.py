@@ -460,6 +460,9 @@ def test_validation_harness_saves_atomically_after_each_pair(tmp_path: Path) -> 
     module.write_report(partial, {"pairs": [{"name": "a"}, {"name": "b"}], "complete": False})
     assert len(json.loads(partial.read_text())["pairs"]) == 2
     assert sorted(p.name for p in partial.parent.iterdir()) == ["tuning-out.partial.json"]
+    assert module.pair_dtype({}, {}) == "float32"
+    assert module.pair_dtype({"dtype": "float32"}, {}) == "float32"
+    assert module.pair_dtype({"dtype": "float32"}, {"dtype": "bfloat16"}) == "bfloat16"
 
 
 def test_draft_warp_repeats_detects_a_fixed_transformers(monkeypatch: pytest.MonkeyPatch) -> None:

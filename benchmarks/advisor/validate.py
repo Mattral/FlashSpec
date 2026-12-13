@@ -254,6 +254,11 @@ def _evaluate(
     }
 
 
+def pair_dtype(config: dict[str, Any], pair: dict[str, Any]) -> str:
+    """Return the pair's ``dtype`` if it sets one, else the config's (default ``float32``)."""
+    return str(pair.get("dtype", config.get("dtype", "float32")))
+
+
 def partial_path(out: Path) -> Path:
     """Where the report is saved after each pair, so an interrupted run keeps its finished pairs."""
     return out.with_name(out.stem + ".partial.json")
@@ -303,7 +308,7 @@ def main() -> int:
         if args.only and pair["name"] != args.only:
             continue
         print(f"== {pair['name']}", file=sys.stderr, flush=True)
-        dtype = getattr(torch, config.get("dtype", "float32"))
+        dtype = getattr(torch, pair_dtype(config, pair))
         tokenizer = AutoTokenizer.from_pretrained(pair["target"])
         target = AutoModelForCausalLM.from_pretrained(pair["target"], dtype=dtype)
         draft = AutoModelForCausalLM.from_pretrained(pair["draft"], dtype=dtype)
@@ -351,6 +356,7 @@ def main() -> int:
         report["pairs"].append(
             {
                 "name": pair["name"],
+                "dtype": pair_dtype(config, pair),
                 "target": pair["target"],
                 "draft": pair["draft"],
                 "advice": asdict(advice),
