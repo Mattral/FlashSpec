@@ -16,10 +16,11 @@ Development status stays Alpha. No engine or measurement change.
 
 ### Fixed
 - Advisor: measuring the target's forward costs no longer fails on models
-  whose cache has linear-attention layers (Qwen3.5). It failed with "`crop`
-  was called, but the current layer does not track past states"; the cache
-  now records past states before it is rolled back, as assisted generation
-  does.
+  whose cache has linear-attention layers (Qwen3.5), or sliding-window layers
+  (Gemma 3) when the measured context is longer than the window. It failed
+  with "`crop` was called, but the current layer does not track past states";
+  the cache now records past states before it is rolled back, as assisted
+  generation does. Caches with only full-attention layers are unaffected.
 
 ## [0.4.1] — 2026-12-11 — Notebook and docs refresh, easier advisor input
 

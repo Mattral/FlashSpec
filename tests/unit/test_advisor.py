@@ -545,10 +545,29 @@ def test_docs_prose_about_the_validation_matches_the_results() -> None:
     assert "In the current run every pair passed" in (root / "docs/advisor.md").read_text()
 
 
-def _hybrid(seed: int) -> torch.nn.Module:
-    """Build a tiny Qwen3.5-style model: a linear-attention layer next to full attention."""
+def _hybrid(seed: int, kind: str = "linear") -> torch.nn.Module:
+    """Build a tiny model with a linear-attention (Qwen3.5) or sliding-window (Gemma 3) layer."""
     from transformers import AutoConfig, AutoModelForCausalLM
 
+    if kind == "sliding":
+        config = AutoConfig.for_model(
+            "gemma3_text",
+            vocab_size=64,
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=8,
+            sliding_window=4,  # shorter than the measured context, as with long prompts
+            layer_types=["sliding_attention", "full_attention"],
+            max_position_embeddings=128,
+            eos_token_id=None,
+            pad_token_id=None,
+            bos_token_id=None,
+        )
+        torch.manual_seed(seed)
+        return AutoModelForCausalLM.from_config(config).train(False)
     config = AutoConfig.for_model(
         "qwen3_5_text",
         vocab_size=64,
@@ -571,9 +590,10 @@ def _hybrid(seed: int) -> torch.nn.Module:
     return AutoModelForCausalLM.from_config(config).train(False)
 
 
-def test_advise_runs_on_a_hybrid_linear_attention_pair() -> None:
-    """Qwen3.5-style caches crop only while recording past states, as in assisted generation."""
-    target, draft = _hybrid(0), _hybrid(1)
+@pytest.mark.parametrize("kind", ["linear", "sliding"])
+def test_advise_runs_on_a_hybrid_attention_pair(kind: str) -> None:
+    """Such caches crop only while recording past states, as in assisted generation."""
+    target, draft = _hybrid(0, kind), _hybrid(1, kind)
     prompts = [
         torch.randint(1, 64, (6,), generator=torch.Generator().manual_seed(s)) for s in (1, 2)
     ]
