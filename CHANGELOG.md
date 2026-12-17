@@ -10,6 +10,17 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.2] — 2026-12-17 — Advisor fix for hybrid-attention models
+
+Development status stays Alpha. No engine or measurement change.
+
+### Fixed
+- Advisor: measuring the target's forward costs no longer fails on models
+  whose cache has linear-attention layers (Qwen3.5). It failed with "`crop`
+  was called, but the current layer does not track past states"; the cache
+  now records past states before it is rolled back, as assisted generation
+  does.
+
 ## [0.4.1] — 2026-12-11 — Notebook and docs refresh, easier advisor input
 
 Development status stays Alpha. No engine or measurement change.

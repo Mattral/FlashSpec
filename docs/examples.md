@@ -102,7 +102,7 @@ volume keeps downloaded checkpoints between runs. The `curl` line sends one
 request:
 
 ```bash
-docker run --gpus all -p 8000:8000 -v flashspec-hf:/home/flashspec/.cache/huggingface ghcr.io/mattral/flashspec:0.4.1 \
+docker run --gpus all -p 8000:8000 -v flashspec-hf:/home/flashspec/.cache/huggingface ghcr.io/mattral/flashspec:0.4.2 \
     --target Qwen/Qwen2.5-1.5B-Instruct --drafter Qwen/Qwen2.5-0.5B-Instruct \
     --device cuda:0 --dtype float16 --temperature 0 --host 0.0.0.0
 ```
