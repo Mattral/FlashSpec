@@ -22,10 +22,17 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   counts the repeats, so a fixed release is modelled as it runs; the output
   says so when the repeats apply, and the JSON records `draft_warp_repeats`.
 
+## [0.4.2] — 2026-12-17 — Advisor fix for hybrid-attention models
+
+Development status stays Alpha. No engine or measurement change.
+
 ### Fixed
-- Advisor: timing the target's forwards no longer fails on models with
-  linear-attention or sliding-window layers (Qwen3.5, Gemma); the cache records
-  past states before it is rolled back, as assisted generation does.
+- Advisor: measuring the target's forward costs no longer fails on models
+  whose cache has linear-attention layers (Qwen3.5), or sliding-window layers
+  (Gemma 3) when the measured context is longer than the window. It failed
+  with "`crop` was called, but the current layer does not track past states";
+  the cache now records past states before it is rolled back, as assisted
+  generation does. Caches with only full-attention layers are unaffected.
 
 ## [0.4.1] — 2026-12-11 — Notebook and docs refresh, easier advisor input
 

@@ -55,8 +55,8 @@ You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.40 or lat
 **Container image.** Each release is also a server image on GitHub Container Registry, built from the PyPI release on CUDA 13.0 and run as a non-root user. It needs an NVIDIA GPU and the NVIDIA Container Toolkit, and by default serves the measured pair in fp16 on port 8000.
 
 ```bash
-docker pull ghcr.io/mattral/flashspec:0.4.1
-docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.4.1
+docker pull ghcr.io/mattral/flashspec:0.4.2
+docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.4.2
 ```
 
 ## Quickstart
@@ -287,7 +287,7 @@ With `compile` on, both models run on static KV caches and the fixed-shape decod
 
 ## Status and limitations
 
-FlashSpec is alpha, version 0.4.1.
+FlashSpec is alpha, version 0.4.2.
 
 - **Measured scope.** The Colab T4 run in [Results](https://github.com/Mattral/FlashSpec#results): one model pair, fp16, batch 1, default settings. The Modal runs are single runs on different hosts, and Rule B failed, so they are not general results for their GPUs. Other model pairs and batch sizes are not measured; the Llama-3-8B H100 numbers in the docs are design targets.
 - **The first call compiles** (minutes on CUDA); later calls reuse the graphs, and the tables exclude that call.
