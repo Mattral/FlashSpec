@@ -21,6 +21,12 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   huggingface/transformers#52027). A short probe at the start of each run
   counts the repeats, so a fixed release is modelled as it runs; the output
   says so when the repeats apply, and the JSON records `draft_warp_repeats`.
+- Advisor, sampling: the cost of a drafted token and of each verify forward
+  is measured inside the calibration's real assisted runs (forward hooks),
+  where `transformers` records past cache states on both models, instead of
+  in separate benchmarks. The calibration also runs the longest draft length
+  being predicted. The JSON keeps the benchmark values next to the in-run
+  ones. Greedy predictions are unchanged.
 
 ## [0.4.2] — 2026-12-17 — Advisor fix for hybrid-attention models
 

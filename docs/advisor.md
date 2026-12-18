@@ -135,6 +135,22 @@ Plain generation is timed on the same seeds, which reproduce the traced
 outputs, so each output's predicted assisted time is compared with the plain
 time of that same output.
 
+With sampling, the per-token costs come from real assisted runs rather than
+from separate benchmarks. Inside assisted generation the models do not run
+as they do alone: `transformers` records past cache states on both models so
+that a rejected draft can be rolled back, which costs time on every forward
+of linear-attention layers (Qwen3.5), and the two models alternate on the
+same cores. The calibration's assisted runs already run on a fixed random
+prompt; forward hooks time each round's drafting and the target's verify
+forward in them. The cost of a drafted token and of each verify size then
+come from those runs (sizes the runs did not produce keep the benchmark,
+scaled by the ratio seen on the others), and the per-call and per-round
+costs are fitted on top. The calibration includes the longest draft length
+being predicted, so the verify sizes it needs are observed. The JSON output
+keeps the benchmark values (`draft_token_benchmark`,
+`target_forward_benchmark`) and the number of rounds used (`in_run_rounds`).
+Greedy predictions still use the benchmarks.
+
 One detail matters for the numbers: from `transformers` 4.57 to at least
 5.26, the draft model applies the sampling warpers twice. Its `generate`
 receives the target's processor list, which already holds them, and adds them

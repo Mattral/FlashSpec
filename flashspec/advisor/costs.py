@@ -14,7 +14,9 @@ Wall-clock seconds, medians after a warmup:
   prefill: the target sees the prompt and the first draft together);
 * ``draft_token``: one drafted token inside the draft's ``generate`` loop,
   measured directly as the slope of the draft's ``generate`` time over
-  several fixed lengths;
+  several fixed lengths. With sampling, it and ``target_forward`` are then
+  replaced by the times of the same steps inside the calibration's real
+  assisted runs (:func:`_in_run_costs`), and the benchmark values are kept;
 * ``call_overhead`` and ``round_overhead``: the fixed cost of a
   ``generate`` call and of a round (the draft's ``generate`` call, the
   comparison, cache cropping). Both are fitted by non-negative least
@@ -94,6 +96,12 @@ class Costs:
     target_first: dict[int, float] = field(default_factory=dict)
     draft_prefill: dict[int, float] = field(default_factory=dict)
     calibration: list[dict[str, float]] = field(default_factory=list)
+    #: Sampling only: ``draft_token`` and ``target_forward`` as the separate
+    #: benchmarks measured them, before the in-run values replaced them, and
+    #: how many in-run rounds the replacement rests on (see :func:`_in_run_costs`).
+    draft_token_benchmark: float | None = None
+    target_forward_benchmark: dict[int, float] = field(default_factory=dict)
+    in_run_rounds: int = 0
 
     def verify(self, tokens: int) -> float:
         """Target forward over ``tokens`` new tokens on a warm cache.
@@ -320,32 +328,63 @@ def _verify_position_time(
 
 
 class _RoundRecorder:
-    """Rebuilds the rounds of a real assisted run from forward hooks.
+    """Rebuilds the rounds of a real assisted run from forward hooks, and times them.
 
     Every target forward closes a round; the draft forwards since the
-    previous one are its drafted tokens.
+    previous one are its drafted tokens. A round's drafting time runs from
+    its first draft forward's start to its last one's end; the target's
+    forward is timed on its own. On asynchronous devices the hooks
+    synchronize, so that each time covers its forward's work.
     """
 
-    def __init__(self, target: PreTrainedModel, draft: PreTrainedModel) -> None:
+    def __init__(
+        self, target: PreTrainedModel, draft: PreTrainedModel, device: torch.device | None = None
+    ) -> None:
+        self._device = device if device is not None else torch.device("cpu")
         self.drafted: list[int] = []
+        self._timed: list[tuple[int, float, float]] = []
         self._pending = 0
+        self._draft_began: float | None = None
+        self._draft_end = 0.0
+        self._target_began = 0.0
         self._handles = [
+            target.register_forward_pre_hook(self._target_start),
             target.register_forward_hook(self._target),
+            draft.register_forward_pre_hook(self._draft_start),
             draft.register_forward_hook(self._draft),
         ]
 
+    def _now(self) -> float:
+        synchronize(self._device)
+        return time.perf_counter()
+
+    def _target_start(self, *_: object) -> None:
+        self._target_began = self._now()
+
     def _target(self, *_: object) -> None:
+        end = self._now()
+        drafting = self._draft_end - self._draft_began if self._draft_began is not None else 0.0
         self.drafted.append(self._pending)
-        self._pending = 0
+        self._timed.append((self._pending, drafting, end - self._target_began))
+        self._pending, self._draft_began = 0, None
+
+    def _draft_start(self, *_: object) -> None:
+        if self._draft_began is None:
+            self._draft_began = self._now()
 
     def _draft(self, *_: object) -> None:
         self._pending += 1
+        self._draft_end = self._now()
 
     def reset(self) -> None:
-        self.drafted, self._pending = [], 0
+        self.drafted, self._timed, self._pending, self._draft_began = [], [], 0, None
 
     def rounds(self) -> list[Iteration]:
         return [Iteration(start=0, drafted=d, accepted=0, emitted=0) for d in self.drafted]
+
+    def timed_rounds(self) -> list[tuple[int, float, float]]:
+        """Per round: tokens drafted, drafting seconds, target forward seconds."""
+        return list(self._timed)
 
     def close(self) -> None:
         for handle in self._handles:
@@ -552,11 +591,12 @@ def _measure_costs(
     rows = []
     long_runs = (max(2, calibration_tokens // 2), calibration_tokens)
     short_runs = tuple(n for n in (1, 4) if n < long_runs[0])
+    sampled_runs: list[_TimedRun] = []
     for tokens in (*short_runs, *long_runs):
         if sampling is not None:
-            rows.extend(
+            sampled_runs.extend(
                 _sampled_calibration(
-                    target, draft, prompt, tokens, eos_token_id, sampling, costs, device
+                    target, draft, prompt, tokens, eos_token_id, sampling, device, max_draft
                 )
             )
             if tokens in long_runs:
@@ -588,8 +628,37 @@ def _measure_costs(
             )
         if tokens in long_runs:
             between()
+    if sampling is not None:
+        _in_run_costs(costs, sampled_runs)
+        rows = [_calibration_row(run, prompt.numel(), costs) for run in sampled_runs]
     costs.call_overhead, costs.round_overhead = _nnls(rows)
     return costs
+
+
+@dataclass
+class _TimedRun:
+    """One timed sampled assisted run of the calibration."""
+
+    max_new_tokens: int
+    num_assistant_tokens: int
+    seconds: float
+    #: Per round: tokens drafted, seconds from the first draft forward's start
+    #: to the last one's end, seconds of the target's forward.
+    rounds: list[tuple[int, float, float]]
+
+    def iterations(self) -> list[Iteration]:
+        return [Iteration(start=0, drafted=d, accepted=0, emitted=0) for d, _, _ in self.rounds]
+
+
+def _calibration_policies(max_draft: int) -> tuple[Policy, ...]:
+    """Calibration draft lengths: the fixed spread, plus the longest draft predicted.
+
+    Running the longest draft as well means the target's verify forwards are
+    observed in real runs up to the largest size a prediction needs.
+    """
+    if max_draft > max(p.num_assistant_tokens for p in CALIBRATION_POLICIES):
+        return (*CALIBRATION_POLICIES, Policy(max_draft))
+    return CALIBRATION_POLICIES
 
 
 def _sampled_calibration(
@@ -599,18 +668,19 @@ def _sampled_calibration(
     tokens: int,
     eos_token_id: EosIds,
     sampling: Sampling,
-    costs: Costs,
     device: torch.device,
-) -> list[tuple[float, float, float]]:
-    """Calibration rows from sampled assisted runs, one row per run.
+    max_draft: int = 0,
+) -> list[_TimedRun]:
+    """Time sampled assisted runs, one per calibration policy and repeat.
 
     Each sampled run takes its own number of rounds, so the runs are not
-    pooled: every run is timed, and its rounds are read from forward hooks.
+    pooled: every run is timed, and its rounds, with the time of each round's
+    drafting and verify forward, are read from forward hooks.
     """
-    rows = []
-    recorder = _RoundRecorder(target, draft)
+    runs = []
+    recorder = _RoundRecorder(target, draft, device)
     try:
-        for policy in CALIBRATION_POLICIES:
+        for policy in _calibration_policies(max_draft):
             for repeat in range(CALIBRATION_REPEATS + 1):
                 recorder.reset()
                 with torch.random.fork_rng():  # leave the caller's random state alone
@@ -622,20 +692,74 @@ def _sampled_calibration(
                     measured = time.perf_counter() - start
                 if not repeat:  # the first run is a warmup
                     continue
-                rounds = recorder.rounds()
-                fixed = predict_seconds(rounds, prompt.numel(), costs)
-                rows.append((1.0, float(len(rounds)), measured - fixed))
-                costs.calibration.append(
-                    {
-                        "max_new_tokens": float(tokens),
-                        "num_assistant_tokens": float(policy.num_assistant_tokens),
-                        "rounds": float(len(rounds)),
-                        "drafted": float(sum(r.drafted for r in rounds)),
-                        "charged_draft_tokens": float(charged_draft_tokens(rounds)),
-                        "measured_seconds": measured,
-                        "forward_seconds": fixed,
-                    }
-                )
+                timed = recorder.timed_rounds()
+                runs.append(_TimedRun(tokens, policy.num_assistant_tokens, measured, timed))
     finally:
         recorder.close()
-    return rows
+    return runs
+
+
+def _in_run_costs(costs: Costs, runs: Sequence[_TimedRun], min_samples: int = 5) -> None:
+    """Replace the benchmarked per-token costs with those of real assisted runs.
+
+    Inside assisted generation the models do not run as in a separate
+    benchmark: ``transformers`` records past cache states on both models so
+    that rejected drafts can be rolled back, which costs time on every
+    forward for linear-attention layers (Qwen3.5), and the two models
+    alternate on the same cores. On development runs, costs taken from real
+    assisted runs predicted the time of other prompts more closely than the
+    separate benchmarks did.
+
+    From every round after the first (the first holds the prefills):
+    ``draft_token`` is the drafting time per drafted token, and
+    ``target_forward[k]`` the median verify forward over ``k`` tokens where
+    at least ``min_samples`` rounds verified ``k``. Other sizes keep the
+    benchmark, scaled by the median in-run/benchmark ratio of the observed
+    sizes. Keeps the benchmark values in ``*_benchmark``.
+    """
+    draft_seconds = drafted = 0.0
+    verify: dict[int, list[float]] = {}
+    count = 0
+    for run in runs:
+        for d, draft_time, target_time in run.rounds[1:]:
+            count += 1
+            if d:
+                draft_seconds += draft_time
+                drafted += d
+            verify.setdefault(d + 1, []).append(target_time)
+    costs.draft_token_benchmark = costs.draft_token
+    costs.target_forward_benchmark = dict(costs.target_forward)
+    costs.in_run_rounds = count
+    if drafted:
+        costs.draft_token = draft_seconds / drafted
+    observed = {
+        k: statistics.median(v)
+        for k, v in verify.items()
+        if len(v) >= min_samples and k in costs.target_forward
+    }
+    if not observed:
+        return
+    scale = statistics.median(observed[k] / costs.target_forward[k] for k in observed)
+    keys = sorted(costs.target_forward)
+    merged = [observed.get(k, costs.target_forward[k] * scale) for k in keys]
+    costs.target_forward = dict(zip(keys, _isotonic(merged), strict=True))
+
+
+def _calibration_row(
+    run: _TimedRun, prompt_length: int, costs: Costs
+) -> tuple[float, float, float]:
+    """Return one least-squares row for the call and round overheads; log the run."""
+    rounds = run.iterations()
+    fixed = predict_seconds(rounds, prompt_length, costs)  # overheads still zero here
+    costs.calibration.append(
+        {
+            "max_new_tokens": float(run.max_new_tokens),
+            "num_assistant_tokens": float(run.num_assistant_tokens),
+            "rounds": float(len(rounds)),
+            "drafted": float(sum(r.drafted for r in rounds)),
+            "charged_draft_tokens": float(charged_draft_tokens(rounds)),
+            "measured_seconds": run.seconds,
+            "forward_seconds": fixed,
+        }
+    )
+    return (1.0, float(len(rounds)), run.seconds - fixed)

@@ -263,6 +263,63 @@ def test_sampling_costs_are_measured() -> None:
     from flashspec.advisor.costs import CALIBRATION_POLICIES, CALIBRATION_REPEATS
 
     assert len(costs.calibration) == 3 * len(CALIBRATION_POLICIES) * CALIBRATION_REPEATS
+    # The per-token costs come from the calibration runs; the benchmarks are kept.
+    assert costs.in_run_rounds > 0
+    assert costs.draft_token_benchmark is not None
+    assert costs.draft_token > 0
+    assert sorted(costs.target_forward_benchmark) == sorted(costs.target_forward)
+
+
+def test_round_recorder_times_each_round() -> None:
+    """Each recorded round has its drafted tokens and non-negative timings."""
+    from flashspec.advisor.costs import _RoundRecorder
+
+    target, draft = _pair(6, 0.3, None)
+    prompt = torch.randint(1, 64, (7,), generator=torch.Generator().manual_seed(6))
+    recorder = _RoundRecorder(target, draft)
+    try:
+        assisted_generate(target, draft, prompt, 16, Policy(4), None, Sampling(temperature=0.7))
+    finally:
+        recorder.close()
+    timed = recorder.timed_rounds()
+    assert [d for d, _, _ in timed] == recorder.drafted
+    assert all(drafting >= 0 and verify > 0 for _, drafting, verify in timed)
+    assert all(drafting > 0 for d, drafting, _ in timed if d > 1)
+
+
+def test_in_run_costs_replace_the_benchmarks() -> None:
+    """Draft cost per drafted token and median verify times come from the runs.
+
+    Unobserved sizes keep the benchmark, scaled by the observed ratio; the
+    first round of each run (the prefills) is left out.
+    """
+    from flashspec.advisor.costs import Costs, _in_run_costs, _TimedRun
+
+    bench = {1: 0.10, 2: 0.11, 3: 0.12, 4: 0.13, 5: 0.14}
+    costs = Costs(context=16, target_forward=dict(bench), draft_token=0.05, round_overhead=0.0)
+    first = (2, 9.0, 9.0)  # prefills: ignored
+    runs = [
+        _TimedRun(8, 2, 1.0, [first, *[(2, 0.12, 0.18)] * 5]),  # verify 3 tokens: 1.5x
+        _TimedRun(8, 4, 1.0, [first, *[(4, 0.28, 0.21)] * 5]),  # verify 5 tokens: 1.5x
+        _TimedRun(8, 1, 1.0, [first, (1, 0.06, 0.5)]),  # too few rounds of size 2
+    ]
+    _in_run_costs(costs, runs)
+    assert costs.in_run_rounds == 11
+    assert costs.draft_token == pytest.approx((5 * 0.12 + 5 * 0.28 + 0.06) / (5 * 2 + 5 * 4 + 1))
+    assert costs.draft_token_benchmark == 0.05
+    assert costs.target_forward_benchmark == bench
+    assert costs.target_forward[3] == pytest.approx(0.18)
+    assert costs.target_forward[5] == pytest.approx(0.21)
+    for k in (1, 2, 4):  # scaled by the observed in-run/benchmark ratio, 1.5
+        assert costs.target_forward[k] == pytest.approx(bench[k] * 1.5)
+
+
+def test_calibration_covers_the_longest_draft() -> None:
+    """Calibration adds the longest predicted draft when it exceeds the fixed spread."""
+    from flashspec.advisor.costs import CALIBRATION_POLICIES, _calibration_policies
+
+    assert _calibration_policies(4) == CALIBRATION_POLICIES
+    assert _calibration_policies(20) == (*CALIBRATION_POLICIES, Policy(20))
 
 
 def test_plain_timing_reproduces_the_traced_path() -> None:
