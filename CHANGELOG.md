@@ -10,6 +10,25 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Advisor: on models with linear-attention layers (Qwen3.5) or sliding-window
+  layers (Gemma 3), forward costs are now measured on caches set up the way
+  assisted generation sets them up. transformers records past states on both
+  caches and keeps, for the whole call, as many recurrent states as the
+  policy's draft length (the draft: its default draft length); a forward then
+  runs that many of its last tokens one by one, which changes its cost on
+  linear-attention layers. On such layers, verify forwards after a full draft
+  and after a shorter one (as under a confidence threshold) are now timed
+  separately, and the draft's prefill and steps record past states, as in
+  real runs. A test compares the cache state of each benchmark with the
+  forwards of real assisted runs. Still estimated: the target's first
+  forward is interpolated from one measured at the largest draft length,
+  and under a confidence threshold it is underestimated, since transformers
+  runs that many tokens one by one however few are drafted; under the
+  heuristic schedule, drafts longer than the initial draft length are
+  overestimated. Caches with only full-attention layers are measured as
+  before.
+
 ## [0.4.2] — 2026-12-17 — Advisor fix for hybrid-attention models
 
 Development status stays Alpha. No engine or measurement change.

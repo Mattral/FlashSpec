@@ -7,11 +7,22 @@ Wall-clock seconds, medians after a warmup:
   Timed in interleaved passes over all ``k`` so that drift (frequency
   scaling, other load) spreads over every size, then made non-decreasing
   in ``k`` by isotonic regression;
+* ``target_forward_short[k]``: the same after a draft shorter than the
+  policy's draft length, timed only for caches with linear-attention layers.
+  transformers keeps the policy's draft length ``N`` of recurrent states
+  for the whole call, and a forward over ``k`` tokens runs the last
+  ``min(N, k)`` of them one by one: all ``k`` after a short draft, all but
+  one after a full draft (``target_forward``);
 * ``target_prefill`` / ``draft_prefill``: a forward over a whole prompt,
   keeping the logits of the last position only, as ``generate`` does;
   ``target_first``: the target's first forward, over the prompt and
   ``max_draft`` drafted tokens at once (the first round has no separate
-  prefill: the target sees the prompt and the first draft together);
+  prefill: the target sees the prompt and the first draft together),
+  keeping ``max_draft`` recurrent states. A first round drafting ``c``
+  tokens is charged the prefill plus ``c / max_draft`` of the difference,
+  which assumes each token run one by one costs the same; under a
+  confidence threshold, transformers runs ``N`` tokens one by one even
+  when fewer are drafted, which this does not model;
 * ``draft_token``: one drafted token inside the draft's ``generate`` loop,
   measured directly as the slope of the draft's ``generate`` time over
   several fixed lengths;
@@ -28,6 +39,7 @@ Wall-clock seconds, medians after a warmup:
 
 from __future__ import annotations
 
+import copy
 import inspect
 import itertools
 import statistics
@@ -38,12 +50,13 @@ from functools import partial
 from typing import Any
 
 import torch
-from transformers import PreTrainedModel
+from transformers import DynamicCache, PreTrainedModel
 
 from flashspec.advisor.replay import Iteration, Policy, replay
 from flashspec.advisor.trace import (
     EosIds,
     greedy_trace,
+    library_defaults,
     neutral_generation_configs,
     plain_generation_config,
     resolve_eos,
@@ -90,28 +103,38 @@ class Costs:
     target_first: dict[int, float] = field(default_factory=dict)
     draft_prefill: dict[int, float] = field(default_factory=dict)
     calibration: list[dict[str, float]] = field(default_factory=list)
+    target_forward_short: dict[int, float] = field(default_factory=dict)
 
-    def verify(self, tokens: int) -> float:
+    def verify(self, tokens: int, draft_length: int | None = None) -> float:
         """Target forward over ``tokens`` new tokens on a warm cache.
 
-        Past the measured range, extended along the least-squares slope of
-        the upper half of the measurements.
+        ``draft_length`` is the policy's ``num_assistant_tokens``: a forward
+        after a shorter draft is looked up in ``target_forward_short`` when
+        it was measured. Past the measured range, extended along the
+        least-squares slope of the upper half of the measurements. Under
+        the heuristic schedule, drafts grow past the draft length while the
+        cache keeps the initial one; those forwards are charged from
+        ``target_forward`` as if the whole draft ran one by one, which
+        overestimates them on linear-attention layers.
         """
-        if tokens in self.target_forward:
-            return self.target_forward[tokens]
-        ks = sorted(self.target_forward)
+        table = self.target_forward
+        if draft_length is not None and tokens <= draft_length and self.target_forward_short:
+            table = self.target_forward_short
+        if tokens in table:
+            return table[tokens]
+        ks = sorted(table)
         top = ks[-1]
         if tokens < ks[0]:
-            return self.target_forward[ks[0]]
+            return table[ks[0]]
         upper = ks[len(ks) // 2 :]
         slope = 0.0
         if len(upper) > 1:
             mean_k = statistics.fmean(upper)
-            mean_t = statistics.fmean(self.target_forward[k] for k in upper)
-            num = sum((k - mean_k) * (self.target_forward[k] - mean_t) for k in upper)
+            mean_t = statistics.fmean(table[k] for k in upper)
+            num = sum((k - mean_k) * (table[k] - mean_t) for k in upper)
             den = sum((k - mean_k) ** 2 for k in upper)
             slope = max(num / den, 0.0)
-        return self.target_forward[top] + slope * (tokens - top)
+        return table[top] + slope * (tokens - top)
 
     def prefill(self, prompt_length: int) -> float:
         """Return the target's prefill time over ``prompt_length`` tokens (interpolated)."""
@@ -182,31 +205,37 @@ def _isotonic(values: Sequence[float]) -> list[float]:
 
 @torch.no_grad()
 def _forward_times(
-    model: PreTrainedModel, context: int, ks: Sequence[int], repeats: int
+    model: PreTrainedModel, context: int, ks: Sequence[int], repeats: int, *, short: bool = False
 ) -> dict[int, float]:
-    """Median time of a ``k``-token forward on a warm cache, for each ``k``."""
+    """Median time of a ``k``-token forward on a warm cache, for each ``k``.
+
+    Each forward runs on a copy of the warm cache set up as assisted
+    generation sets up the target's to verify ``k - 1`` drafted tokens:
+    recording past states, keeping as many recurrent states as the policy
+    drafts. That is ``k - 1`` after a full draft, and at least ``k`` after a
+    ``short`` one, the same as ``k``: the forward keeps at most ``k``.
+    """
     device = next(model.parameters()).device
     vocab = int(model.config.vocab_size)
     name = _cache_argument(model)
     prefix = _random_ids(context, vocab, 0, device)
     out = model(input_ids=prefix, use_cache=True)
-    cache = getattr(out, "cache", None) or out.past_key_values
-    if hasattr(cache, "activate_past_recording"):
-        # As assisted generation does: linear-attention (Qwen3.5) and sliding-window
-        # (Gemma 3) cache layers can only be cropped while recording past states.
-        cache.activate_past_recording(recurrent_states_to_keep=max(ks))
+    warm = getattr(out, "cache", None) or out.past_key_values
     inputs = {k: _random_ids(k, vocab, k, device) for k in ks}
     samples: dict[int, list[float]] = {k: [] for k in ks}
     order = list(ks)
     for rep in range(repeats + 1):
         shift = rep % len(order)
         for k in order[shift:] + order[:shift]:
+            cache = copy.deepcopy(warm)
+            if hasattr(cache, "activate_past_recording"):
+                cache.activate_past_recording(recurrent_states_to_keep=k if short else k - 1)
             synchronize(device)
             start = time.perf_counter()
             model(input_ids=inputs[k], use_cache=True, **{name: cache})
             synchronize(device)
             elapsed = time.perf_counter() - start
-            cache.crop(-k)  # negative: tokens to drop (transformers 4 and 5)
+            del cache  # one copy of the warm cache at a time
             if rep:  # the first pass is a warmup
                 samples[k].append(elapsed)
     keys = sorted(samples)
@@ -215,18 +244,48 @@ def _forward_times(
 
 
 @torch.no_grad()
-def _prefill_time(model: PreTrainedModel, length: int, repeats: int, keep: int = 1) -> float:
+def _prefill_time(
+    model: PreTrainedModel, length: int, repeats: int, keep: int = 1, recording: int | None = None
+) -> float:
     """Median time of a forward over ``length`` fresh tokens, keeping ``keep`` logits.
 
     ``generate`` computes the logits of the positions it needs only
     (``logits_to_keep``); over a long prompt and a large vocabulary the
-    other positions would cost a noticeable extra matmul.
+    other positions would cost a noticeable extra matmul. With ``recording``,
+    the forward runs on a new cache set up as assisted generation sets up
+    its caches: recording past states, keeping ``recording`` recurrent
+    states (on transformers versions that record them).
     """
     device = next(model.parameters()).device
     ids = _random_ids(length, int(model.config.vocab_size), 1, device)
     supports = getattr(model, "_supports_logits_to_keep", None)
     extra = {"logits_to_keep": keep} if callable(supports) and supports() else {}
-    return _median_seconds(lambda: model(input_ids=ids, use_cache=True, **extra), repeats, device)
+
+    def forward() -> object:
+        if recording is None or not _RECORDS_PAST:
+            return model(input_ids=ids, use_cache=True, **extra)
+        cache: Any = DynamicCache(config=model.config.get_text_config(decoder=True))
+        cache.activate_past_recording(recurrent_states_to_keep=recording)
+        return model(input_ids=ids, use_cache=True, **{_cache_argument(model): cache}, **extra)
+
+    return _median_seconds(forward, repeats, device)
+
+
+#: Whether this transformers records past states for assisted generation.
+_RECORDS_PAST = hasattr(DynamicCache, "activate_past_recording")
+
+
+def _keeps_recurrent_states(model: PreTrainedModel) -> bool:
+    """Whether the number of recurrent states kept changes ``model``'s forwards.
+
+    Only linear-attention layers keep them; for other caches a forward
+    costs the same whatever the policy's draft length.
+    """
+    if not _RECORDS_PAST:
+        return False
+    cache: Any = DynamicCache(config=model.config.get_text_config(decoder=True))
+    cache.activate_past_recording(recurrent_states_to_keep=1)
+    return int(cache.get_recurrent_states_to_keep()) > 0
 
 
 #: Draft lengths timed to measure the cost of one drafted token.
@@ -247,6 +306,10 @@ def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> floa
     ids = _random_ids(length, int(draft.config.vocab_size), 5, device)
     model: Any = draft
     configs = {k: plain_generation_config([], k) for k in DRAFT_STEPS}
+    for config in configs.values():
+        # As assisted generation runs the draft: recording past states.
+        config.is_assistant = True
+        config.assistant_confidence_threshold = 0.0
     samples: dict[int, list[float]] = {k: [] for k in DRAFT_STEPS}
     for rep in range(repeats + 1):
         order = DRAFT_STEPS[rep % len(DRAFT_STEPS) :] + DRAFT_STEPS[: rep % len(DRAFT_STEPS)]
@@ -302,12 +365,19 @@ def assisted_generate(
     return out
 
 
-def predict_seconds(rounds: Sequence[Iteration], prompt_length: int, costs: Costs) -> float:
+def predict_seconds(
+    rounds: Sequence[Iteration],
+    prompt_length: int,
+    costs: Costs,
+    draft_length: int | None = None,
+) -> float:
     """Predicted wall time of an assisted run with these rounds.
 
     The first round differs from the rest: the draft's prefill yields its
     first token, and the target's prefill and first verify are one forward.
     A round that drafts nothing (the budget allows no draft) runs no draft.
+    ``draft_length`` is the policy's ``num_assistant_tokens``; see
+    :meth:`Costs.verify`.
     """
     seconds = costs.call_overhead
     for index, r in enumerate(rounds):
@@ -318,7 +388,7 @@ def predict_seconds(rounds: Sequence[Iteration], prompt_length: int, costs: Cost
                 seconds += _interpolate(costs.draft_prefill, prompt_length)
                 seconds += (r.drafted - 1) * costs.draft_token
         else:
-            seconds += r.drafted * costs.draft_token + costs.verify(r.verified)
+            seconds += r.drafted * costs.draft_token + costs.verify(r.verified, draft_length)
     return seconds
 
 
@@ -438,13 +508,25 @@ def _measure_costs(
         round_overhead=0.0,
         max_draft=max_draft,
     )
+    if _keeps_recurrent_states(target):
+        # Up to the calibration runs' draft lengths too, which are charged
+        # with this table.
+        span = max(max_draft, *(p.num_assistant_tokens for p in CALIBRATION_POLICIES))
+        costs.target_forward_short = _forward_times(
+            target, context, range(1, span + 1), repeats, short=True
+        )
     between()
     device = next(target.parameters()).device
     length = max(8, int(statistics.median(prompt_lengths))) if prompt_lengths else 32
+    # The draft keeps the recurrent states of the draft length in its own
+    # generation config, copied from the target's: the library default here.
+    draft_keeps = library_defaults().num_assistant_tokens
     for n in sorted({*prompt_lengths, length}):
         costs.target_prefill[n] = _prefill_time(target, n, repeats)
-        costs.target_first[n] = _prefill_time(target, n + max_draft, repeats, keep=max_draft + 1)
-        costs.draft_prefill[n] = _prefill_time(draft, n, repeats)
+        costs.target_first[n] = _prefill_time(
+            target, n + max_draft, repeats, keep=max_draft + 1, recording=max_draft
+        )
+        costs.draft_prefill[n] = _prefill_time(draft, n, repeats, recording=draft_keeps)
     costs.draft_token = _draft_token_time(draft, length, repeats)
     between()
 
@@ -463,7 +545,7 @@ def _measure_costs(
                 device,
             )
             # Everything but the call and round overheads, which are still zero here.
-            fixed = predict_seconds(rounds, length, costs)
+            fixed = predict_seconds(rounds, length, costs, policy.num_assistant_tokens)
             drafted = sum(r.drafted for r in rounds)
             charged = float(charged_draft_tokens(rounds))
             rows.append((1.0, float(len(rounds)), measured - fixed))

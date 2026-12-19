@@ -9,8 +9,10 @@ involved there, so the test is deterministic.
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,7 @@ from transformers import LlamaConfig, LlamaForCausalLM
 from flashspec.advisor import (
     Costs,
     GreedyTrace,
+    Iteration,
     Policy,
     advise,
     assisted_generate,
@@ -29,6 +32,7 @@ from flashspec.advisor import (
 )
 from flashspec.advisor.__main__ import main, read_prompts
 from flashspec.advisor.advise import _break_even
+from flashspec.advisor.trace import library_defaults
 
 Pair = tuple[LlamaForCausalLM, LlamaForCausalLM]
 
@@ -591,11 +595,166 @@ def _hybrid(seed: int, kind: str = "linear") -> torch.nn.Module:
 
 
 @pytest.mark.parametrize("kind", ["linear", "sliding"])
-def test_advise_runs_on_a_hybrid_attention_pair(kind: str) -> None:
-    """Such caches crop only while recording past states, as in assisted generation."""
+def test_advise_runs_on_a_hybrid_attention_pair(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Such caches crop only while recording past states, as in assisted generation.
+
+    Each policy is charged with its own draft length (see ``Costs.verify``).
+    """
+    advise_module = importlib.import_module("flashspec.advisor.advise")
+
+    charged: list[int | None] = []
+    predict = advise_module.predict_seconds
+
+    def charge(rounds: object, length: int, costs: Costs, draft_length: int | None = None) -> float:
+        charged.append(draft_length)
+        return predict(rounds, length, costs, draft_length)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(advise_module, "predict_seconds", charge)
     target, draft = _hybrid(0, kind), _hybrid(1, kind)
     prompts = [
         torch.randint(1, 64, (6,), generator=torch.Generator().manual_seed(s)) for s in (1, 2)
     ]
     advice = advise(target, draft, prompts, 8, None, policies=[Policy(1), Policy(4)])
     assert all(p.predicted_seconds > 0 for p in advice.predictions)
+    assert set(charged) == {1, 4}
+
+
+def _cache_states(model: torch.nn.Module) -> tuple[list[tuple[int, bool, int | None]], object]:
+    """Spy on each forward's cache: input tokens, recording past states, recurrent states kept."""
+    states: list[tuple[int, bool, int | None]] = []
+
+    def record(_module: object, _args: object, kwargs: dict[str, object]) -> None:
+        cache = kwargs.get("cache", kwargs.get("past_key_values"))
+        layers = [layer for layer in getattr(cache, "layers", []) if hasattr(layer, "record_past")]
+        layer = layers[0] if layers else None
+        ids = kwargs["input_ids"]
+        assert isinstance(ids, torch.Tensor)
+        states.append(
+            (
+                ids.shape[1],
+                bool(layer is not None and layer.record_past),
+                getattr(layer, "recurrent_states_to_keep", None),
+            )
+        )
+
+    return states, model.register_forward_pre_hook(record, with_kwargs=True)
+
+
+def _run_one_by_one(state: tuple[int, bool, int | None]) -> tuple[int, bool, int | None]:
+    """Return what a forward's cost depends on: tokens, recording, tokens run one by one."""
+    tokens, recording, kept = state
+    return tokens, recording, None if kept is None else min(kept, tokens)
+
+
+@pytest.mark.parametrize(
+    "policy", [Policy(2), Policy(4, confidence_threshold=0.4)], ids=["full", "threshold"]
+)
+@pytest.mark.parametrize("kind", ["linear", "sliding"])
+def test_benchmarks_time_the_cache_state_of_assisted_generation(kind: str, policy: Policy) -> None:
+    """Each forward of a real assisted run, spied, against the benchmark charged for it.
+
+    Recording past states changes the cost of a forward: linear-attention
+    layers run the recorded tokens one by one. The threshold policy drafts
+    fewer tokens than its draft length, whose verify forwards differ. This
+    random pair never accepts a draft; after a fully accepted round the
+    draft's first forward covers two tokens, which the cost model charges
+    as one drafted token.
+    """
+    from flashspec.advisor import costs
+
+    target, draft = _hybrid(0, kind), _hybrid(1, kind)
+    n, prompt = policy.num_assistant_tokens, torch.arange(1, 13)
+    target_states, target_hook = _cache_states(target)
+    draft_states, draft_hook = _cache_states(draft)
+    try:
+        assisted_generate(target, draft, prompt, 12, policy)
+        real_first, *real_verify = target_states
+        real_draft_prefill, *real_draft_steps = draft_states
+        assert real_verify and real_draft_steps
+        assert {s[0] for s in real_draft_steps} == {1}
+
+        for state in set(real_verify):
+            k = state[0]
+            target_states.clear()
+            costs._forward_times(target, 8, [k], 1, short=k <= n)
+            timed = {_run_one_by_one(s) for s in target_states[1:]}
+            assert timed == {_run_one_by_one(state)}, k
+
+        if policy.confidence_threshold is None:  # a full first draft, as charged
+            target_states.clear()
+            costs._prefill_time(target, len(prompt) + n, 1, keep=n + 1, recording=n)
+            assert set(target_states) == {real_first}
+
+        draft_states.clear()
+        keeps = library_defaults().num_assistant_tokens
+        costs._prefill_time(draft, len(prompt), 1, recording=keeps)
+        assert set(draft_states) == {real_draft_prefill}
+
+        draft_states.clear()
+        costs._draft_token_time(draft, 8, 1)
+        assert {s for s in draft_states if s[0] == 1} == set(real_draft_steps)
+    finally:
+        target_hook.remove()  # type: ignore[attr-defined]
+        draft_hook.remove()  # type: ignore[attr-defined]
+
+
+def test_verify_after_a_short_draft_uses_the_short_draft_table() -> None:
+    """A verify forward over at most the policy's draft length ran every token one by one."""
+    costs = Costs(
+        context=8,
+        target_forward={1: 1.0, 2: 2.0, 3: 3.0},
+        draft_token=0.0,
+        round_overhead=0.0,
+        target_forward_short={1: 0.5, 2: 1.5},
+        target_prefill={4: 1.0},
+        draft_prefill={4: 0.5},
+    )
+    assert costs.verify(2, draft_length=2) == 1.5  # one drafted token of two
+    assert costs.verify(3, draft_length=2) == 3.0  # a full draft of two
+    assert costs.verify(2) == 2.0
+    assert replace(costs, target_forward_short={}).verify(2, draft_length=2) == 2.0
+
+    # predict_seconds charges each later round from the table its draft needs.
+    rounds = [Iteration(0, 2, 2, 3), Iteration(3, 2, 2, 3), Iteration(6, 1, 0, 1)]
+    assert predict_seconds(rounds, 4, costs, 2) - predict_seconds(rounds, 4, costs) == (
+        pytest.approx(1.5 - 2.0)
+    )
+
+
+@pytest.mark.parametrize("kind", ["linear", "full"])
+def test_measure_costs_sets_up_each_benchmark_as_assisted_generation(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Short-draft verifies are timed only when recording matters; the draft prefill records."""
+    from flashspec.advisor import costs as costs_module
+
+    target, draft = _pair(0, 0.1, None) if kind == "full" else (_hybrid(0, kind), _hybrid(1, kind))
+    prefills: list[tuple[object, int | None]] = []
+    timed = costs_module._prefill_time
+
+    def spy(
+        model: object, length: int, repeats: int, keep: int = 1, recording: int | None = None
+    ) -> float:
+        prefills.append((model, recording))
+        return timed(model, length, repeats, keep, recording)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(costs_module, "_prefill_time", spy)
+    charged: list[int | None] = []
+    predict = costs_module.predict_seconds
+
+    def charge(rounds: object, length: int, costs: Costs, draft_length: int | None = None) -> float:
+        charged.append(draft_length)
+        return predict(rounds, length, costs, draft_length)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(costs_module, "predict_seconds", charge)
+    measured = costs_module.measure_costs(
+        target, draft, 8, [6], max_draft=3, repeats=1, calibration_tokens=2
+    )
+    assert bool(measured.target_forward_short) == (kind == "linear")
+    if measured.target_forward_short:  # it covers the calibration runs' drafts
+        assert max(measured.target_forward_short) >= max(
+            p.num_assistant_tokens for p in costs_module.CALIBRATION_POLICIES
+        )
+    assert {r for m, r in prefills if m is draft} == {library_defaults().num_assistant_tokens}
+    assert {r for m, r in prefills if m is target and r is not None} == {3}  # the first forward
+    assert set(charged) == {p.num_assistant_tokens for p in costs_module.CALIBRATION_POLICIES}

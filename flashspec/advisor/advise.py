@@ -23,7 +23,7 @@ from typing import Any
 
 import torch
 import transformers
-from transformers import GenerationConfig, PreTrainedModel
+from transformers import PreTrainedModel
 
 from flashspec.advisor.costs import Costs, measure_costs, predict_seconds, synchronize
 from flashspec.advisor.replay import Policy, replay
@@ -32,6 +32,7 @@ from flashspec.advisor.trace import (
     TracedRun,
     checkpoint_overrides,
     greedy_trace,
+    library_defaults,
     neutral_generation_configs,
     plain_generation_config,
     resolve_eos,
@@ -49,28 +50,6 @@ __all__ = [
 
 #: transformers versions whose assisted loop the replay is tested against.
 VERIFIED_MAJOR = 5
-
-
-def library_defaults() -> Policy:
-    """Return what ``generate(assistant_model=...)`` does when nothing is configured.
-
-    Read from the installed ``transformers``, whose defaults have changed
-    between versions. The threshold is replayed as static (scikit-learn,
-    when installed, makes ``transformers`` adapt it).
-    """
-    config = GenerationConfig()  # type: ignore[no-untyped-call]
-    getter = getattr(config, "_get_default_generation_params", None)
-    values: dict[str, Any] = getter() if callable(getter) else {}
-
-    def pick(name: str, fallback: Any) -> Any:  # noqa: ANN401
-        value = getattr(config, name, None)
-        return value if value is not None else values.get(name, fallback)
-
-    return Policy(
-        int(pick("num_assistant_tokens", 20)),
-        pick("num_assistant_tokens_schedule", "constant"),
-        pick("assistant_confidence_threshold", None) or None,
-    )
 
 
 def replay_verified() -> bool:
@@ -294,7 +273,9 @@ def _advise(
         drafted = accepted = rounds_total = 0
         for run in runs:
             rounds = replay(run.trace, policy)
-            seconds += predict_seconds(rounds, run.prompt_length, costs)
+            seconds += predict_seconds(
+                rounds, run.prompt_length, costs, policy.num_assistant_tokens
+            )
             drafted += sum(r.drafted for r in rounds)
             accepted += sum(r.accepted for r in rounds)
             rounds_total += len(rounds)
