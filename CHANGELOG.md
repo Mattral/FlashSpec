@@ -10,6 +10,11 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.3] — 2026-12-19 — Hybrid-attention fixes in the advisor and engine
+
+Development status stays Alpha. No stored result uses a model with
+linear-attention or sliding-window layers, so stored results are unchanged.
+
 ### Fixed
 - Advisor: on models with linear-attention layers (Qwen3.5) or sliding-window
   layers (Gemma 3), forward costs are now measured on caches set up the way
