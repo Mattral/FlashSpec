@@ -471,7 +471,12 @@ class KvSession:
         crop = getattr(self._past, "crop", None)
         if not callable(crop):
             return False
-        crop(-extra)
+        try:
+            crop(-extra)
+        except RuntimeError:
+            # Linear-attention layers, and sliding-window layers past their
+            # window, cannot roll back without recorded past states.
+            return False
         return _seq_length(self._past) == new_len
 
     def _remember(self, token_ids: torch.Tensor, past: Any, next_logits: torch.Tensor) -> None:  # noqa: ANN401

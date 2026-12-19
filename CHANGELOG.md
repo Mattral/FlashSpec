@@ -28,6 +28,24 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   heuristic schedule, drafts longer than the initial draft length are
   overestimated. Caches with only full-attention layers are measured as
   before.
+- Engine: models with linear-attention (Qwen3.5) or sliding-window (Gemma 3,
+  Mistral) layers stopped when the cache had to roll back ("`crop` was called,
+  but the current layer does not track past states"): linear-attention
+  layers cannot roll back without recorded past states, and sliding-window
+  layers cannot once their window is reached. The engine now falls back to
+  forwards without the cache at that point and gives the same tokens; that
+  model then runs without the cache in later calls too. The static cache
+  (the default with `compile`), which failed on linear attention and gave
+  wrong tokens on sliding-window layers, is not used for models with such
+  layers. Full-attention models keep their cache, and sliding-window models
+  keep it until a call reaches their window.
+- Engine: a Hugging Face drafter at temperature 0 returned temperature-1
+  log-probabilities with the argmax tokens from `generate_draft`, which the
+  sampling loop uses for batches larger than one and after a cache failure,
+  so sampled outputs there did not follow the target's distribution. It now
+  returns the one-hot distribution of its argmax proposals, and the drafter
+  protocol states that the log-probs must be those the tokens were drawn
+  from.
 
 ## [0.4.2] — 2026-12-17 — Advisor fix for hybrid-attention models
 

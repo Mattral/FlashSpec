@@ -65,8 +65,10 @@ class HuggingFaceDrafter:
         are not recast; only their device is changed.
     temperature : float
         Sampling temperature applied before log-softmax. Default ``1.0``.
-        ``0`` proposes the argmax token; the returned log-probs are then
-        those at temperature 1.
+        ``0``: :meth:`generate_draft` proposes the argmax token and returns
+        its one-hot log-probs. The incremental :meth:`draft` takes the argmax
+        only when asked for greedy drafts, and otherwise samples at
+        temperature 1 and returns those log-probs.
     model : nn.Module or None
         Pre-built module with a ``forward`` that returns ``.logits``.
         ``None`` loads ``model_name_or_path`` via ``transformers``.
@@ -454,11 +456,17 @@ class HuggingFaceDrafter:
 
     def _pick(
         self, step_logprobs: torch.Tensor, generator: torch.Generator | None = None
-    ) -> torch.Tensor:
-        """Sample one token per row, or take the argmax at temperature 0."""
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Draw one token per row; return it and the log-probs it was drawn from.
+
+        At temperature 0 the token is the argmax: drawn from a one-hot
+        distribution, which is what rejection sampling must be given.
+        """
         if self._temperature == 0.0:
-            return step_logprobs.argmax(dim=-1, keepdim=True)
-        return torch.multinomial(step_logprobs.exp(), num_samples=1, generator=generator)
+            ids = step_logprobs.argmax(dim=-1, keepdim=True)
+            return ids, torch.full_like(step_logprobs, float("-inf")).scatter_(-1, ids, 0.0)
+        ids = torch.multinomial(step_logprobs.exp(), num_samples=1, generator=generator)
+        return ids, step_logprobs
 
     def _sample_cached(
         self,
@@ -471,7 +479,7 @@ class HuggingFaceDrafter:
         logprob_steps: list[torch.Tensor] = []
         for _ in range(gamma):
             step_logprobs = scaled_log_softmax(next_logits, self._score_temperature)
-            next_id = self._pick(step_logprobs, generator)
+            next_id, step_logprobs = self._pick(step_logprobs, generator)
             token_steps.append(next_id)
             logprob_steps.append(step_logprobs.unsqueeze(1))
             next_logits = self._kv.append(next_id)[:, -1, :]
@@ -489,7 +497,7 @@ class HuggingFaceDrafter:
         for _ in range(gamma):
             step_logits = self._next_logits(context)
             step_logprobs = scaled_log_softmax(step_logits, self._score_temperature)
-            next_id = self._pick(step_logprobs, generator)
+            next_id, step_logprobs = self._pick(step_logprobs, generator)
             token_steps.append(next_id)
             logprob_steps.append(step_logprobs.unsqueeze(1))
             context = torch.cat([context, next_id], dim=1)
