@@ -19,7 +19,7 @@ from typing import Any
 import torch
 from transformers import GenerationConfig, PreTrainedModel
 
-from flashspec.advisor.replay import GreedyTrace
+from flashspec.advisor.replay import GreedyTrace, Policy
 
 __all__ = [
     "EosIds",
@@ -27,6 +27,7 @@ __all__ = [
     "checkpoint_overrides",
     "eos_set",
     "greedy_trace",
+    "library_defaults",
     "neutral_generation_configs",
     "plain_generation_config",
     "resolve_eos",
@@ -117,6 +118,28 @@ def neutral_generation_configs(*models: PreTrainedModel) -> Iterator[None]:
     finally:
         for m, config in zip(models, saved, strict=True):
             m.generation_config = config
+
+
+def library_defaults() -> Policy:
+    """Return what ``generate(assistant_model=...)`` does when nothing is configured.
+
+    Read from the installed ``transformers``, whose defaults have changed
+    between versions. The threshold is replayed as static (scikit-learn,
+    when installed, makes ``transformers`` adapt it).
+    """
+    config = GenerationConfig()  # type: ignore[no-untyped-call]
+    getter = getattr(config, "_get_default_generation_params", None)
+    values: dict[str, Any] = getter() if callable(getter) else {}
+
+    def pick(name: str, fallback: Any) -> Any:  # noqa: ANN401
+        value = getattr(config, name, None)
+        return value if value is not None else values.get(name, fallback)
+
+    return Policy(
+        int(pick("num_assistant_tokens", 20)),
+        pick("num_assistant_tokens_schedule", "constant"),
+        pick("assistant_confidence_threshold", None) or None,
+    )
 
 
 def plain_generation_config(eos_token_id: EosIds, max_new_tokens: int) -> GenerationConfig:

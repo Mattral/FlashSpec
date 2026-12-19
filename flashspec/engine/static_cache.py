@@ -127,8 +127,17 @@ class StaticKvSession:
 
     def _allocate(self) -> None:
         from transformers import StaticCache
+        from transformers.cache_utils import StaticLayer
 
         self._cache = StaticCache(config=self._model.config, max_cache_len=self._max_len)
+        # The session moves each layer's length itself, which only a plain
+        # full-attention layer allows; sliding-window and linear-attention
+        # layers keep their own state. Such models run without this cache:
+        # the session disables itself and the engine falls back.
+        if any(type(layer) is not StaticLayer for layer in getattr(self._cache, "layers", ())):
+            self._cache = None
+            self.disable()
+            return
         if self._compile_forward and self._compiled is None:
             from transformers.generation.configuration_utils import CompileConfig
 
@@ -150,6 +159,8 @@ class StaticKvSession:
         With padding, room for the widest padded call is added: padded
         positions are written before they are moved back over.
         """
+        if not self.enabled:
+            return
         if self._pad_widths:
             n_tokens += self._pad_widths[-1]
         if self._cache is None or n_tokens > self._max_len:
@@ -280,6 +291,8 @@ class StaticKvSession:
         if not self.supports(prompt) or int(prompt.shape[1]) < 1:
             raise CacheUnavailableError("start is only used for one non-empty row")
         self.reserve(int(prompt.shape[1]) + 1)
+        if not self.enabled:  # the model's layers cannot use this cache
+            raise CacheUnavailableError("the static cache is disabled for this model")
         self.reset()
         self._debug = debug_cache_enabled()
         ids = prompt.to(dtype=torch.long)

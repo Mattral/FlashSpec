@@ -232,7 +232,11 @@ class _Incremental:
         next_token = piece[:, -1:]
         if self.target_live:
             if complete:
-                target.commit(n_accepted, next_token)
+                try:
+                    target.commit(n_accepted, next_token)
+                except CacheUnavailableError:
+                    self.target_live = False
+                    self.target_capable = False
             else:
                 self.target_live = False
         for index, drafter in enumerate(drafters):
@@ -241,7 +245,11 @@ class _Incremental:
             if index != slot:
                 drafter.push_pending(piece)
             elif complete:
-                drafter.commit(n_accepted, next_token)
+                try:
+                    drafter.commit(n_accepted, next_token)
+                except CacheUnavailableError:
+                    self.drafter_live[index] = False
+                    self.drafter_capable[index] = False
             else:
                 self.drafter_live[index] = False
         if self.debug:

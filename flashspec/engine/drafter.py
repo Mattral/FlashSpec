@@ -74,7 +74,10 @@ class DraftModel(Protocol):
         draft_token_ids : torch.Tensor
             Shape: ``(batch_size, gamma)``, dtype int64.
         draft_logprobs : torch.Tensor
-            Log-probabilities at each draft step after temperature scaling.
+            Log-probabilities of the distribution each draft token was drawn
+            from, after temperature scaling: rejection sampling is exact only
+            if this is that distribution. A deterministic proposal (argmax)
+            is one-hot: 0 on the token, ``-inf`` elsewhere.
             Shape: ``(batch_size, gamma, vocab_size)``, dtype float32.
 
         Notes

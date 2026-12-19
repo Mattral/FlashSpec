@@ -10,6 +10,48 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.3] — 2026-12-19 — Hybrid-attention fixes in the advisor and engine
+
+Development status stays Alpha. No stored result uses a model with
+linear-attention or sliding-window layers, so stored results are unchanged.
+
+### Fixed
+- Advisor: on models with linear-attention layers (Qwen3.5) or sliding-window
+  layers (Gemma 3), forward costs are now measured on caches set up the way
+  assisted generation sets them up. transformers records past states on both
+  caches and keeps, for the whole call, as many recurrent states as the
+  policy's draft length (the draft: its default draft length); a forward then
+  runs that many of its last tokens one by one, which changes its cost on
+  linear-attention layers. On such layers, verify forwards after a full draft
+  and after a shorter one (as under a confidence threshold) are now timed
+  separately, and the draft's prefill and steps record past states, as in
+  real runs. A test compares the cache state of each benchmark with the
+  forwards of real assisted runs. Still estimated: the target's first
+  forward is interpolated from one measured at the largest draft length,
+  and under a confidence threshold it is underestimated, since transformers
+  runs that many tokens one by one however few are drafted; under the
+  heuristic schedule, drafts longer than the initial draft length are
+  overestimated. Caches with only full-attention layers are measured as
+  before.
+- Engine: models with linear-attention (Qwen3.5) or sliding-window (Gemma 3,
+  Mistral) layers stopped when the cache had to roll back ("`crop` was called,
+  but the current layer does not track past states"): linear-attention
+  layers cannot roll back without recorded past states, and sliding-window
+  layers cannot once their window is reached. The engine now falls back to
+  forwards without the cache at that point and gives the same tokens; that
+  model then runs without the cache in later calls too. The static cache
+  (the default with `compile`), which failed on linear attention and gave
+  wrong tokens on sliding-window layers, is not used for models with such
+  layers. Full-attention models keep their cache, and sliding-window models
+  keep it until a call reaches their window.
+- Engine: a Hugging Face drafter at temperature 0 returned temperature-1
+  log-probabilities with the argmax tokens from `generate_draft`, which the
+  sampling loop uses for batches larger than one and after a cache failure,
+  so sampled outputs there did not follow the target's distribution. It now
+  returns the one-hot distribution of its argmax proposals, and the drafter
+  protocol states that the log-probs must be those the tokens were drawn
+  from.
+
 ## [0.4.2] — 2026-12-17 — Advisor fix for hybrid-attention models
 
 Development status stays Alpha. No engine or measurement change.
