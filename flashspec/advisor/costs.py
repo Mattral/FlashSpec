@@ -204,6 +204,18 @@ def _isotonic(values: Sequence[float]) -> list[float]:
 
 
 @torch.no_grad()
+def _warm_cache(model: PreTrainedModel, ids: torch.Tensor) -> Any:  # noqa: ANN401
+    """Return the cache after a forward over ``ids``, in the state a crop leaves.
+
+    Without past recording, linear-attention and sliding-window layers keep
+    only what the next forward needs, as after the crop that follows a round
+    of assisted generation with a rejected draft. A recording cache that has not been cropped
+    keeps every past token, and its forwards cost more as the context grows.
+    """
+    out = model(input_ids=ids, use_cache=True)
+    return getattr(out, "cache", None) or out.past_key_values
+
+
 def _forward_times(
     model: PreTrainedModel, context: int, ks: Sequence[int], repeats: int, *, short: bool = False
 ) -> dict[int, float]:
@@ -218,9 +230,7 @@ def _forward_times(
     device = next(model.parameters()).device
     vocab = int(model.config.vocab_size)
     name = _cache_argument(model)
-    prefix = _random_ids(context, vocab, 0, device)
-    out = model(input_ids=prefix, use_cache=True)
-    warm = getattr(out, "cache", None) or out.past_key_values
+    warm = _warm_cache(model, _random_ids(context, vocab, 0, device))
     inputs = {k: _random_ids(k, vocab, k, device) for k in ks}
     samples: dict[int, list[float]] = {k: [] for k in ks}
     order = list(ks)
@@ -293,35 +303,60 @@ DRAFT_STEPS = (1, 2, 3, 4, 6, 8)
 
 
 @torch.no_grad()
-def _draft_token_time(draft: PreTrainedModel, length: int, repeats: int) -> float:
+def _draft_token_time(
+    draft: PreTrainedModel, length: int, repeats: int, recording: int | None = None
+) -> float:
     """Seconds per token of the draft's own ``generate`` loop, loop overhead included.
 
     Times ``draft.generate`` for several fixed lengths, interleaved, and
     returns the least-squares slope of median time against length: the
-    intercept (prefill, call setup) belongs to the round, the slope to each
-    drafted token. Measured directly rather than fitted to assisted runs,
-    where it is confounded with the per-round cost.
+    intercept (call setup) belongs to the round, the slope to each drafted
+    token. Measured directly rather than fitted to assisted runs, where it
+    is confounded with the per-round cost.
+
+    With ``transformers`` versions that record past states, each call
+    continues a copy of a warm cache over ``length - 1`` tokens, as the
+    draft does after a round with a rejected draft: cropped, then recording
+    again, keeping ``recording`` recurrent states. Two cases are not
+    charged separately: the first round's draft, and the draft after a
+    fully accepted round, which ``transformers`` does not crop. Both run on
+    a cache that still holds past tokens, which costs more on long contexts
+    with linear-attention or sliding-window layers. Older versions do not
+    record, and each call starts a new cache as before.
     """
     device = next(draft.parameters()).device
     ids = _random_ids(length, int(draft.config.vocab_size), 5, device)
+    warm = _warm_cache(draft, ids[:, :-1]) if _RECORDS_PAST else None
+    name = _cache_argument(draft)
     model: Any = draft
     configs = {k: plain_generation_config([], k) for k in DRAFT_STEPS}
     for config in configs.values():
-        # As assisted generation runs the draft: recording past states.
+        # As assisted generation runs the draft: no deferred stop check.
         config.is_assistant = True
         config.assistant_confidence_threshold = 0.0
     samples: dict[int, list[float]] = {k: [] for k in DRAFT_STEPS}
     for rep in range(repeats + 1):
         order = DRAFT_STEPS[rep % len(DRAFT_STEPS) :] + DRAFT_STEPS[: rep % len(DRAFT_STEPS)]
         for k in order:
+            extra: dict[str, Any] = {}
+            if warm is not None:
+                cache = copy.deepcopy(warm)
+                if recording is not None:
+                    cache.activate_past_recording(recurrent_states_to_keep=recording)
+                extra = {name: cache}
             synchronize(device)
             start = time.perf_counter()
             model.generate(
-                input_ids=ids, attention_mask=torch.ones_like(ids), generation_config=configs[k]
+                input_ids=ids,
+                attention_mask=torch.ones_like(ids),
+                generation_config=configs[k],
+                **extra,
             )
             synchronize(device)
+            elapsed = time.perf_counter() - start
+            extra.clear()  # one copy of the warm cache at a time
             if rep:  # the first pass is a warmup
-                samples[k].append(time.perf_counter() - start)
+                samples[k].append(elapsed)
     xs = list(DRAFT_STEPS)
     ys = [statistics.median(samples[k]) for k in xs]
     mean_x, mean_y = statistics.fmean(xs), statistics.fmean(ys)
@@ -527,7 +562,7 @@ def _measure_costs(
             target, n + max_draft, repeats, keep=max_draft + 1, recording=max_draft
         )
         costs.draft_prefill[n] = _prefill_time(draft, n, repeats, recording=draft_keeps)
-    costs.draft_token = _draft_token_time(draft, length, repeats)
+    costs.draft_token = _draft_token_time(draft, length, repeats, recording=draft_keeps)
     between()
 
     # Fit per-call and per-round cost on a fixed random prompt.

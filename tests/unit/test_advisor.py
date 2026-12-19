@@ -691,11 +691,68 @@ def test_benchmarks_time_the_cache_state_of_assisted_generation(kind: str, polic
         assert set(draft_states) == {real_draft_prefill}
 
         draft_states.clear()
-        costs._draft_token_time(draft, 8, 1)
+        costs._draft_token_time(draft, 8, 1, recording=keeps)
         assert {s for s in draft_states if s[0] == 1} == set(real_draft_steps)
     finally:
         target_hook.remove()  # type: ignore[attr-defined]
         draft_hook.remove()  # type: ignore[attr-defined]
+
+
+def _held_beyond_need(model: torch.nn.Module) -> tuple[list[tuple[int, int]], object]:
+    """Spy on each forward: input tokens, and past tokens the cache holds beyond what it needs.
+
+    Recording past states, linear-attention layers keep their whole
+    convolution input and sliding-window layers every key, until a crop.
+    """
+    seen: list[tuple[int, int]] = []
+
+    def record(_module: object, _args: object, kwargs: dict[str, object]) -> None:
+        cache = kwargs.get("cache", kwargs.get("past_key_values"))
+        extra = 0
+        for layer in getattr(cache, "layers", []):
+            conv = getattr(layer, "conv_states", None)
+            if conv is not None and layer.is_conv_states_initialized[0]:
+                extra = max(extra, conv[0].shape[-1] - layer.conv_kernel_size[0])
+            window, keys = getattr(layer, "sliding_window", None), getattr(layer, "keys", None)
+            if isinstance(window, int) and isinstance(keys, torch.Tensor) and keys.dim() > 2:
+                extra = max(extra, keys.shape[-2] - window)
+        ids = kwargs["input_ids"]
+        assert isinstance(ids, torch.Tensor)
+        seen.append((ids.shape[1], extra))
+
+    return seen, model.register_forward_pre_hook(record, with_kwargs=True)
+
+
+@pytest.mark.parametrize("kind", ["linear", "sliding"])
+def test_draft_token_time_continues_a_cropped_cache(kind: str) -> None:
+    """Timed drafts hold what real drafts after a rejected round hold, not the whole context.
+
+    Assisted generation crops the draft's cache after each round. A cache
+    recording since its prefill holds every past token, and each forward on
+    it costs more as the context grows (Mattral/FlashSpec#73). This random
+    pair rejects every draft, so every later round starts cropped; after a
+    fully accepted round ``transformers`` does not crop.
+    """
+    from flashspec.advisor import costs
+
+    target, draft = _hybrid(0, kind), _hybrid(1, kind)
+    context = 40  # far beyond the convolution kernel and the sliding window
+    seen, hook = _held_beyond_need(draft)
+    try:
+        assisted_generate(target, draft, torch.arange(1, context + 1) % 60 + 1, 12, Policy(2))
+        # The draft's prefill proposes the first token; one more forward drafts the second.
+        prefill = next(i for i, (tokens, _) in enumerate(seen) if tokens == context)
+        first_round = seen[prefill + 1][1]
+        later = [extra for tokens, extra in seen[prefill + 2 :] if tokens == 1]
+        seen.clear()
+        keeps = library_defaults().num_assistant_tokens
+        costs._draft_token_time(draft, context, 1, recording=keeps)
+        timed = [extra for tokens, extra in seen if tokens == 1]
+    finally:
+        hook.remove()  # type: ignore[attr-defined]
+    assert first_round >= context - 8  # the first round's draft: not charged, see the docstring
+    assert later and max(later) <= 2  # later rounds hold the tokens since the last crop
+    assert timed and max(timed) <= max(costs.DRAFT_STEPS)  # so do the timed drafts
 
 
 def test_verify_after_a_short_draft_uses_the_short_draft_table() -> None:

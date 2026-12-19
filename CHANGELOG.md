@@ -10,6 +10,19 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Advisor: the cost of a drafted token was timed on a draft cache that
+  recorded past states from its prefill and was never cropped. On
+  linear-attention and sliding-window layers such a cache keeps every past
+  token, so each timed step cost more as the context grew, while in assisted
+  generation the draft's cache is cropped after each round with a rejected
+  draft. On long prompts the advisor overestimated drafting cost for drafts
+  with these layers (Qwen3.5, Gemma 3). Each timed draft now continues a
+  cropped warm cache, recording as in assisted generation (#73). The first
+  round's draft and the draft after a fully accepted round, which do run on
+  an uncropped cache, are not charged separately. Full-attention drafts and
+  `transformers` versions without past recording are unaffected.
+
 ## [0.4.3] — 2026-12-19 — Hybrid-attention fixes in the advisor and engine
 
 Development status stays Alpha. No stored result uses a model with
