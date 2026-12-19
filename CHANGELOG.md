@@ -10,6 +10,11 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.4] — 2026-12-19 — Advisor: drafting cost on long prompts
+
+Development status stays Alpha. No stored result uses a model with
+linear-attention or sliding-window layers, so stored results are unchanged.
+
 ### Fixed
 - Advisor: the cost of a drafted token was timed on a draft cache that
   recorded past states from its prefill and was never cropped. On
