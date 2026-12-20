@@ -9,20 +9,24 @@ Wall-clock seconds, medians after a warmup:
   in ``k`` by isotonic regression;
 * ``target_forward_short[k]``: the same after a draft shorter than the
   policy's draft length, timed only for caches with linear-attention layers.
-  transformers keeps the policy's draft length ``N`` of recurrent states
-  for the whole call, and a forward over ``k`` tokens runs the last
-  ``min(N, k)`` of them one by one: all ``k`` after a short draft, all but
-  one after a full draft (``target_forward``);
+  transformers 5.26 and 5.27 keep the policy's draft length ``N`` of
+  recurrent states for the whole call, and a forward over ``k`` tokens runs
+  the last ``min(N, k)`` of them one by one: all ``k`` after a short draft,
+  all but one after a full draft (``target_forward``). Later versions keep
+  ``k`` before every verify forward, so every forward is charged from this
+  table (``verify_keeps_all``, read from the installed version);
 * ``target_prefill`` / ``draft_prefill``: a forward over a whole prompt,
   keeping the logits of the last position only, as ``generate`` does;
   ``target_first``: the target's first forward, over the prompt and
   ``max_draft`` drafted tokens at once (the first round has no separate
   prefill: the target sees the prompt and the first draft together),
-  keeping ``max_draft`` recurrent states. A first round drafting ``c``
-  tokens is charged the prefill plus ``c / max_draft`` of the difference,
-  which assumes each token run one by one costs the same; under a
-  confidence threshold, transformers runs ``N`` tokens one by one even
-  when fewer are drafted, which this does not model;
+  keeping ``max_draft`` recurrent states (``max_draft + 1`` with
+  ``verify_keeps_all``). A first round drafting ``c`` tokens is charged the
+  prefill plus ``c / max_draft`` of the difference, which assumes each
+  token run one by one costs the same. Not modelled: under a confidence
+  threshold, transformers 5.26 and 5.27 run ``N`` tokens one by one even
+  when fewer are drafted; later versions run ``c + 1``, a little more than
+  this charges;
 * ``draft_token``: one drafted token inside the draft's ``generate`` loop,
   measured directly as the slope of the draft's ``generate`` time over
   several fixed lengths;
@@ -104,21 +108,26 @@ class Costs:
     draft_prefill: dict[int, float] = field(default_factory=dict)
     calibration: list[dict[str, float]] = field(default_factory=list)
     target_forward_short: dict[int, float] = field(default_factory=dict)
+    #: Whether the installed ``transformers`` keeps every token of each
+    #: verify forward, full drafts included (see :func:`_verify_keeps_all`).
+    verify_keeps_all: bool = False
 
     def verify(self, tokens: int, draft_length: int | None = None) -> float:
         """Target forward over ``tokens`` new tokens on a warm cache.
 
         ``draft_length`` is the policy's ``num_assistant_tokens``: a forward
         after a shorter draft is looked up in ``target_forward_short`` when
-        it was measured. Past the measured range, extended along the
-        least-squares slope of the upper half of the measurements. Under
-        the heuristic schedule, drafts grow past the draft length while the
-        cache keeps the initial one; those forwards are charged from
+        it was measured, and so is every forward when ``verify_keeps_all``.
+        Past the measured range, extended along the least-squares slope of
+        the upper half of the measurements. Under the heuristic schedule,
+        drafts grow past the draft length while the cache keeps the initial
+        one (unless ``verify_keeps_all``); those forwards are charged from
         ``target_forward`` as if the whole draft ran one by one, which
         overestimates them on linear-attention layers.
         """
         table = self.target_forward
-        if draft_length is not None and tokens <= draft_length and self.target_forward_short:
+        shorter = draft_length is not None and tokens <= draft_length
+        if self.target_forward_short and (shorter or self.verify_keeps_all):
             table = self.target_forward_short
         if tokens in table:
             return table[tokens]
@@ -217,7 +226,13 @@ def _warm_cache(model: PreTrainedModel, ids: torch.Tensor) -> Any:  # noqa: ANN4
 
 
 def _forward_times(
-    model: PreTrainedModel, context: int, ks: Sequence[int], repeats: int, *, short: bool = False
+    model: PreTrainedModel,
+    context: int,
+    ks: Sequence[int],
+    repeats: int,
+    *,
+    short: bool = False,
+    keeps_all: bool = False,
 ) -> dict[int, float]:
     """Median time of a ``k``-token forward on a warm cache, for each ``k``.
 
@@ -225,7 +240,9 @@ def _forward_times(
     generation sets up the target's to verify ``k - 1`` drafted tokens:
     recording past states, keeping as many recurrent states as the policy
     drafts. That is ``k - 1`` after a full draft, and at least ``k`` after a
-    ``short`` one, the same as ``k``: the forward keeps at most ``k``.
+    ``short`` one, the same as ``k``: the forward keeps at most ``k``. With
+    ``keeps_all`` (see :func:`_verify_keeps_all`), ``k`` after any draft and
+    none when nothing was drafted.
     """
     device = next(model.parameters()).device
     vocab = int(model.config.vocab_size)
@@ -239,7 +256,11 @@ def _forward_times(
         for k in order[shift:] + order[:shift]:
             cache = copy.deepcopy(warm)
             if hasattr(cache, "activate_past_recording"):
-                cache.activate_past_recording(recurrent_states_to_keep=k if short else k - 1)
+                if keeps_all:
+                    kept = k if k > 1 else 0
+                else:
+                    kept = k if short else k - 1
+                cache.activate_past_recording(recurrent_states_to_keep=kept)
             synchronize(device)
             start = time.perf_counter()
             model(input_ids=inputs[k], use_cache=True, **{name: cache})
@@ -363,6 +384,37 @@ def _draft_token_time(
     num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
     den = sum((x - mean_x) ** 2 for x in xs)
     return max(num / den, 0.0)
+
+
+@torch.no_grad()
+def _verify_keeps_all(target: PreTrainedModel, draft: PreTrainedModel) -> bool:
+    """Whether the installed ``transformers`` keeps every token of a full draft's verify forward.
+
+    ``transformers`` 5.26 and 5.27 set the target's kept recurrent states
+    once per call to the draft length, so the forward after a full draft
+    keeps all its tokens but one. Later versions set it before each verify
+    forward to the drafted tokens plus one (huggingface/transformers#51983).
+    Read from one short assisted run instead of assumed from the version:
+    with ``Policy(2)`` every verify forward after the first covers a full
+    draft of two and its bonus position. Without recorded states, as on
+    versions that do not record them, the answer is ``False``.
+    """
+    seen: list[tuple[int, int]] = []
+
+    def record(_module: object, _args: object, kwargs: dict[str, Any]) -> None:
+        cache = kwargs.get("cache", kwargs.get("past_key_values"))
+        if cache is not None and hasattr(cache, "get_recurrent_states_to_keep"):
+            kept = int(cache.get_recurrent_states_to_keep())
+            seen.append((int(kwargs["input_ids"].shape[1]), kept))
+
+    prompt = _random_ids(8, int(target.config.vocab_size), 4, next(target.parameters()).device)
+    handle = target.register_forward_pre_hook(record, with_kwargs=True)
+    try:
+        assisted_generate(target, draft, prompt.reshape(-1), 6, Policy(2), [])  # no EOS stop
+    finally:
+        handle.remove()
+    verifies = [(tokens, kept) for tokens, kept in seen[1:] if tokens == 3]
+    return bool(verifies) and all(kept >= tokens for tokens, kept in verifies)
 
 
 def assisted_generate(
@@ -545,10 +597,17 @@ def _measure_costs(
     )
     if _keeps_recurrent_states(target):
         # Up to the calibration runs' draft lengths too, which are charged
-        # with this table.
+        # with this table; a full draft's forward too where it keeps all.
+        costs.verify_keeps_all = _verify_keeps_all(target, draft)
         span = max(max_draft, *(p.num_assistant_tokens for p in CALIBRATION_POLICIES))
+        span += 1 if costs.verify_keeps_all else 0
         costs.target_forward_short = _forward_times(
-            target, context, range(1, span + 1), repeats, short=True
+            target,
+            context,
+            range(1, span + 1),
+            repeats,
+            short=True,
+            keeps_all=costs.verify_keeps_all,
         )
     between()
     device = next(target.parameters()).device
@@ -559,7 +618,11 @@ def _measure_costs(
     for n in sorted({*prompt_lengths, length}):
         costs.target_prefill[n] = _prefill_time(target, n, repeats)
         costs.target_first[n] = _prefill_time(
-            target, n + max_draft, repeats, keep=max_draft + 1, recording=max_draft
+            target,
+            n + max_draft,
+            repeats,
+            keep=max_draft + 1,
+            recording=max_draft + 1 if costs.verify_keeps_all else max_draft,
         )
         costs.draft_prefill[n] = _prefill_time(draft, n, repeats, recording=draft_keeps)
     costs.draft_token = _draft_token_time(draft, length, repeats, recording=draft_keeps)

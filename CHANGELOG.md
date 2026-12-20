@@ -10,6 +10,18 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Advisor: charges verify forwards correctly with the next `transformers`
+  release, which would otherwise be charged from the wrong table after a
+  full draft. Its assisted decoding sets the target's recorded recurrent
+  states before every verify forward to the drafted tokens plus one, or none
+  when nothing was drafted (huggingface/transformers#51983); 5.26 and 5.27
+  set them once per call to the draft length. The advisor no longer assumes
+  either rule: one short assisted run at calibration reads the rule from the
+  installed version (`Costs.verify_keeps_all`), and verify forwards and the
+  first forward are timed and charged accordingly (#75). Only models with
+  linear-attention layers are affected.
+
 ## [0.4.4] — 2026-12-19 — Advisor: drafting cost on long prompts
 
 Development status stays Alpha. No stored result uses a model with

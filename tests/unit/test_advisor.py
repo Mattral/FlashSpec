@@ -673,16 +673,21 @@ def test_benchmarks_time_the_cache_state_of_assisted_generation(kind: str, polic
         assert real_verify and real_draft_steps
         assert {s[0] for s in real_draft_steps} == {1}
 
+        keeps_all = costs._verify_keeps_all(target, draft) if kind == "linear" else False
+        target_states.clear()  # the probe's own forwards
+        draft_states.clear()
         for state in set(real_verify):
             k = state[0]
             target_states.clear()
-            costs._forward_times(target, 8, [k], 1, short=k <= n)
+            costs._forward_times(target, 8, [k], 1, short=k <= n, keeps_all=keeps_all)
             timed = {_run_one_by_one(s) for s in target_states[1:]}
             assert timed == {_run_one_by_one(state)}, k
 
         if policy.confidence_threshold is None:  # a full first draft, as charged
             target_states.clear()
-            costs._prefill_time(target, len(prompt) + n, 1, keep=n + 1, recording=n)
+            costs._prefill_time(
+                target, len(prompt) + n, 1, keep=n + 1, recording=n + 1 if keeps_all else n
+            )
             assert set(target_states) == {real_first}
 
         draft_states.clear()
@@ -770,6 +775,10 @@ def test_verify_after_a_short_draft_uses_the_short_draft_table() -> None:
     assert costs.verify(3, draft_length=2) == 3.0  # a full draft of two
     assert costs.verify(2) == 2.0
     assert replace(costs, target_forward_short={}).verify(2, draft_length=2) == 2.0
+    # Where transformers keeps every token of each verify forward, full drafts too.
+    keeps_all = replace(costs, verify_keeps_all=True, target_forward_short={1: 0.5, 2: 1.5, 3: 2.5})
+    assert keeps_all.verify(3, draft_length=2) == 2.5
+    assert keeps_all.verify(2) == 1.5
 
     # predict_seconds charges each later round from the table its draft needs.
     rounds = [Iteration(0, 2, 2, 3), Iteration(3, 2, 2, 3), Iteration(6, 1, 0, 1)]
@@ -809,9 +818,11 @@ def test_measure_costs_sets_up_each_benchmark_as_assisted_generation(
     )
     assert bool(measured.target_forward_short) == (kind == "linear")
     if measured.target_forward_short:  # it covers the calibration runs' drafts
-        assert max(measured.target_forward_short) >= max(
-            p.num_assistant_tokens for p in costs_module.CALIBRATION_POLICIES
-        )
+        longest = max(p.num_assistant_tokens for p in costs_module.CALIBRATION_POLICIES)
+        # and, where every verify forward keeps all its tokens, their full drafts
+        longest += int(measured.verify_keeps_all)
+        assert max(measured.target_forward_short) >= longest
     assert {r for m, r in prefills if m is draft} == {library_defaults().num_assistant_tokens}
-    assert {r for m, r in prefills if m is target and r is not None} == {3}  # the first forward
+    first = 3 + int(measured.verify_keeps_all)  # recording as the installed version does
+    assert {r for m, r in prefills if m is target and r is not None} == {first}
     assert set(charged) == {p.num_assistant_tokens for p in costs_module.CALIBRATION_POLICIES}
