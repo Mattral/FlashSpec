@@ -42,13 +42,14 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
             "plain,greedy-standard,prob-block,fly",
         ],
     ),
-    "a10g-main": ("A10G", 4 * 3600, []),
-    "a100-main": ("A100-40GB", 4 * 3600, []),
+    # 108 cases at about 23 s each plus 14 engine builds: about 50 min on the A10G smoke.
+    "a10g-main": ("A10G", 2 * 3600, []),
+    "a100-main": ("A100-40GB", 2 * 3600, []),
 }
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("vllm==0.35.0", "pyyaml")
+    .pip_install("vllm==0.35.0", "transformers==5.25.1", "pyyaml")
     .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
     .add_local_file(
         str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
@@ -78,7 +79,7 @@ def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
     (out / "env.json").write_text(json.dumps(env_record, indent=1))
     start = time.time()
     with open(out / "run.log", "w") as log:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [
                 "python",
                 "-u",
@@ -96,7 +97,19 @@ def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
             # then fail with "CUDA error: initialization error", so vLLM must spawn them.
             env={**os.environ, "VLLM_WORKER_MULTIPROC_METHOD": "spawn"},
         )
+        while True:  # commit every 5 minutes so a killed container keeps its partial report
+            try:
+                proc.wait(timeout=300)
+                break
+            except subprocess.TimeoutExpired:
+                log.flush()
+                volume.commit()
+    log_lines = (out / "run.log").read_text(errors="replace").splitlines()
     summary = {
+        # Which top-k/top-p sampler vLLM chose (the FlashInfer path is a stated blind spot).
+        "flashinfer_lines": sorted({x.split("] ", 1)[-1] for x in log_lines if "FlashInfer" in x})[
+            :10
+        ],
         "returncode": proc.returncode,
         "container_seconds": round(time.time() - start, 1),
         "env": env_record,

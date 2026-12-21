@@ -1,0 +1,242 @@
+"""Tests for scripts/conformance_vllm.py without vLLM: decision rule, greedy check, counters."""
+
+from __future__ import annotations
+
+import sys
+import types
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts import conformance_vllm as drv
+
+CONFIG = Path(__file__).resolve().parents[2] / "benchmarks" / "configs" / "conformance_vllm_1.yaml"
+
+
+def _suite(cases: list[dict[str, Any]], planned: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "plan": {"cases": planned if planned is not None else [c["name"] for c in cases]},
+        "cases": cases,
+        "invalid_reasons": [],
+        "failures": [
+            c["name"] for c in cases if c.get("verdict") == "fail" and not c.get("must_fail")
+        ],
+    }
+
+
+def _ran(name: str, verdict: str = "pass") -> dict[str, Any]:
+    return {"name": name, "status": "ran", "verdict": verdict}
+
+
+def _greedy(name: str, family: str, status: str = "match") -> dict[str, Any]:
+    return {"name": name, "family": family, "status": status}
+
+
+SPEC = {"w/spec/seeded/T1"}
+COUNTED = {"w/spec/seeded/T1": {"draft_tokens": 10, "accepted_tokens": 3}}
+
+
+def test_clean_run_is_no_deviation_detected() -> None:
+    """A finished run with passing tests and matching greedy checks."""
+    suite = _suite([_ran("w/plain/seeded/T1"), _ran("w/spec/seeded/T1")])
+    greedy = [_greedy("w/plain/greedy", "control"), _greedy("w/spec/greedy", "test")]
+    decision = drv.decide(suite, greedy, COUNTED, SPEC, frozen=True)
+    assert decision["verdict"] == "NO_DEVIATION_DETECTED"
+    assert decision["cases_planned"] == 2
+
+
+def test_failing_test_case_is_a_finding() -> None:
+    """A failing test case is a finding, not an invalid run."""
+    suite = _suite([_ran("w/plain/seeded/T1"), _ran("w/spec/seeded/T1", "fail")])
+    decision = drv.decide(suite, [], COUNTED, SPEC, frozen=True)
+    assert decision["verdict"] == "FINDING"
+    assert decision["findings"] == ["w/spec/seeded/T1"]
+
+
+def test_missing_or_unsupported_case_makes_the_run_invalid() -> None:
+    """Every planned case must have run."""
+    unsupported = {"name": "w/spec/seeded/T1", "status": "unsupported"}
+    suite = _suite([_ran("w/plain/seeded/T1"), unsupported])
+    decision = drv.decide(suite, [], COUNTED, SPEC, frozen=True)
+    assert decision["verdict"] == "INVALID"
+    assert any("unsupported" in r for r in decision["invalid_reasons"])
+
+    suite = _suite([_ran("w/plain/seeded/T1")], planned=["w/plain/seeded/T1", "w/spec/seeded/T1"])
+    decision = drv.decide(suite, [], COUNTED, SPEC, frozen=True)
+    assert decision["verdict"] == "INVALID"
+    assert any("missing" in r for r in decision["invalid_reasons"])
+
+
+def test_speculation_without_drafts_makes_the_run_invalid() -> None:
+    """A speculative engine that proposed nothing tested nothing."""
+    suite = _suite([_ran("w/spec/seeded/T1")])
+    for counters in ({}, {"w/spec/seeded/T1": {"draft_tokens": 0}}):
+        decision = drv.decide(suite, [], counters, SPEC, frozen=True)
+        assert decision["verdict"] == "INVALID"
+        assert any("speculation inactive" in r for r in decision["invalid_reasons"])
+
+
+def test_greedy_control_near_tie_is_invalid_but_test_near_tie_is_not_a_finding() -> None:
+    """Near-ties excuse test mismatches only."""
+    suite = _suite([_ran("w/spec/seeded/T1")])
+    control = [_greedy("w/plain/greedy", "control", "near_tie")]
+    assert drv.decide(suite, control, COUNTED, SPEC, frozen=True)["verdict"] == "INVALID"
+    test = [_greedy("w/spec/greedy", "test", "near_tie")]
+    decision = drv.decide(suite, test, COUNTED, SPEC, frozen=True)
+    assert decision["verdict"] == "NO_DEVIATION_DETECTED"
+    assert decision["near_ties"] == ["w/spec/greedy"]
+    mismatch = [_greedy("w/spec/greedy", "test", "mismatch")]
+    assert drv.decide(suite, mismatch, COUNTED, SPEC, frozen=True)["verdict"] == "FINDING"
+
+
+@dataclass
+class _Out:
+    token_ids: list[int]
+
+
+@dataclass
+class _Request:
+    outputs: list[_Out]
+
+
+@dataclass
+class _GreedyLLM:
+    answer: list[int]
+    seen: list[Any] = field(default_factory=list)
+
+    def generate(self, prompts: list[Any], params: Any, use_tqdm: bool = False) -> list[_Request]:  # noqa: ANN401
+        self.seen.append(params)
+        return [_Request([_Out(self.answer)])]
+
+
+@pytest.fixture
+def fake_vllm(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Install a minimal vllm module (SamplingParams, TokensPrompt)."""
+
+    class _Params:
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
+            self.__dict__.update(kwargs)
+
+    vllm = types.ModuleType("vllm")
+    vllm.SamplingParams = _Params  # type: ignore[attr-defined]
+    inputs = types.ModuleType("vllm.inputs")
+    inputs.TokensPrompt = dict  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "vllm", vllm)
+    monkeypatch.setitem(sys.modules, "vllm.inputs", inputs)
+    yield
+
+
+@pytest.mark.parametrize(
+    ("answer", "gaps", "status"),
+    [
+        ([1, 2, 3], [0.5, 0.5, 0.5], "match"),
+        ([1, 9, 3], [0.5, 0.5, 0.5], "mismatch"),
+        ([1, 9, 3], [0.5, 1e-6, 0.5], "near_tie"),
+        ([1, 2], [0.5, 0.5, 0.5], "mismatch"),  # too short
+    ],
+)
+def test_greedy_check(fake_vllm: None, answer: list[int], gaps: list[float], status: str) -> None:
+    """Match, mismatch, near-tie and short outputs are told apart."""
+    llm = _GreedyLLM(answer)
+    record = drv.greedy_check(llm, [0, 1], [1, 2, 3], gaps, near_tie=1e-4)
+    assert record["status"] == status
+    assert llm.seen[0].temperature == 0.0
+    assert llm.seen[0].max_tokens == 3
+
+
+@dataclass
+class _Metric:
+    name: str
+    value: int = 0
+    values: list[int] | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+
+
+class _MetricLLM:
+    def __init__(self) -> None:
+        self.drafts = 0
+
+    def get_metrics(self) -> list[Any]:
+        metrics: list[Any] = [
+            _Metric("vllm:spec_decode_num_draft_tokens", value=2 * self.drafts),
+            _Metric("vllm:spec_decode_num_accepted_tokens", value=self.drafts),
+            _Metric("vllm:num_requests_running", value=7),
+            _Metric(
+                "vllm:spec_decode_num_verified_tokens_per_pos",
+                value=self.drafts,
+                labels={"position": "1"},
+            ),
+            _Metric(
+                "vllm:spec_decode_num_verified_tokens_per_pos",
+                value=self.drafts,
+                labels={"position": "0"},
+            ),
+        ]
+        vector = _Metric("vllm:spec_decode_num_accepted_tokens_per_pos")
+        vector.values = [self.drafts, 0]
+        metrics.append(vector)
+        return metrics
+
+
+def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
+    """Counters are read by name and stored as the per-case increase."""
+    llm = _MetricLLM()
+    llm.drafts = 5
+    before = drv.spec_counters(llm)
+    assert before == {
+        "draft_tokens": 10,
+        "accepted_tokens": 5,
+        "verified_tokens_per_pos": [5, 5],
+        "accepted_tokens_per_pos": [5, 0],
+    }
+
+    class _Sampler:
+        def sample_many(self, *args: Any, **kwargs: Any) -> list[tuple[int, ...]]:  # noqa: ANN401
+            llm.drafts += 3
+            return [(1,), (2,)]
+
+    sink: dict[str, Any] = {}
+    out = drv.Counted(_Sampler(), llm, sink, "case").sample_many()
+    assert out == [(1,), (2,)]
+    assert sink["case"] == {
+        "draft_tokens": 6,
+        "accepted_tokens": 3,
+        "verified_tokens_per_pos": [3, 3],
+        "accepted_tokens_per_pos": [3, 0],
+    }
+
+
+def test_config_hashes_match_the_oracles_built_here() -> None:
+    """The pinned oracle hashes in the frozen config describe the weights this code builds."""
+    from flashspec.conformance import OracleSpec, build_oracle_pair
+
+    config = yaml.safe_load(CONFIG.read_text())
+    oracle = config["oracle"]
+    for name, pair in oracle["pairs"].items():
+        spec = OracleSpec(
+            hidden_size=oracle["hidden_size"],
+            intermediate_size=oracle["intermediate_size"],
+            seed=oracle["seed"],
+            draft_noise=pair["draft_noise"],
+        )
+        target, draft = build_oracle_pair(spec)
+        got = {"target": drv.weights_sha256(target), "draft": drv.weights_sha256(draft)}
+        assert got == pair["sha256"], name
+
+
+def test_config_case_counts_and_seed_modes() -> None:
+    """The config's case counts match its power analysis."""
+    config = yaml.safe_load(CONFIG.read_text())
+    methods = config["methods"]
+    assert methods["plain"]["seed_modes"] == ["seeded", "unseeded"]
+    assert all(m["seed_modes"] == ["seeded"] for k, m in methods.items() if k != "plain")
+    pairs, settings = len(config["oracle"]["pairs"]), len(config["settings"])
+    tests = sum(
+        pairs * settings * len(m["seed_modes"]) for m in methods.values() if m["family"] == "test"
+    )
+    assert tests == 56  # the power analysis in the config is for alpha 0.01/56
+    assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])

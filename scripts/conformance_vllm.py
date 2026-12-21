@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import os
 import sys
@@ -53,10 +54,19 @@ class Engines:
     """Keep one vLLM engine alive at a time (memory) and rebuild only when the key changes.
 
     ``on_build(pair_dir, method, llm)`` runs once per new engine (the greedy check).
+    Each (pair, method) gets its own engine seed from ``seeds``: vLLM draws the
+    seeds of unseeded requests from numpy, reseeded with the engine seed after
+    start-up, so a shared engine seed would give every engine the same draws.
     """
 
-    def __init__(self, config: dict[str, Any], on_build: Any = None) -> None:  # noqa: ANN401
+    def __init__(
+        self,
+        config: dict[str, Any],
+        seeds: dict[tuple[str, str], int],
+        on_build: Any = None,  # noqa: ANN401
+    ) -> None:
         self.config = config
+        self.seeds = seeds
         self.on_build = on_build
         self.key: tuple[str, str] | None = None
         self.llm: Any = None
@@ -65,7 +75,7 @@ class Engines:
         """Return the engine for this pair and method, building it if needed."""
         from vllm import LLM
 
-        key = (str(pair_dir), method)
+        key = (pair_dir.name, method)
         if key != self.key:
             self.close()
             eng = self.config["engine"]
@@ -76,7 +86,8 @@ class Engines:
                 "max_model_len": eng["max_model_len"],
                 "enforce_eager": eng["enforce_eager"],
                 "max_logprobs": eng["max_logprobs"],
-                "seed": 0,
+                "disable_log_stats": False,  # keeps the speculative-decoding counters
+                "seed": self.seeds[key],
             }
             spec = self.config["methods"][method]["spec"]
             if spec is not None:
@@ -100,6 +111,67 @@ class Engines:
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+
+def weights_sha256(model: torch.nn.Module) -> str:
+    """Hash every parameter and buffer (name, dtype, shape, bytes) in name order."""
+    digest = hashlib.sha256()
+    for name, tensor in sorted(model.state_dict().items()):
+        t = tensor.detach().cpu().contiguous()
+        digest.update(f"{name}|{t.dtype}|{tuple(t.shape)}|".encode())
+        digest.update(t.view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
+def spec_counters(llm: Any) -> dict[str, Any]:  # noqa: ANN401
+    """Return vLLM's cumulative speculative-decoding counters (empty without speculation)."""
+    out: dict[str, Any] = {}
+    for metric in llm.get_metrics():
+        if not metric.name.startswith("vllm:spec_decode_num_"):
+            continue
+        name = metric.name.removeprefix("vllm:spec_decode_num_")
+        vector = getattr(metric, "values", None)
+        if vector is not None:  # per-position vector
+            out[name] = [int(v) for v in vector]
+        elif name.endswith("_per_pos"):  # one counter per position label
+            position = int(metric.labels.get("position", 0))
+            out.setdefault(name, {})[position] = int(metric.value)
+        else:
+            out[name] = out.get(name, 0) + int(metric.value)
+    for name, value in out.items():
+        if isinstance(value, dict):
+            out[name] = [value[i] for i in sorted(value)]
+    return out
+
+
+def _delta(after: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for name, value in after.items():
+        old = before.get(name, [0] * len(value) if isinstance(value, list) else 0)
+        out[name] = (
+            [a - b for a, b in zip(value, old, strict=True)]
+            if isinstance(value, list)
+            else value - old
+        )
+    return out
+
+
+class Counted:
+    """Wrap a vLLM sampler and record the speculative-decoding counters of each batch."""
+
+    def __init__(self, sampler: Any, llm: Any, sink: dict[str, Any], name: str) -> None:  # noqa: ANN401
+        self.sampler, self.llm, self.sink, self.name = sampler, llm, sink, name
+
+    def sample_many(self, *args: Any, **kwargs: Any) -> list[tuple[int, ...]]:  # noqa: ANN401
+        """Draw the batch and store the counter increase under the case name."""
+        before = spec_counters(self.llm)
+        samples = self.sampler.sample_many(*args, **kwargs)
+        self.sink[self.name] = _delta(spec_counters(self.llm), before)
+        return list(samples)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> tuple[int, ...]:  # noqa: ANN401
+        """Draw one sample (unused by run_suite when sample_many exists)."""
+        return tuple(self.sampler(*args, **kwargs))
 
 
 def greedy_path(
@@ -145,12 +217,28 @@ def greedy_check(
 
 
 def decide(
-    suite: dict[str, Any], greedy: list[dict[str, Any]], finished: bool, frozen: bool
+    suite: dict[str, Any],
+    greedy: list[dict[str, Any]],
+    counters: dict[str, Any],
+    speculative: set[str],
+    frozen: bool,
 ) -> dict[str, Any]:
-    """Apply the config's decision rule; return verdict and reasons."""
+    """Apply the config's decision rule; return verdict and reasons.
+
+    ``counters`` maps case names to their speculative-decoding counter increase;
+    ``speculative`` names the cases whose engine was configured to speculate.
+    """
     reasons = list(suite.get("invalid_reasons", []))
-    if not finished:
-        reasons.append("the run did not finish every case")
+    planned = suite["plan"]["cases"]
+    done = {c["name"]: c for c in suite["cases"]}
+    for name in planned:
+        case = done.get(name)
+        if case is None or case["status"] != "ran":
+            status = "missing" if case is None else case["status"]
+            reasons.append(f"the run did not finish every case: {name} {status}")
+    for name in sorted(speculative):
+        if counters.get(name, {}).get("draft_tokens", 0) <= 0:
+            reasons.append(f"speculation inactive: {name} proposed no draft tokens")
     for g in greedy:
         if g["family"] == "control" and g["status"] != "match":
             reasons.append(f"greedy control {g['name']}: {g['status']}")
@@ -165,6 +253,7 @@ def decide(
     return {
         "verdict": verdict,
         "frozen": frozen,
+        "cases_planned": len(planned),
         "invalid_reasons": reasons,
         "findings": findings,
         "near_ties": [g["name"] for g in greedy if g["status"] == "near_tie"],
@@ -214,6 +303,10 @@ def main() -> None:
             draft_noise=oracle["pairs"][pair]["draft_noise"],
         )
         target, draft = build_oracle_pair(spec)
+        pinned = oracle["pairs"][pair]["sha256"]
+        got = {"target": weights_sha256(target), "draft": weights_sha256(draft)}
+        if got != pinned:  # a different torch/transformers init would change the oracle
+            raise SystemExit(f"oracle {pair} weights differ from the config: {got}")
         pair_dir = args.out / "oracles" / pair
         target.save_pretrained(pair_dir / "target")
         draft.save_pretrained(pair_dir / "draft")
@@ -245,22 +338,39 @@ def main() -> None:
         greedy.append(record)
         _log(f"greedy {name}: {record['status']}")
 
-    engines = Engines(config, on_build=run_greedy)
+    # One engine seed per (pair, method), fixed by the config order, not by the subset run.
+    engine_seeds = {
+        key: 1000 * seed + index
+        for index, key in enumerate(
+            (p, m) for p in config["oracle"]["pairs"] for m in config["methods"]
+        )
+    }
+    engines = Engines(config, engine_seeds, on_build=run_greedy)
+    counters: dict[str, Any] = {}
+    speculative: set[str] = set()
+
+    def sampler(pair_dir: Path, method: str, seeded: bool, case_name: str) -> Counted:
+        llm = engines.get(pair_dir, method)
+        return Counted(vllm_engine(llm, seeded=seeded), llm, counters, case_name)
+
     cases: list[Case] = []
     for pair in pairs:
         _, pair_dir = built[pair]
         for method in methods:
             family = config["methods"][method]["family"]
-            for mode in config["seed_modes"]:
+            for mode in config["methods"][method]["seed_modes"]:
                 for name in settings:
                     if family == "must_fail" and name in excludes:
                         continue
+                    case_name = f"{pair}/{method}/{mode}/{name}"
+                    if config["methods"][method]["spec"] is not None:
+                        speculative.add(case_name)
                     cases.append(
                         Case(
-                            f"{pair}/{method}/{mode}/{name}",
+                            case_name,
                             (
-                                lambda d=pair_dir, m=method, s=(mode == "seeded"): vllm_engine(
-                                    engines.get(d, m), seeded=s
+                                lambda d=pair_dir, m=method, s=(mode == "seeded"), c=case_name: (
+                                    sampler(d, m, s, c)
                                 )
                             ),
                             SamplingSettings(**(config["settings"][name] or {})),
@@ -276,13 +386,16 @@ def main() -> None:
         "n": n,
         "vllm": vllm.__version__,
         "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "torch": torch.__version__,
+        "transformers": __import__("transformers").__version__,
+        "engine_seeds": {f"{p}/{m}": v for (p, m), v in engine_seeds.items()},
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
     def save(suite: dict[str, Any], finished: bool) -> None:
-        body = {"meta": meta, "greedy": greedy, "suite": suite}
+        body = {"meta": meta, "greedy": greedy, "spec_counters": counters, "suite": suite}
         if finished:
-            body["decision"] = decide(suite, greedy, finished=True, frozen=frozen)
+            body["decision"] = decide(suite, greedy, counters, speculative, frozen=frozen)
         tmp = report_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(body, indent=1, default=str))
         os.replace(tmp, report_path)
@@ -313,7 +426,7 @@ def main() -> None:
     if missing:  # every such engine ran sampling cases, so its greedy check must exist
         raise SystemExit(f"greedy checks missing: {sorted(missing)}")
     save(suite, finished=True)
-    decision = decide(suite, greedy, finished=True, frozen=frozen)
+    decision = decide(suite, greedy, counters, speculative, frozen=frozen)
     _log(f"decision: {json.dumps(decision)}")
 
 

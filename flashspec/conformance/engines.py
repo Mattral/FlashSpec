@@ -243,11 +243,14 @@ class _VllmSampler:
         """Draw ``n`` continuations in one ``generate`` call.
 
         Seeded mode gives request ``i`` the seed ``seed * VLLM_SEED_STRIDE + i``.
-        vLLM derives every random draw by hashing the request seed (mixed with
-        the speculative step) and the position, so distinct seeds give
-        independent draws within a case regardless of batching.
+        vLLM derives every random draw by hashing the request seed and the
+        position (block verification also mixes in the draft step), so
+        distinct seeds give independent draws within a case regardless of
+        batching.
         Unseeded mode leaves ``seed=None``, the default user path, where vLLM
-        draws a fresh random seed per request.
+        draws each request's seed from numpy, reseeded with the engine's
+        ``seed`` at start-up: engines built with the same seed give the same
+        draws, so give each engine its own seed.
         """
         from vllm.inputs import TokensPrompt
 

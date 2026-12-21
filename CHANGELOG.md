@@ -31,8 +31,23 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   lacks the power it claims. A suite is also `invalid` when no test case ran,
   or when must-fail controls were declared and none ran. Reports list the
   reasons (`invalid_reasons`) and any must-fail control that did not run.
+- Conformance kit: `run_suite` computes each reference distribution once per
+  setting and passes it to `run_case` (which also accepts `exact=`), and
+  takes a `checkpoint` callback that receives the partial report after every
+  case.
+- `benchmarks/configs/conformance_vllm_1.yaml`, `scripts/conformance_vllm.py`
+  and `gpu_runs/modal_conformance_vllm.py`: a pre-registered check of vLLM
+  speculative decoding with a draft model against the exact reference, with
+  must-fail controls, a greedy check per engine, and vLLM's
+  speculative-decoding counters recorded per case.
 
 ### Fixed
+- Conformance kit: `build_oracle_pair` gave a different draft model at
+  different torch thread counts, because the noise scale came from a
+  multi-threaded mean whose rounding depends on how the work is split. The
+  scale is now an exactly rounded sum (`math.fsum`), so the same spec gives
+  the same draft on any machine. Drafts built with the same spec before this
+  change differ slightly from the new ones.
 - Advisor: charges verify forwards correctly with the next `transformers`
   release, which would otherwise be charged from the wrong table after a
   full draft. Its assisted decoding sets the target's recorded recurrent
