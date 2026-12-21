@@ -42,6 +42,20 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
             "plain,greedy-standard,prob-block,fly",
         ],
     ),
+    # After the review changes: probabilistic drafts (acceptance counters on GPU) and
+    # unseeded plain top-k on the accept-heavy pair.
+    "a10g-smoke-2": (
+        "A10G",
+        1800,
+        [
+            "--pairs",
+            "close",
+            "--settings",
+            "T1,topk4",
+            "--methods",
+            "plain,prob-standard,prob-block,synthetic",
+        ],
+    ),
     # 108 cases at about 23 s each plus 14 engine builds: about 50 min on the A10G smoke.
     "a10g-main": ("A10G", 2 * 3600, []),
     "a100-main": ("A100-40GB", 2 * 3600, []),
