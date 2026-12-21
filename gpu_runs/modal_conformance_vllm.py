@@ -32,8 +32,8 @@ CONFIGS: dict[str, str] = {
     "a10g-1b-smoke": "benchmarks/configs/conformance_vllm_1b.yaml",
     "a10g-1b": "benchmarks/configs/conformance_vllm_1b.yaml",
 }
-# Labels that run in the official vLLM image, with FlashInfer's fused sampler required.
-OFFICIAL = {"a10g-1b-smoke", "a10g-1b"}
+# Labels that run with FlashInfer's kernels and its fused sampler required.
+FLASHINFER = {"a10g-1b-smoke", "a10g-1b"}
 VOLUME_NAME = "flashspec-conformance-vllm"
 VOLUME_PATH = Path("/results")
 
@@ -90,25 +90,28 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
     "a10g-1b": ("A10G", 2 * 3600, []),
 }
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install("vllm==0.35.0", "transformers==5.25.1", "pyyaml")
-    .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
-    .add_local_file(
-        str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
-    )
-    .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
+base = modal.Image.debian_slim(python_version="3.12").pip_install(
+    "vllm==0.35.0", "transformers==5.25.1", "pyyaml"
 )
-# The official image ships vLLM with FlashInfer; its entrypoint (the server) is cleared.
-official_image = (
-    modal.Image.from_registry("vllm/vllm-openai:v0.35.0-x86_64")
-    .entrypoint([])
-    .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
-    .add_local_file(
-        str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+
+
+def _with_code(img: modal.Image) -> modal.Image:
+    """Add the kit, the driver and the configs (local files go last)."""
+    return (
+        img.add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
+        .add_local_file(
+            str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+        )
+        .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
     )
-    .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
-)
+
+
+image = _with_code(base)
+# The same image plus FlashInfer's prebuilt kernels, which vLLM needs for its fused
+# top-k/top-p sampler; "vllm download-kernels" installs the wheels matching the
+# installed flashinfer-python. (The official vLLM image uses Python 3.14, which
+# Modal could not start.)
+flashinfer_image = _with_code(base.run_commands("vllm download-kernels"))
 app = modal.App("flashspec-conformance-vllm", image=image)
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
@@ -122,16 +125,25 @@ def check(label: str, stamp: str, extra: list[str], config: str = CONFIG) -> dic
 
 
 @app.function(
-    image=official_image,
+    image=flashinfer_image,
     cpu=4.0,
     memory=16384,
     retries=0,
     volumes={str(VOLUME_PATH): volume},
     timeout=4 * 3600,
 )
-def check_official(label: str, stamp: str, extra: list[str], config: str) -> dict[str, Any]:
-    """Run the driver in the official vLLM image with FlashInfer's fused sampler required."""
-    return _run(label, stamp, extra, config, {"VLLM_USE_FLASHINFER_SAMPLER": "1"})
+def check_flashinfer(label: str, stamp: str, extra: list[str], config: str) -> dict[str, Any]:
+    """Run the driver with FlashInfer's kernels and its fused sampler required.
+
+    The engine runs in-process so the driver can count the rows the fused sampler draws.
+    """
+    return _run(
+        label,
+        stamp,
+        extra,
+        config,
+        {"VLLM_USE_FLASHINFER_SAMPLER": "1", "VLLM_ENABLE_V1_MULTIPROCESSING": "0"},
+    )
 
 
 def _run(
@@ -270,7 +282,7 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
     path = ROOT / "gpu_runs" / "runs" / f"{stamp}_conformance-vllm-{label}.json"
     path.write_text(json.dumps(record, indent=1) + "\n")
     try:
-        function = check_official if label in OFFICIAL else check
+        function = check_flashinfer if label in FLASHINFER else check
         call = function.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra, config)
         record["function_call_id"] = call.object_id
         path.write_text(json.dumps(record, indent=1) + "\n")

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 import yaml
 
 from scripts import conformance_vllm as drv
@@ -274,3 +275,38 @@ def test_follow_up_configs_state_the_cases_they_build(name: str) -> None:
         counts[method["family"]] += pairs * kept * len(method["seed_modes"])
     assert counts == config["expected_cases"]
     assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])
+
+
+def test_unseeded_plain_cases_must_draw_every_token_on_the_fused_path() -> None:
+    """A plain test case is invalid unless FlashInfer drew one row per token."""
+    suite = {"plan": {"cases": ["a", "b"]}, "cases": [{"name": x, "status": "ran"} for x in "ab"]}
+    counters = {"a": {"fused_rows": 8, "tokens": 8}, "b": {"fused_rows": 3, "tokens": 8}}
+    decision = drv.decide(suite, [], counters, set(), frozen=True, fused_all={"a", "b"})
+    assert decision["verdict"] == "INVALID"
+    assert decision["invalid_reasons"] == ["fused sampler not used throughout: b 3 rows, 8 tokens"]
+    counters["b"]["fused_rows"] = 8
+    assert (
+        drv.decide(suite, [], counters, set(), True, {"a", "b"})["verdict"]
+        == "NO_DEVIATION_DETECTED"
+    )
+    zero = {"a": {"fused_rows": 0, "tokens": 0}}
+    assert drv.decide(suite, [], zero, set(), True, {"a"})["verdict"] == "INVALID"
+
+
+def test_fused_rows_counts_rows_through_the_wrapped_sampler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FusedRows wraps vLLM's flashinfer_sample and counts the rows of each call."""
+    module = types.ModuleType("vllm.v1.worker.gpu.sample.sampler")
+    module.flashinfer_sample = lambda logits, k, p: logits.argmax(-1)  # type: ignore[attr-defined]
+    package = types.ModuleType("vllm.v1.worker.gpu.sample")
+    package.sampler = module  # type: ignore[attr-defined]
+    for name in ("vllm", "vllm.v1", "vllm.v1.worker", "vllm.v1.worker.gpu"):
+        monkeypatch.setitem(sys.modules, name, sys.modules.get(name) or types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "vllm.v1.worker.gpu.sample", package)
+    monkeypatch.setitem(sys.modules, "vllm.v1.worker.gpu.sample.sampler", module)
+    counter = drv.FusedRows()
+    counter.install()
+    module.flashinfer_sample(torch.zeros(5, 16), None, None)  # type: ignore[attr-defined]
+    module.flashinfer_sample(torch.zeros(2, 16), None, None)  # type: ignore[attr-defined]
+    assert counter.rows == 7
