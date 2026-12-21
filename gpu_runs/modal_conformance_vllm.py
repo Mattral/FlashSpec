@@ -110,10 +110,11 @@ image = _with_code(base)
 # The same image plus FlashInfer's prebuilt kernels, which vLLM needs for its fused
 # top-k/top-p sampler. "vllm download-kernels" runs FlashInfer's installer but needs a
 # GPU to start; the installer itself takes the architecture instead (sm 86: A10G).
+# The version is the flashinfer-python that vllm 0.35.0 pins (its default).
 # (The official vLLM image uses Python 3.14, which Modal could not start.)
 flashinfer_image = _with_code(
     base.env({"FLASHINFER_DISABLE_VERSION_CHECK": "1"}).run_commands(
-        "python -m flashinfer download-kernels --sm 86"
+        "python -m flashinfer download-kernels --sm 86 --flashinfer-version 0.7.6.post1"
     )
 )
 app = modal.App("flashspec-conformance-vllm", image=image)

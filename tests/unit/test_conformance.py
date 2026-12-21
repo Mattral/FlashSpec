@@ -304,3 +304,17 @@ def test_gof_keeps_counts_and_bin_probabilities_to_rescore_the_statistic() -> No
         (c - p * gof.n) ** 2 / (p * gof.n) for c, p in zip(gof.observed, gof.bin_probs, strict=True)
     )
     assert rescored == pytest.approx(gof.statistic)
+
+
+def test_vllm_block_lists_a_frozen_run_without_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frozen run that stopped before its decision is shown, not dropped."""
+    import scripts.conformance_report as report_mod
+
+    run = tmp_path / "label" / "stamp"
+    run.mkdir(parents=True)
+    (run / "report.json").write_text(json.dumps({"meta": {"frozen": True}}))
+    monkeypatch.setattr(report_mod, "VLLM_RESULTS", tmp_path)
+    monkeypatch.setattr(report_mod, "ROOT", tmp_path)
+    assert "Incomplete frozen run (no decision, so INVALID)" in report_mod.render_vllm()

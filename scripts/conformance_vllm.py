@@ -251,6 +251,29 @@ def greedy_check(
     return record
 
 
+def must_draw_fused(config: dict[str, Any], method: str, mode: str) -> bool:
+    """Whether a case must draw every token with FlashInfer's fused sampler.
+
+    True for unseeded plain test cases when the config requires the fused sampler.
+    """
+    spec = config["methods"][method]
+    return bool(
+        config["engine"].get("require_flashinfer_sampler")
+        and spec["spec"] is None
+        and spec["family"] == "test"
+        and mode == "unseeded"
+    )
+
+
+def _version(distribution: str) -> str | None:
+    import importlib.metadata
+
+    try:
+        return importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def decide(
     suite: dict[str, Any],
     greedy: list[dict[str, Any]],
@@ -330,9 +353,12 @@ def main() -> None:
                 raise SystemExit(f"the config requires {key}={value}")
         from vllm.v1.sample.ops.topk_topp_sampler import flashinfer_sampler_supported
 
-        # With the variable set to 1, an unusable fused sampler raises here.
+        # With the variable set to 1, an unusable fused sampler raises here on CUDA; on
+        # other platforms it returns False.
         flashinfer_sampler = flashinfer_sampler_supported()
-    fused = FusedRows() if flashinfer_sampler else None
+        if not flashinfer_sampler:
+            raise SystemExit("FlashInfer's top-k/top-p sampler is not available here")
+    fused = FusedRows() if config["engine"].get("require_flashinfer_sampler") else None
     if fused:
         fused.install()
     frozen = not (args.n or args.pairs or args.settings or args.methods)
@@ -426,7 +452,7 @@ def main() -> None:
                     case_name = f"{pair}/{method}/{mode}/{name}"
                     if config["methods"][method]["spec"] is not None:
                         speculative.add(case_name)
-                    elif fused and mode == "unseeded" and family == "test":
+                    if must_draw_fused(config, method, mode):
                         fused_all.add(case_name)
                     cases.append(
                         Case(
@@ -467,6 +493,10 @@ def main() -> None:
         "torch": torch.__version__,
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
         "flashinfer_sampler": flashinfer_sampler,
+        "flashinfer": _version("flashinfer-python"),
+        "flashinfer_kernels": {
+            d: _version(d) for d in ("flashinfer-cubin", "flashinfer-jit-cache")
+        },
         "transformers": __import__("transformers").__version__,
         "engine_seeds": {f"{p}/{m}": v for (p, m), v in engine_seeds.items()},
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

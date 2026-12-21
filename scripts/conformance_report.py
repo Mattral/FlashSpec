@@ -124,7 +124,7 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
         f"**`{config['name']}` on {meta['cuda_device']}: {decision['verdict']}.** "
         f"vLLM {meta['vllm']}, torch {meta['torch']}, N = {meta['n']:,} per case, seed "
         f"{suite['plan']['seed']}. Tests: {count(tests, 'pass')} pass after Holm"
-        + (f" (smallest p {_sig(min(p_values))})" if p_values else "")
+        + (f" (smallest uncorrected p {_sig(min(p_values))})" if p_values else "")
         + f". Controls: {count(controls, 'pass')} pass. Must-fail controls: "
         f"{count(must_fail, 'fail')} fail"
         + (
@@ -136,53 +136,69 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
         f"match. [`{path.relative_to(ROOT)}`]({_link(path)}).",
     ]
     counters = report["spec_counters"]
-    if any("fused_rows" in v for v in counters.values()):
-        speculative = {k for k, v in counters.items() if "draft_tokens" in v}
-        plain = [counters[c["name"]] for c in tests if c["name"] not in speculative]
-        spec = [counters[c["name"]] for c in tests if c["name"] in speculative]
-        lines[0] += (
-            " Rows drawn by FlashInfer's fused sampler: plain tests "
-            f"{sum(v['fused_rows'] for v in plain):,} of {sum(v['tokens'] for v in plain):,} "
-            f"tokens; speculative tests {sum(v['fused_rows'] for v in spec):,} of "
-            f"{sum(v['tokens'] for v in spec):,}."
-        )
-    lines += [
-        "",
-        "| setting | tests | smallest p | largest test TV | delta |",
-        "|---|---|---|---|---|",
-    ]
+    has_fused = any("fused_rows" in v for v in counters.values())
+
+    def speculative(case: dict[str, Any]) -> bool:
+        return config["methods"][case["name"].split("/")[1]]["spec"] is not None
+
+    def fused(group: list[dict[str, Any]]) -> str:
+        if not group:
+            return "none"
+        rows = sum(counters[c["name"]]["fused_rows"] for c in group)
+        return f"{rows:,} of {sum(counters[c['name']]['tokens'] for c in group):,}"
+
+    header = "| setting | tests | smallest p | largest test TV | delta |"
+    rule = "|---|---|---|---|---|"
+    if has_fused:
+        header += " fused rows: plain tests | fused rows: speculative tests |"
+        rule += "---|---|"
+    lines += ["", header, rule]
     for setting, spec_delta in deltas.items():
         group = [c for c in tests if c["name"].rsplit("/", 1)[1] == setting]
         if not group:
             continue
         ps = [c["gof"]["p_value"] for c in group if c["gof"]["df"] > 0]
         delta = spec_delta["delta"]
-        lines.append(
+        row = (
             f"| {group[0]['settings_label']} | {count(group, 'pass')} pass | "
             + (_sig(min(ps)) if ps else "one bin")
             + f" | {_sig(max(c['gof']['tv_binned'] for c in group))} | "
             + (_sig(delta) if delta is not None else "impossible samples only")
             + " |"
         )
+        if has_fused:
+            row += (
+                f" {fused([c for c in group if not speculative(c)])} |"
+                f" {fused([c for c in group if speculative(c)])} |"
+            )
+        lines.append(row)
     return lines
 
 
 def render_vllm() -> str:
     """Return the vLLM block body: one entry per frozen run with a decision."""
-    reports = []
+    reports, incomplete = [], []
     for path in sorted(VLLM_RESULTS.glob("*/*/report.json")):
         report = json.loads(path.read_text(encoding="utf-8"))
-        if report["meta"].get("frozen") and "decision" in report:
+        if not report["meta"].get("frozen"):
+            continue
+        if "decision" in report:
             reports.append((report["meta"]["started_utc"], path, report))
-    if not reports:
+        else:
+            incomplete.append(path)
+    if not reports and not incomplete:
         return "\nNo frozen vLLM runs yet.\n"
     out: list[str] = [""]
     for _, path, report in sorted(reports, key=lambda item: item[0]):
         out += _vllm_run(report, path) + [""]
+    for path in incomplete:
+        name = path.relative_to(ROOT)
+        out += [f"Incomplete frozen run (no decision, so INVALID): [`{name}`]({_link(path)}).", ""]
     out.append(
         "Each row pools the test cases run under that setting, over every oracle pair and method; "
         "p-values are before the Holm correction. delta is the binned TV the test detects "
-        "with about 90% power at the strictest Holm step."
+        "with about 90% power at the strictest Holm step. Fused rows are the draws made by "
+        "FlashInfer's fused top-k/top-p sampler, out of all tokens drawn."
     )
     out.append("")
     return "\n".join(out)

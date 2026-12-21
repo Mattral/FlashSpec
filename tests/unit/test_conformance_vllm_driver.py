@@ -310,3 +310,32 @@ def test_fused_rows_counts_rows_through_the_wrapped_sampler(
     module.flashinfer_sample(torch.zeros(5, 16), None, None)  # type: ignore[attr-defined]
     module.flashinfer_sample(torch.zeros(2, 16), None, None)  # type: ignore[attr-defined]
     assert counter.rows == 7
+
+
+def test_fused_rule_covers_exactly_the_unseeded_plain_tests_when_required() -> None:
+    """Only unseeded plain test cases must be fused, and only if the config requires it."""
+    config = yaml.safe_load(CONFIG.with_name("conformance_vllm_1b.yaml").read_text())
+    chosen = {
+        (method, mode)
+        for method, spec in config["methods"].items()
+        for mode in spec["seed_modes"]
+        if drv.must_draw_fused(config, method, mode)
+    }
+    assert chosen == {("plain", "unseeded")}
+    main_config = yaml.safe_load(CONFIG.read_text())
+    assert not any(
+        drv.must_draw_fused(main_config, method, mode)
+        for method, spec in main_config["methods"].items()
+        for mode in spec["seed_modes"]
+    )
+
+
+def test_vllm_calls_flashinfer_sample_through_the_wrapped_module_name() -> None:
+    """The counter patches the name vLLM's GPU sampler looks up when it draws."""
+    sampler = pytest.importorskip("vllm.v1.worker.gpu.sample.sampler")
+    names: set[str] = set()
+    for value in vars(sampler.Sampler).values():
+        code = getattr(value, "__code__", None)
+        if code is not None:
+            names.update(code.co_names)
+    assert "flashinfer_sample" in names
