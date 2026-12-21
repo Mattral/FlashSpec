@@ -3,8 +3,15 @@
 A case draws ``n`` continuations from one sampler under one setting and
 compares them with the exact distribution. A suite runs many cases from
 one seed; its verdicts use Holm-Bonferroni at a family-wise alpha, with
-plain-sampling controls kept in their own family. If a control fails, the
-reference itself is in doubt and the suite reports ``"invalid"``.
+plain-sampling controls and must-fail controls each kept in their own family.
+If a plain-sampling control fails, the reference itself is in doubt; if a
+must-fail control (an engine setting known to change the distribution)
+passes, the test lacks the power it claims. Either way the suite reports
+``"invalid"``.
+
+A sampler may offer ``sample_many(prompt_ids, new_tokens, settings, n, seed)``
+returning ``n`` continuations from one call; ``run_case`` uses it when present,
+so engines that batch requests (vLLM) do not pay one call per sample.
 """
 
 from __future__ import annotations
@@ -40,6 +47,9 @@ class Case:
         Sampling settings for both the reference and the sampler.
     control : bool
         True for plain-sampling controls that validate the reference.
+    must_fail : bool
+        True for positive controls: engine settings known to change the
+        distribution. A must-fail case that passes makes the suite invalid.
     options : dict
         Engine options, recorded in the report.
     """
@@ -49,6 +59,11 @@ class Case:
     settings: SamplingSettings
     control: bool = False
     options: tuple[tuple[str, str], ...] = ()
+    must_fail: bool = False
+
+    def __post_init__(self) -> None:
+        if self.control and self.must_fail:
+            raise ValueError(f"case {self.name!r} cannot be both a control and must_fail")
 
 
 def run_case(
@@ -67,6 +82,7 @@ def run_case(
     record: dict[str, Any] = {
         "name": case.name,
         "control": case.control,
+        "must_fail": case.must_fail,
         "settings": asdict(case.settings),
         "settings_label": case.settings.label(),
         "options": dict(case.options),
@@ -77,12 +93,18 @@ def run_case(
     try:
         sampler = case.sampler()
         torch.manual_seed(seed)
-        samples = []
         start = time.perf_counter()
-        for i in range(n):
-            samples.append(sampler(prompt_ids, new_tokens, case.settings))
-            if progress and (i + 1) % max(1, n // 10) == 0:
-                progress(f"{case.name}: {i + 1}/{n}")
+        sample_many = getattr(sampler, "sample_many", None)
+        if sample_many is not None:
+            samples = list(sample_many(prompt_ids, new_tokens, case.settings, n, seed))
+            if len(samples) != n:
+                raise RuntimeError(f"{case.name}: sample_many returned {len(samples)} of {n}")
+        else:
+            samples = []
+            for i in range(n):
+                samples.append(sampler(prompt_ids, new_tokens, case.settings))
+                if progress and (i + 1) % max(1, n // 10) == 0:
+                    progress(f"{case.name}: {i + 1}/{n}")
         elapsed = time.perf_counter() - start
     except UnsupportedSettingError as exc:
         record.update(status="unsupported", reason=str(exc))
@@ -90,6 +112,7 @@ def run_case(
     gof = chi_square_gof(samples, exact, binning)
     record.update(
         status="ran",
+        batched=sample_many is not None,
         seconds=round(elapsed, 3),
         ms_per_sample=round(1000 * elapsed / n, 3),
         gof=asdict(gof),
@@ -156,19 +179,32 @@ def run_suite(
             run_case(case, target, prompt_ids, new_tokens, n, seed + index, progress)
         )
 
-    for control in (True, False):
-        ran = [r for r in report["cases"] if r["status"] == "ran" and r["control"] is control]
+    def family(r: dict[str, Any]) -> str:
+        return "control" if r["control"] else ("must_fail" if r["must_fail"] else "test")
+
+    for name in ("control", "must_fail", "test"):
+        ran = [r for r in report["cases"] if r["status"] == "ran" and family(r) == name]
         rejected = holm(
             [0.0 if r["gof"]["impossible_samples"] else r["gof"]["p_value"] for r in ran], alpha
         )
         for record, reject in zip(ran, rejected, strict=True):
             record["verdict"] = "fail" if reject else "pass"
-    controls_ok = all(
-        r.get("verdict") == "pass" for r in report["cases"] if r["control"] and r["status"] == "ran"
-    )
-    failures = [
-        r["name"] for r in report["cases"] if r.get("verdict") == "fail" and not r["control"]
+    ran = [r for r in report["cases"] if r["status"] == "ran"]
+    invalid = [
+        f"plain-sampling control failed: {r['name']}"
+        for r in ran
+        if family(r) == "control" and r["verdict"] == "fail"
     ]
-    report["verdict"] = "invalid" if not controls_ok else ("fail" if failures else "pass")
+    invalid += [
+        f"must-fail control passed: {r['name']}"
+        for r in ran
+        if family(r) == "must_fail" and r["verdict"] == "pass"
+    ]
+    failures = [r["name"] for r in ran if family(r) == "test" and r["verdict"] == "fail"]
+    report["verdict"] = "invalid" if invalid else ("fail" if failures else "pass")
+    report["invalid_reasons"] = invalid
+    report["must_fail_not_run"] = [
+        r["name"] for r in report["cases"] if r["must_fail"] and r["status"] != "ran"
+    ]
     report["failures"] = failures
     return report

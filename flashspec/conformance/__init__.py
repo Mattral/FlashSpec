@@ -17,17 +17,20 @@ from __future__ import annotations
 
 from flashspec.conformance.check import Case, run_case, run_suite
 from flashspec.conformance.engines import (
+    VLLM_SEED_STRIDE,
     Sampler,
     UnsupportedSettingError,
     flashspec_engine,
     transformers_assisted,
     transformers_plain,
+    vllm_engine,
 )
 from flashspec.conformance.oracle import OracleSpec, build_oracle_pair, save_oracle_pair
 from flashspec.conformance.reference import SamplingSettings, exact_continuations
 from flashspec.conformance.stats import GoodnessOfFit, chi_square_gof, holm, make_binning
 
 __all__ = [
+    "VLLM_SEED_STRIDE",
     "Case",
     "GoodnessOfFit",
     "OracleSpec",
@@ -45,4 +48,5 @@ __all__ = [
     "save_oracle_pair",
     "transformers_assisted",
     "transformers_plain",
+    "vllm_engine",
 ]

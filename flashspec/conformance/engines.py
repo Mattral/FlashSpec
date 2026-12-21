@@ -23,9 +23,11 @@ __all__ = [
     "ASSISTANT_OPTIONS",
     "Sampler",
     "UnsupportedSettingError",
+    "VLLM_SEED_STRIDE",
     "flashspec_engine",
     "transformers_assisted",
     "transformers_plain",
+    "vllm_engine",
 ]
 
 Sampler = Callable[[torch.Tensor, int, SamplingSettings], tuple[int, ...]]
@@ -181,3 +183,93 @@ def flashspec_engine(
         return tuple(int(t) for t in tokens)
 
     return sample
+
+
+#: Width of each case's block of vLLM request seeds. A case run with seed ``s``
+#: uses request seeds ``s * VLLM_SEED_STRIDE + i`` for ``i < n``, so cases with
+#: distinct seeds never share a request seed as long as ``n < VLLM_SEED_STRIDE``.
+VLLM_SEED_STRIDE = 1 << 24
+
+
+@dataclass
+class _VllmSampler:
+    llm: Any
+    seeded: bool = True
+
+    def _params(self, settings: SamplingSettings, new_tokens: int, seed: int | None) -> Any:  # noqa: ANN401
+        from vllm import SamplingParams
+
+        if settings.temperature <= 0:
+            raise UnsupportedSettingError(
+                "temperature 0 is greedy decoding: compare it token by token, not with chi-square"
+            )
+        return SamplingParams(
+            n=1,
+            temperature=settings.temperature,
+            top_k=settings.top_k if settings.top_k is not None else 0,
+            top_p=settings.top_p if settings.top_p is not None else 1.0,
+            min_p=settings.min_p if settings.min_p is not None else 0.0,
+            repetition_penalty=(
+                settings.repetition_penalty if settings.repetition_penalty is not None else 1.0
+            ),
+            max_tokens=new_tokens,
+            seed=seed,
+            detokenize=False,
+        )
+
+    def sample_many(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        n: int,
+        seed: int,
+    ) -> list[tuple[int, ...]]:
+        """Draw ``n`` continuations in one ``generate`` call.
+
+        Seeded mode gives request ``i`` the seed ``seed * VLLM_SEED_STRIDE + i``.
+        vLLM derives every random draw from the request seed and the position,
+        so distinct seeds give independent draws regardless of batching.
+        Unseeded mode leaves ``seed=None``, the default user path, where vLLM
+        draws a fresh random seed per request.
+        """
+        from vllm.inputs import TokensPrompt
+
+        if not 0 < n < VLLM_SEED_STRIDE:
+            raise ValueError(f"n must be in (0, {VLLM_SEED_STRIDE}), got {n}")
+        if self.seeded and seed < 0:
+            raise ValueError(f"seed must be non-negative, got {seed}")
+        seeds = [seed * VLLM_SEED_STRIDE + i if self.seeded else None for i in range(n)]
+        if self.seeded and len(set(seeds)) != n:  # independence is asserted, not assumed
+            raise AssertionError("request seeds are not distinct")
+        params = [self._params(settings, new_tokens, s) for s in seeds]
+        prompt = TokensPrompt(prompt_token_ids=[int(t) for t in prompt_ids.reshape(-1).tolist()])
+        outputs = self.llm.generate([prompt] * n, params, use_tqdm=False)
+        return [tuple(int(t) for t in out.outputs[0].token_ids) for out in outputs]
+
+    def __call__(
+        self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
+    ) -> tuple[int, ...]:
+        seed = int(torch.randint(0, 1 << 30, ()).item())
+        return self.sample_many(prompt_ids, new_tokens, settings, 1, seed)[0]
+
+
+def vllm_engine(llm: Any, *, seeded: bool = True) -> Sampler:  # noqa: ANN401
+    """Sample from a ready ``vllm.LLM``, plain or with a ``speculative_config``.
+
+    The caller builds the ``LLM`` (model paths, ``speculative_config``,
+    ``skip_tokenizer_init=True`` for token-id prompts), so this adapter only
+    maps the kit's settings to ``SamplingParams``. vLLM is imported lazily and
+    is not a dependency of FlashSpec. ``run_case`` uses :meth:`sample_many` to
+    draw a whole case in one call.
+
+    Parameters
+    ----------
+    llm : vllm.LLM
+        The engine under test.
+    seeded : bool
+        Give each request its own seed (reproducible). ``False`` leaves seeds
+        unset, which is how most users call vLLM; on GPU it also keeps vLLM's
+        default fused sampler, which seeded requests turn off.
+    """
+    return _VllmSampler(llm, seeded)
