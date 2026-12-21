@@ -112,6 +112,56 @@ it ran with.
 TV is the total variation distance between observed and exact bin frequencies; the noise floor is its 99th percentile under exact sampling at the same N.
 <!-- END GENERATED: conformance -->
 
+### vLLM
+
+These runs check vLLM's speculative decoding with a draft model: greedy and
+probabilistic drafts, each with standard and block verification, against plain
+sampling from the same target. Each run was written as a config in
+`benchmarks/configs/` and committed before it ran; FLy verification, which is
+lossy by design, is the must-fail control. `conformance_vllm_1a` re-ran the
+setting with the smallest p-values of the first run with fresh seeds and more
+samples. `conformance_vllm_1b` adds FlashInfer's fused top-k/top-p sampler,
+which the first image did not have, and counts the rows it draws.
+
+<!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->
+**`conformance_vllm_1` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 1. Tests: 56 of 56 pass after Holm (smallest p 0.0244). Controls: 28 of 28 pass. Must-fail controls: 24 of 24 fail (smallest TV 0.0411). Greedy checks: 10 of 10 match. [`benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json).
+
+| setting | tests | smallest p | largest test TV | delta |
+|---|---|---|---|---|
+| T=1 | 8 of 8 pass | 0.278 | 0.0149 | 0.0226 |
+| T=0.7 | 8 of 8 pass | 0.2 | 0.00856 | 0.0191 |
+| T=1, top_k=4 | 8 of 8 pass | 0.293 | 0.0128 | 0.0209 |
+| T=1, top_p=0.8 | 8 of 8 pass | 0.282 | 0.00623 | 0.0143 |
+| T=1, min_p=0.1 | 8 of 8 pass | 0.229 | 0.00718 | 0.0152 |
+| T=1, repetition_penalty=1.3 | 8 of 8 pass | 0.0244 | 0.0154 | 0.0238 |
+| T=1, top_p=0.01 | 8 of 8 pass | one bin | 0 | impossible samples only |
+
+**`conformance_vllm_1a` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 200,000 per case, seed 1000. Tests: 4 of 4 pass after Holm (smallest p 0.0625). Controls: 1 of 1 pass. Must-fail controls: 1 of 1 fail (smallest TV 0.156). Greedy checks: 5 of 5 match. [`benchmarks/results/conformance_vllm/a10g-1a/20261221T152054Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-1a/20261221T152054Z/report.json).
+
+| setting | tests | smallest p | largest test TV | delta |
+|---|---|---|---|---|
+| T=1, repetition_penalty=1.3 | 4 of 4 pass | 0.0625 | 0.00938 | 0.0124 |
+
+**`conformance_vllm_1b` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 2000. Tests: 30 of 30 pass after Holm (smallest p 0.0394). Controls: 6 of 6 pass. Must-fail controls: 4 of 4 fail (smallest TV 0.043). Greedy checks: 12 of 12 match. [`benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json). Rows drawn by FlashInfer's fused sampler: plain tests 1,200,000 of 1,200,000 tokens; speculative tests 207,321 of 4,800,000.
+
+| setting | tests | smallest p | largest test TV | delta |
+|---|---|---|---|---|
+| T=1, top_k=4 | 10 of 10 pass | 0.0394 | 0.0123 | 0.0204 |
+| T=1, top_p=0.8 | 10 of 10 pass | 0.131 | 0.00625 | 0.0139 |
+| T=1, top_p=0.01 | 10 of 10 pass | one bin | 0 | impossible samples only |
+
+Each row pools the test cases run under that setting, over every oracle pair and method; p-values are before the Holm correction. delta is the binned TV the test detects with about 90% power at the strictest Holm step.
+<!-- END GENERATED: conformance-vllm -->
+
+A pass here means no deviation larger than each setting's delta was detected.
+These runs do not cover: deviations smaller than delta, or probability mass
+inside the pooled bin; settings combined with each other; CUDA graphs and
+`torch.compile` (the engines ran with `enforce_eager`); other dtypes than
+float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
+prompts and longer drafts, since the oracle has a small vocabulary and the
+runs use one prompt and a short horizon; FlashInfer's fused sampler inside
+speculative engines beyond the share each report records.
+
 ## Testing another engine
 
 `python -m flashspec.conformance export-oracle DIR` saves the target and draft
