@@ -46,8 +46,10 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   different torch thread counts, because the noise scale came from a
   multi-threaded mean whose rounding depends on how the work is split. The
   scale is now an exactly rounded sum (`math.fsum`), so the same spec gives
-  the same draft on any machine. Drafts built with the same spec before this
-  change differ slightly from the new ones.
+  the same draft at any thread count. Weights still depend on torch's CPU
+  dispatch level (AVX2, AVX-512 or generic), which `ATEN_CPU_CAPABILITY`
+  fixes. Drafts built with the same spec before this change differ slightly
+  from the new ones.
 - Advisor: charges verify forwards correctly with the next `transformers`
   release, which would otherwise be charged from the wrong table after a
   full draft. Its assisted decoding sets the target's recorded recurrent

@@ -16,6 +16,7 @@ Results land in ``benchmarks/results/conformance_vllm/<label>/<stamp>/``; the ru
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -56,6 +57,8 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
             "plain,prob-standard,prob-block,synthetic",
         ],
     ),
+    # Every case at n=2000: all settings through every engine before the main run.
+    "a10g-pilot-full": ("A10G", 1800, ["--n", "2000"]),
     # 108 cases at about 23 s each plus 14 engine builds: about 50 min on the A10G smoke.
     "a10g-main": ("A10G", 2 * 3600, []),
     "a100-main": ("A100-40GB", 2 * 3600, []),
@@ -91,8 +94,24 @@ def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
         ).stdout.strip(),
     }
     (out / "env.json").write_text(json.dumps(env_record, indent=1))
+    # The driver works on local disk: vLLM keeps the oracle weights open for the whole run,
+    # and a volume commit reloads the volume, which fails while files on it are open. Only
+    # closed copies of the report and the log go to the volume.
+    work = Path("/tmp/conformance")
+    work.mkdir(parents=True, exist_ok=True)
+    log_path = work / "run.log"
+
+    def publish() -> None:
+        for name, src in (("report.json", work / "report.json"), ("run.log", log_path)):
+            if src.exists():
+                shutil.copyfile(src, out / name)
+        try:
+            volume.commit()
+        except Exception as exc:  # a failed commit must never end the run
+            print(f"volume commit failed: {exc!r}", flush=True)
+
     start = time.time()
-    with open(out / "run.log", "w") as log:
+    with open(log_path, "w") as log:
         proc = subprocess.Popen(
             [
                 "python",
@@ -101,24 +120,30 @@ def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
                 "--config",
                 CONFIG,
                 "--out",
-                str(out),
+                str(work),
                 *extra,
             ],
             cwd="/root/repo",
             stdout=log,
             stderr=subprocess.STDOUT,
-            # The driver touches CUDA before vLLM starts its engine core; forked workers
-            # then fail with "CUDA error: initialization error", so vLLM must spawn them.
-            env={**os.environ, "VLLM_WORKER_MULTIPROC_METHOD": "spawn"},
+            env={
+                **os.environ,
+                # The driver touches CUDA before vLLM starts its engine core; forked workers
+                # then fail with "CUDA error: initialization error", so vLLM must spawn them.
+                "VLLM_WORKER_MULTIPROC_METHOD": "spawn",
+                # torch's float32 normal sampling differs between CPU dispatch levels, so the
+                # pinned oracle hashes hold under AVX2 dispatch (the level they were made at).
+                "ATEN_CPU_CAPABILITY": "avx2",
+            },
         )
-        while True:  # commit every 5 minutes so a killed container keeps its partial report
+        while True:  # publish every 5 minutes so a killed container keeps its partial report
             try:
                 proc.wait(timeout=300)
                 break
             except subprocess.TimeoutExpired:
                 log.flush()
-                volume.commit()
-    log_lines = (out / "run.log").read_text(errors="replace").splitlines()
+                publish()
+    log_lines = log_path.read_text(errors="replace").splitlines()
     summary = {
         # Which top-k/top-p sampler vLLM chose (the FlashInfer path is a stated blind spot).
         "flashinfer_lines": sorted({x.split("] ", 1)[-1] for x in log_lines if "FlashInfer" in x})[
@@ -129,7 +154,7 @@ def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
         "env": env_record,
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
-    volume.commit()
+    publish()
     return summary
 
 

@@ -210,6 +210,10 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
     }
 
 
+@pytest.mark.skipif(
+    __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
 def test_config_hashes_match_the_oracles_built_here() -> None:
     """The pinned oracle hashes in the frozen config describe the weights this code builds."""
     from flashspec.conformance import OracleSpec, build_oracle_pair
@@ -239,4 +243,5 @@ def test_config_case_counts_and_seed_modes() -> None:
         pairs * settings * len(m["seed_modes"]) for m in methods.values() if m["family"] == "test"
     )
     assert tests == 56  # the power analysis in the config is for alpha 0.01/56
+    assert config["expected_cases"] == {"control": 28, "test": 56, "must_fail": 24}
     assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])

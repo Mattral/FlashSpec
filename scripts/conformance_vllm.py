@@ -305,8 +305,11 @@ def main() -> None:
         target, draft = build_oracle_pair(spec)
         pinned = oracle["pairs"][pair]["sha256"]
         got = {"target": weights_sha256(target), "draft": weights_sha256(draft)}
-        if got != pinned:  # a different torch/transformers init would change the oracle
-            raise SystemExit(f"oracle {pair} weights differ from the config: {got}")
+        if got != pinned:  # a different torch init or CPU dispatch level changes the oracle
+            raise SystemExit(
+                f"oracle {pair} weights differ from the config: {got} "
+                f"(CPU dispatch {torch.backends.cpu.get_cpu_capability()}; the hashes need AVX2)"
+            )
         pair_dir = args.out / "oracles" / pair
         target.save_pretrained(pair_dir / "target")
         draft.save_pretrained(pair_dir / "draft")
@@ -379,6 +382,21 @@ def main() -> None:
                         )
                     )
 
+    if frozen:  # the counts the config states, not the list this script built
+        built_counts = {
+            family: sum(
+                (c.control and family == "control")
+                or (c.must_fail and family == "must_fail")
+                or (not c.control and not c.must_fail and family == "test")
+                for c in cases
+            )
+            for family in ("control", "test", "must_fail")
+        }
+        if built_counts != config["expected_cases"]:
+            raise SystemExit(
+                f"cases {built_counts} differ from the config {config['expected_cases']}"
+            )
+
     meta = {
         "config": str(args.config),
         "config_text": args.config.read_text(),
@@ -387,6 +405,7 @@ def main() -> None:
         "vllm": vllm.__version__,
         "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch": torch.__version__,
+        "cpu_capability": torch.backends.cpu.get_cpu_capability(),
         "transformers": __import__("transformers").__version__,
         "engine_seeds": {f"{p}/{m}": v for (p, m), v in engine_seeds.items()},
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

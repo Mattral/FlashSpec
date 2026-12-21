@@ -105,7 +105,9 @@ def build_oracle_pair(spec: OracleSpec | None = None) -> tuple[LlamaForCausalLM,
     tuple[LlamaForCausalLM, LlamaForCausalLM]
         The target and the draft, in eval mode. The same ``spec`` gives
         bit-identical weights at any thread count, given the same torch and
-        transformers initialisation.
+        transformers versions and the same CPU dispatch level (torch's
+        float32 normal sampling differs between AVX2, AVX-512 and the
+        generic path; ``ATEN_CPU_CAPABILITY`` selects one).
     """
     spec = spec or OracleSpec()
     torch.manual_seed(spec.seed)

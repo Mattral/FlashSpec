@@ -14,13 +14,16 @@ engine:
   max_model_len: 128
   max_logprobs: 0          # the GPU warm-up requests top-max_logprobs prompt logprobs; vocab is 16
   num_speculative_tokens: 2
-  gpu: A10G                # Ampere; T4 runs are pilots only
+  gpu: A10G                # Ampere: the main run. An A100-40GB run, if any, is a replication on a second GPU. T4 runs are pilots only.
 
 oracle:                    # flashspec.conformance.OracleSpec; target weights are the same for both pairs
   hidden_size: 256         # head_dim 64 (vLLM rejects head_dim 8 on CPU)
   intermediate_size: 512
   seed: 0
-  pairs:                   # sha256: flashspec.conformance weights hash (scripts/conformance_vllm.py weights_sha256); the driver refuses other weights
+  # sha256: weights hash (scripts/conformance_vllm.py weights_sha256); the driver refuses other
+  # weights. torch's float32 normal sampling differs between CPU dispatch levels, so these hashes
+  # hold under AVX2 dispatch (ATEN_CPU_CAPABILITY=avx2, set by the Modal app); the report records it.
+  pairs:
     wide:                  # mostly rejected drafts: the reject-and-resample path
       draft_noise: 0.5
       sha256:
@@ -47,7 +50,9 @@ settings:                  # each tested alone; combined settings are out of sco
 # seed_modes: "seeded" gives every request its own seed; "unseeded" lets vLLM draw request seeds
 # from numpy (reseeded per engine with the engine seed). Unseeded runs for plain only: the
 # speculative engines' rejection sampler uses the request seed but never the seeded/unseeded
-# flag, so their unseeded cases would run the same code with other seed values.
+# flag. Their first token comes from the plain sampler, which takes FlashInfer's fused path
+# only for unseeded requests and only where FlashInfer is enabled; this install reports it
+# disabled (checked in the run log), so unseeded speculative cases would run the same code.
 methods:
   plain: {spec: null, family: control, seed_modes: [seeded, unseeded]}
   greedy-standard:
@@ -78,6 +83,7 @@ methods:
 must_fail_excludes: [topp0.01]   # one bin: chi-square cannot reject there by construction
 
 # Cases: controls 2 pairs x 7 settings x 2 modes = 28; tests 2 x 4 x 7 = 56; must-fail 2 x 2 x 6 = 24.
+expected_cases: {control: 28, test: 56, must_fail: 24}   # a frozen run refuses any other count
 # Engine seed of (pair, method) = 1000 * statistics.seed + its index in pairs x methods order.
 
 statistics:
@@ -92,7 +98,7 @@ statistics:
     at alpha divided by the number of tests that ran.
   impossible_sample: Any sample with exact probability 0 fails its case outright.
   power: >-
-    At least 90% power against any deviation whose binned TV is at least delta, at the
+    About 90% power (noncentral chi-square approximation) against any deviation whose binned TV is at least delta, at the
     strictest Holm step (alpha 0.01/56). Cohen's w is at least 2 x binned TV, so
     delta = sqrt(lambda90 / n) / 2 with lambda90 simulated for each df using the kit's
     chi_square_sf. True TV is at most delta plus the pooled bin's probability.
@@ -124,7 +130,8 @@ speculation_check: >-
 
 decision_rule:
   INVALID: >-
-    Any control fails (chi-square or greedy check); any must-fail control passes; no test
+    The report has no decision block (the run stopped early or the driver refused to
+    continue); any control fails (chi-square or greedy check); any must-fail control passes; no test
     ran; must-fail controls were declared and none ran; any planned case is missing or did
     not run (status other than "ran"); a speculative case proposed no draft tokens; the
     adapter's seed-distinctness assertion fails.
