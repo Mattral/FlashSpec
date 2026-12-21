@@ -277,7 +277,9 @@ class _VllmSampler:
     def __call__(
         self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
     ) -> tuple[int, ...]:
-        # One seed block per call, so repeated single calls never repeat a seed.
+        # One seed block per call, so repeated single calls on this sampler never
+        # repeat a seed. A new sampler starts again at block 1: for distinct seeds
+        # across cases, reuse one sampler or let run_case use sample_many.
         self._calls += 1
         return self.sample_many(prompt_ids, new_tokens, settings, 1, self._calls)[0]
 

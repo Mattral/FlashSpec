@@ -105,7 +105,8 @@ def run_case(
         if sample_many is not None:
             if progress:
                 progress(f"{case.name}: drawing {n} in one batch")
-            samples = list(sample_many(prompt_ids, new_tokens, case.settings, n, seed))
+            batch = sample_many(prompt_ids, new_tokens, case.settings, n, seed)
+            samples = [tuple(s) for s in batch]  # lists from other samplers must be hashable
             if len(samples) != n:
                 raise RuntimeError(f"{case.name}: sample_many returned {len(samples)} of {n}")
         else:
@@ -168,7 +169,7 @@ def run_suite(
         versions, one record per case and the suite verdict.
     """
     report: dict[str, Any] = {
-        "schema": 1,
+        "schema": 2,  # 2: must-fail controls, invalid verdict, per-bin counts
         "suite": name,
         "date": dt.date.today().isoformat(),
         "plan": {

@@ -230,7 +230,14 @@ def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
         )
         target, draft = build_oracle_pair(spec)
         got = {"target": drv.weights_sha256(target), "draft": drv.weights_sha256(draft)}
-        assert got == pair["sha256"], name
+        import torch
+        import transformers
+
+        assert got == pair["sha256"], (
+            f"{name}: oracle weights changed (torch {torch.__version__}, transformers "
+            f"{transformers.__version__}); the pinned hashes were made with torch 2.14/2.15 "
+            "and transformers 5.25.1/5.26.0 under AVX2 dispatch"
+        )
 
 
 def test_config_case_counts_and_seed_modes() -> None:

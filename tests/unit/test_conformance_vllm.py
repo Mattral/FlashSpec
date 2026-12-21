@@ -209,6 +209,25 @@ class _ShortBatch:
         return [(1, 2)]
 
 
+class _Constant:
+    """Return n copies of one continuation (for tests that fake the statistic)."""
+
+    def sample_many(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        n: int,
+        seed: int,
+    ) -> list[tuple[int, ...]]:
+        return [(0,) * new_tokens] * n
+
+    def __call__(
+        self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
+    ) -> tuple[int, ...]:
+        return (0,) * new_tokens
+
+
 class _Refuses:
     def __call__(self, *args: Any) -> tuple[int, ...]:  # noqa: ANN401
         raise UnsupportedSettingError("this engine cannot run the setting")
@@ -272,11 +291,41 @@ def test_suite_lists_must_fail_controls_that_did_not_run(fake_vllm: None, pair: 
     ]
 
 
-def test_must_fail_controls_face_the_strictest_test_threshold(fake_vllm: None, pair: Pair) -> None:
-    """The must-fail bar is alpha over the number of tests that ran."""
-    target, draft = pair
-    report = _suite(_FakeLLM(target), _FakeLLM(draft), target)
-    assert report["must_fail_alpha"] == 0.01
+@pytest.mark.parametrize(("must_fail_p", "valid"), [(0.004, True), (0.007, False)])
+def test_must_fail_controls_face_the_strictest_test_threshold(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch, must_fail_p: float, valid: bool
+) -> None:
+    """With two tests the bar is 0.01 / 2: p = 0.007 would pass at alpha but fails the bar."""
+    import flashspec.conformance.check as check_mod
+    from flashspec.conformance.stats import GoodnessOfFit
+
+    target, _ = pair
+    p_by_name = {"control": 0.5, "test-1": 0.5, "test-2": 0.5, "must-fail": must_fail_p}
+    order = iter(p_by_name.values())
+
+    def fake_gof(*_: object) -> GoodnessOfFit:
+        return GoodnessOfFit(
+            n=10,
+            bins=2,
+            statistic=1.0,
+            df=1,
+            p_value=next(order),
+            tv_binned=0.0,
+            tv_null_q99=0.1,
+            impossible_samples=0,
+        )
+
+    monkeypatch.setattr(check_mod, "chi_square_gof", fake_gof)
+    plain = _Constant
+    cases = [
+        Case("control", plain, SamplingSettings(), control=True),
+        Case("test-1", plain, SamplingSettings()),
+        Case("test-2", plain, SamplingSettings()),
+        Case("must-fail", plain, SamplingSettings(), must_fail=True),
+    ]
+    report = run_suite("fake", cases, target, PROMPT, new_tokens=1, n=10, seed=0)
+    assert report["must_fail_alpha"] == 0.005
+    assert (report["verdict"] != "invalid") is valid
 
 
 @pytest.mark.parametrize(

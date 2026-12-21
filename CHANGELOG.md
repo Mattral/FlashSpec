@@ -14,8 +14,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - Conformance kit: `vllm_engine(llm, seeded=True)`, an adapter that samples
   from a ready `vllm.LLM` (plain or with a `speculative_config`) with
   token-id prompts. vLLM is imported only when the adapter is used. Each
-  request gets its own seed from a block per case, so cases never share a
-  seed; `seeded=False` leaves seeds unset, as most users call vLLM.
+  request gets its own seed from a block per case, so cases drawn with
+  `sample_many` never share a seed; `seeded=False` leaves seeds unset, as
+  most users call vLLM.
   `eos_token_id` is passed as `stop_token_ids`, and outputs of an unexpected
   length raise an error instead of being scored. Settings vLLM cannot sample
   as the reference defines them are reported as unsupported: temperature 0
@@ -28,21 +29,28 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   setting known to change the distribution. A must-fail control must be
   rejected at the strictest threshold any test faces (alpha over the number
   of tests); one that passes makes the suite `invalid`, because the test then
-  lacks the power it claims. A suite is also `invalid` when no test case ran,
-  or when must-fail controls were declared and none ran. Reports list the
-  reasons (`invalid_reasons`) and any must-fail control that did not run.
+  lacks the power it claims. A suite that declares must-fail controls and
+  runs none of them is `invalid`. Reports list the reasons
+  (`invalid_reasons`) and any must-fail control that did not run.
 - Conformance kit: `run_suite` computes each reference distribution once per
   setting and passes it to `run_case` (which also accepts `exact=`), and
   takes a `checkpoint` callback that receives the partial report after every
   case.
 - Conformance kit: each goodness-of-fit result keeps its per-bin observed
   counts and bin probabilities (`observed`, `bin_probs`), so a stored report
-  can be re-scored or pooled without the samples.
+  can be re-scored or pooled without the samples. Impossible samples are
+  counted in `impossible_samples`, not in `observed`.
 - `benchmarks/configs/conformance_vllm_1.yaml`, `scripts/conformance_vllm.py`
   and `gpu_runs/modal_conformance_vllm.py`: a pre-registered check of vLLM
   speculative decoding with a draft model against the exact reference, with
   must-fail controls, a greedy check per engine, and vLLM's
   speculative-decoding counters recorded per case.
+
+### Changed
+- Conformance kit: a suite in which no test case ran (only controls, or every
+  test unsupported) is now `invalid` instead of `pass`, so
+  `python -m flashspec.conformance run` exits 1 for it. Such a suite checked
+  nothing. Reports carry `"schema": 2`.
 
 ### Fixed
 - Conformance kit: `build_oracle_pair` gave a different draft model at
