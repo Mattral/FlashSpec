@@ -1,0 +1,95 @@
+# Pre-registered follow-up to conformance_vllm_1 (main run 2026-12-21, NO_DEVIATION_DETECTED).
+# Written after that run and before this one; never edited after this run.
+#
+# Why: in the main run the four smallest test p-values all came from the close pair with
+# repetition penalty 1.3 (0.024, 0.049, 0.144, 0.165), and block verification's second-position
+# acceptance there differed from standard verification's more than in any other setting.
+# Under the main run's rule this is not a finding (it was noticed after the run). This run tests
+# that group alone, at a fresh seed base and four times the sample size.
+#
+# Same oracle, engine, prompt and horizon as conformance_vllm_1; only the case set, n, the seed
+# base and the family size differ. Driver: scripts/conformance_vllm.py --config <this file>.
+
+name: conformance_vllm_1a
+engine:
+  vllm: "0.35.0"
+  dtype: float32
+  enforce_eager: true
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 2
+  gpu: A10G
+
+oracle:
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: default
+new_tokens: 4
+
+settings:
+  rep1.3: {repetition_penalty: 1.3}
+
+methods:
+  plain: {spec: null, family: control, seed_modes: [seeded]}
+  greedy-standard:
+    spec: {draft_sample_method: greedy, rejection_sample_method: standard}
+    family: test
+    seed_modes: [seeded]
+  greedy-block:
+    spec: {draft_sample_method: greedy, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+  prob-standard:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
+    family: test
+    seed_modes: [seeded]
+  prob-block:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+  fly:
+    spec: {rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}
+    family: must_fail
+    seed_modes: [seeded]
+
+must_fail_excludes: []
+expected_cases: {control: 1, test: 4, must_fail: 1}
+
+statistics:
+  n_per_case: 200000
+  # Case i uses seed 1000 + i, so request seeds (1000 + i) * 2**24 + j never repeat the main
+  # run's (case seeds 1 to 108). Engine seeds are 1000 * 1000 + index.
+  seed: 1000
+  alpha_familywise: 0.01
+  test: Same as conformance_vllm_1 (one-sample Pearson chi-square, bins fixed from the exact pmf and n).
+  correction: Holm-Bonferroni within the test family (4 tests); the must-fail control is judged at 0.01 / 4.
+  power: >-
+    About 90% power against any deviation with binned TV of at least 0.0124 at n=200000
+    (355 bins, df 354, lambda90 123.0 at alpha 0.01/4, simulated with the kit's chi_square_sf).
+    True TV is at most 0.0124 plus the pooled bin's probability (0.006).
+  delta_per_setting:
+    rep1.3: {bins: 355, delta: 0.0124, pooled: 0.00598}
+
+greedy_check:
+  near_tie_gap: 1.0e-4
+  controls: As in conformance_vllm_1.
+
+decision_rule:
+  INVALID: As in conformance_vllm_1 (control fails, must-fail control passes, any planned case missing or not run, a speculative case without draft tokens, a report without a decision).
+  FINDING: >-
+    Any of the four tests rejected after Holm, or a greedy-check mismatch at a gap of at least
+    1e-4. A finding here is then handled as conformance_vllm_1 states (reduce, find the cause in
+    vLLM's code, rule out an adapter or reference mismatch, second GPU) before anything is public.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise. The main run's low close/rep1.3 p-values are then reported as consistent with
+    chance at this power, with the same blind spots as conformance_vllm_1.
+  not_used: >-
+    The main run's close/rep1.3 data are not pooled with this run's: the main run's verdict
+    stands on its own rule, and this run is judged only on its own samples.

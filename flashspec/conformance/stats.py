@@ -101,6 +101,8 @@ class GoodnessOfFit:
     tv_null_q99: float
     impossible_samples: int
     impossible_examples: list[list[int]] = field(default_factory=list)
+    observed: list[int] = field(default_factory=list)
+    bin_probs: list[float] = field(default_factory=list)
 
     @property
     def passed_alone(self) -> bool:
@@ -162,6 +164,9 @@ def chi_square_gof(
         tv_null_q99=tv_null,
         impossible_samples=len(impossible),
         impossible_examples=[list(s) for s in impossible[:5]],
+        # Kept so a report can be re-scored (or pooled across runs) without the samples.
+        observed=counts,
+        bin_probs=list(binning.probs),
     )
 
 

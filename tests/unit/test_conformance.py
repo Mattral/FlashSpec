@@ -251,3 +251,16 @@ def test_docs_results_block_is_generated_from_stored_reports() -> None:
     block = text[text.index(BEGIN) + len(BEGIN) : text.index(END)]
     assert block == render(), "run: python scripts/conformance_report.py"
     assert "No stored reports yet." not in block
+
+
+def test_gof_keeps_counts_and_bin_probabilities_to_rescore_the_statistic() -> None:
+    """A stored result can be re-scored from its own fields."""
+    exact = {(0,): 0.5, (1,): 0.3, (2,): 0.2}
+    samples = [(0,)] * 52 + [(1,)] * 27 + [(2,)] * 21
+    binning = make_binning(exact, len(samples))
+    gof = chi_square_gof(samples, exact, binning)
+    assert sum(gof.observed) == gof.n == 100
+    rescored = sum(
+        (c - p * gof.n) ** 2 / (p * gof.n) for c, p in zip(gof.observed, gof.bin_probs, strict=True)
+    )
+    assert rescored == pytest.approx(gof.statistic)

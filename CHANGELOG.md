@@ -35,6 +35,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   setting and passes it to `run_case` (which also accepts `exact=`), and
   takes a `checkpoint` callback that receives the partial report after every
   case.
+- Conformance kit: each goodness-of-fit result keeps its per-bin observed
+  counts and bin probabilities (`observed`, `bin_probs`), so a stored report
+  can be re-scored or pooled without the samples.
 - `benchmarks/configs/conformance_vllm_1.yaml`, `scripts/conformance_vllm.py`
   and `gpu_runs/modal_conformance_vllm.py`: a pre-registered check of vLLM
   speculative decoding with a draft model against the exact reference, with

@@ -26,6 +26,8 @@ import modal
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = "benchmarks/configs/conformance_vllm_1.yaml"
+# Labels that read another pre-registered config (default: CONFIG).
+CONFIGS: dict[str, str] = {"a10g-1a": "benchmarks/configs/conformance_vllm_1a.yaml"}
 VOLUME_NAME = "flashspec-conformance-vllm"
 VOLUME_PATH = Path("/results")
 
@@ -61,6 +63,8 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
     "a10g-pilot-full": ("A10G", 1800, ["--n", "2000"]),
     # 108 cases at about 23 s each plus 14 engine builds: about 50 min on the A10G smoke.
     "a10g-main": ("A10G", 2 * 3600, []),
+    # Follow-up (conformance_vllm_1a): 6 cases at n=200000, about 10 minutes.
+    "a10g-1a": ("A10G", 3600, []),
     "a100-main": ("A100-40GB", 2 * 3600, []),
 }
 
@@ -71,7 +75,7 @@ image = (
     .add_local_file(
         str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
     )
-    .add_local_file(str(ROOT / CONFIG), f"/root/repo/{CONFIG}")
+    .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
 )
 app = modal.App("flashspec-conformance-vllm", image=image)
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
@@ -80,7 +84,7 @@ volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 @app.function(
     cpu=4.0, memory=16384, retries=0, volumes={str(VOLUME_PATH): volume}, timeout=4 * 3600
 )
-def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
+def check(label: str, stamp: str, extra: list[str], config: str = CONFIG) -> dict[str, Any]:
     """Run the driver, keep its report and log on the volume, return a summary."""
     import os
 
@@ -118,7 +122,7 @@ def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
                 "-u",
                 "scripts/conformance_vllm.py",
                 "--config",
-                CONFIG,
+                config,
                 "--out",
                 str(work),
                 *extra,
@@ -185,7 +189,16 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
         print(f"delete the volume once every run is collected: modal volume delete {VOLUME_NAME}")
         return
     gpu, timeout, extra = RUNS[label]
-    dirty = _git("status", "--porcelain", "--", "flashspec", "scripts", CONFIG)
+    config = CONFIGS.get(label, CONFIG)
+    dirty = _git(
+        "status",
+        "--porcelain",
+        "--",
+        "flashspec",
+        "scripts",
+        "gpu_runs/modal_conformance_vllm.py",
+        config,
+    )
     if dirty:
         raise SystemExit(f"commit these first, the run records the commit:\n{dirty}")
     commit = _git("rev-parse", "HEAD")
@@ -196,14 +209,14 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
         "app_id": app.app_id,
         "gpu_requested": gpu,
         "commit": commit,
-        "config": CONFIG,
+        "config": config,
         "extra_args": extra,
         "status": "started",
     }
     path = ROOT / "gpu_runs" / "runs" / f"{stamp}_conformance-vllm-{label}.json"
     path.write_text(json.dumps(record, indent=1) + "\n")
     try:
-        call = check.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra)
+        call = check.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra, config)
         record["function_call_id"] = call.object_id
         path.write_text(json.dumps(record, indent=1) + "\n")
         print(json.dumps(record))

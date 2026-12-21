@@ -214,11 +214,12 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
     __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
     reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
 )
-def test_config_hashes_match_the_oracles_built_here() -> None:
-    """The pinned oracle hashes in the frozen config describe the weights this code builds."""
+@pytest.mark.parametrize("path", [CONFIG, CONFIG.with_name("conformance_vllm_1a.yaml")])
+def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
+    """The pinned oracle hashes in each frozen config describe the weights this code builds."""
     from flashspec.conformance import OracleSpec, build_oracle_pair
 
-    config = yaml.safe_load(CONFIG.read_text())
+    config = yaml.safe_load(path.read_text())
     oracle = config["oracle"]
     for name, pair in oracle["pairs"].items():
         spec = OracleSpec(
