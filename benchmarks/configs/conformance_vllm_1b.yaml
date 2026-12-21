@@ -13,8 +13,8 @@
 # the driver records the fused share per case, and their tests cover that mixture, not the
 # fused path alone.
 #
-# This run uses the image of conformance_vllm_1 plus FlashInfer's prebuilt kernels ("vllm
-# download-kernels"), sets VLLM_USE_FLASHINFER_SAMPLER=1 so that vLLM raises instead of falling
+# This run uses the image of conformance_vllm_1 plus FlashInfer's prebuilt kernels (its
+# download-kernels command for sm 86), sets VLLM_USE_FLASHINFER_SAMPLER=1 so that vLLM raises instead of falling
 # back, and runs the engine in-process (VLLM_ENABLE_V1_MULTIPROCESSING=0) so the driver can
 # count fused rows. Same oracle, engine settings, prompt and horizon as conformance_vllm_1.
 
@@ -27,7 +27,7 @@ engine:
   max_logprobs: 0
   num_speculative_tokens: 2
   gpu: A10G
-  image: pip vllm==0.35.0, transformers==5.25.1, then "vllm download-kernels"
+  image: pip vllm==0.35.0, transformers==5.25.1, then "python -m flashinfer download-kernels --sm 86"
   require_flashinfer_sampler: true   # needs VLLM_USE_FLASHINFER_SAMPLER=1, VLLM_ENABLE_V1_MULTIPROCESSING=0
 
 oracle:
