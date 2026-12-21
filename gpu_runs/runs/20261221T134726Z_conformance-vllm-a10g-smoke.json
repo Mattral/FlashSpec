@@ -1,0 +1,23 @@
+{
+ "label": "a10g-smoke",
+ "stamp_utc": "20261221T134726Z",
+ "app_id": "ap-0Mgu5Zh504l5LJpHJmHOJ4",
+ "gpu_requested": "A10G",
+ "commit": "098d71c64d66021410e075e4f593576dc8a469c0",
+ "config": "benchmarks/configs/conformance_vllm_1.yaml",
+ "extra_args": [
+  "--pairs",
+  "wide",
+  "--settings",
+  "T1,topk4",
+  "--methods",
+  "plain,greedy-standard,prob-block,fly"
+ ],
+ "status": "finished",
+ "function_call_id": "fc-01MACDPWPAMJ1066KKR97480AY",
+ "returncode": 0,
+ "container_seconds": 473.0,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}

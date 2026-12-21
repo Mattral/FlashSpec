@@ -25,5 +25,14 @@ Credits: about $19, expiring 2026-12-30 (from the user, not from the billing pag
 | 4 | 2026-12-05 | t4-control-2 | ap-GjvfIXziR0GTtJ5yIl2Oy7 | T4 | Tesla T4 | ed20144 | 1322.3 | 0.28059403 | ok (exit 0, ingested, Rule A valid) | AWS us-west |
 | 5 | 2026-12-05 | a100 | ap-52HQfSysESfMzk3lKA4ZcO | A100-40GB | NVIDIA A100-SXM4-40GB | ed20144 | 921.1 | 0.61802668 | ok (exit 0, ingested, Rule A valid) | OCI us-east |
 | 6 | 2026-12-05 | h100 | ap-0BikYKTLhsqUDi7JHgzjdM | H100! | NVIDIA H100 80GB HBM3 | ed20144 | 744.9 | 0.93771983 | ok (exit 0, ingested, Rule A valid) | cloud not reported, eu-south |
+| 7 | 2026-12-21 | vllm-pilot-smoke | ap-eVNS1nO3m9yWOVH4XU2UdC | T4 | Tesla T4 | 13d869b | 86.0 | pending | error (every case: CUDA initialization error in forked vLLM workers) | pilot for conformance_vllm_1; fixed by spawning workers |
+| 8 | 2026-12-21 | vllm-pilot-smoke | ap-Vu0QOm6WebeYwVc5iCW8a2 | T4 | Tesla T4 | 13d869b | 688.1 | pending | error (every case: GPU warm-up asks for 20 logprobs, vocabulary is 16) | fixed with max_logprobs=0 |
+| 9 | 2026-12-21 | vllm-pilot-smoke | ap-PgKqEGopZRu1OPSfPxXeaR | T4 | Tesla T4 | 13d869b | 392.1 | pending | ok (all 28 cases ran, n=50) | |
+| 10 | 2026-12-21 | vllm-pilot | ap-kJ4aniHpdNxSgUBgMBabpN | T4 | Tesla T4 | 13d869b | 525.2 | pending | ok (all 98 cases ran, n=2000) | sizing input for conformance_vllm_1; not a scored run |
+| 11 | 2026-12-21 | conformance-vllm a10g-smoke | ap-0Mgu5Zh504l5LJpHJmHOJ4 | A10G | NVIDIA A10 | 098d71c | 473.0 | pending | ok (16 cases at n=50000, not frozen) | run record gpu_runs/runs/20261221T134726Z_conformance-vllm-a10g-smoke.json |
+| 12 | 2026-12-21 | conformance-vllm a10g-smoke-2 | ap-4Fc6iuId6IpOhv8p6FhL9e | A10G | NVIDIA A10 | c2aaa10 | 309.1 | pending | ok (10 cases at n=50000, not frozen) | run record gpu_runs/runs/20261221T141256Z_conformance-vllm-a10g-smoke-2.json |
+| 13 | 2026-12-21 | conformance-vllm a10g-pilot-full | ap-b03PB9ZyfsFbgc9BuU6A27 | A10G | NVIDIA A10 | 5437204 | 398.5 | pending | ok (all 108 cases at n=2000, not frozen) | run record gpu_runs/runs/ (a10g-pilot-full) |
+| 14 | 2026-12-21 | conformance-vllm a10g-main | ap-OD8Sc7OKvjeoT1cQkUKtGy | A10G | NVIDIA A10 | 5437204 | 2530.9 | pending | ok (frozen run: 108 cases at n=50000, decision NO_DEVIATION_DETECTED, audited) | run record gpu_runs/runs/ (a10g-main) |
+| 15 | 2026-12-21 | conformance-vllm a10g-1a | ap-mQulFjHCajDwNwhL1XTgvm | A10G | NVIDIA A10 | f5f7029 | 663.5 | pending | ok (frozen follow-up: 6 cases at n=200000, decision NO_DEVIATION_DETECTED) | config conformance_vllm_1a.yaml |
 
-Total settled: $2.20063688 (USD, 6 runs; day 2026-12-05 from `gpu_runs/billing/2026-12-05.json`, the unedited `modal billing report --start 2026-12-05 --end 2026-12-06 --json --show-resources` output). No run is pending.
+Total settled: $2.20063688 (USD, 6 runs; day 2026-12-05 from `gpu_runs/billing/2026-12-05.json`, the unedited `modal billing report --start 2026-12-05 --end 2026-12-06 --json --show-resources` output). Runs 7-15 are pending (day 2026-12-21 not yet settled).

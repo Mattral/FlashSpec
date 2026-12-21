@@ -1,0 +1,619 @@
+{
+ "meta": {
+  "config": "benchmarks/configs/conformance_vllm_1.yaml",
+  "config_text": "# Pre-registered conformance run: vLLM speculative decoding (draft model) vs the exact reference.\n# Written before the main run; never edited after it (amendments go into a separate dated file).\n# Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py.\n#\n# Question: with method \"draft_model\", does vLLM 0.35.0 sample from the target model's exact\n# distribution under common sampling settings? A pass means \"no deviation detected at the stated\n# power\", never \"lossless\".\n\nname: conformance_vllm_1\nengine:\n  vllm: \"0.35.0\"\n  dtype: float32\n  enforce_eager: true\n  max_model_len: 128\n  max_logprobs: 0          # the GPU warm-up requests top-max_logprobs prompt logprobs; vocab is 16\n  num_speculative_tokens: 2\n  gpu: A10G                # Ampere; T4 runs are pilots only\n\noracle:                    # flashspec.conformance.OracleSpec; target weights are the same for both pairs\n  hidden_size: 256         # head_dim 64 (vLLM rejects head_dim 8 on CPU)\n  intermediate_size: 512\n  seed: 0\n  pairs:                   # sha256: flashspec.conformance weights hash (scripts/conformance_vllm.py weights_sha256); the driver refuses other weights\n    wide:                  # mostly rejected drafts: the reject-and-resample path\n      draft_noise: 0.5\n      sha256:\n        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e\n        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32\n    close:                 # mostly accepted drafts: the accept path and the bonus token\n      draft_noise: 0.1\n      sha256:\n        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e\n        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973\nprompt: default            # flashspec.conformance.suites.DEFAULT_PROMPT\nnew_tokens: 4              # horizon 4 with 2 draft tokens: both draft positions and the bonus token of round one reach the output\n\nsettings:                  # each tested alone; combined settings are out of scope (vLLM orders min_p before top_p)\n  T1: {}\n  T0.7: {temperature: 0.7}\n  topk4: {top_k: 4}\n  topp0.8: {top_p: 0.8}\n  minp0.1: {min_p: 0.1}\n  rep1.3: {repetition_penalty: 1.3}\n  topp0.01: {top_p: 0.01}  # one surviving continuation; tested by the impossible-sample rule only (vllm#75593 shape)\n\n# speculative_config additions; family: control | test | must_fail.\n# seed_modes: \"seeded\" gives every request its own seed; \"unseeded\" lets vLLM draw request seeds\n# from numpy (reseeded per engine with the engine seed). Unseeded runs for plain only: the\n# speculative engines' rejection sampler uses the request seed but never the seeded/unseeded\n# flag, so their unseeded cases would run the same code with other seed values.\nmethods:\n  plain: {spec: null, family: control, seed_modes: [seeded, unseeded]}\n  greedy-standard:\n    spec: {draft_sample_method: greedy, rejection_sample_method: standard}\n    family: test\n    seed_modes: [seeded]\n  greedy-block:\n    spec: {draft_sample_method: greedy, rejection_sample_method: block}\n    family: test\n    seed_modes: [seeded]\n  prob-standard:\n    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}\n    family: test\n    seed_modes: [seeded]\n  prob-block:\n    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}\n    family: test\n    seed_modes: [seeded]\n  synthetic:\n    spec: {rejection_sample_method: synthetic, synthetic_acceptance_rates: [0.8, 0.6]}\n    family: must_fail\n    seed_modes: [seeded]\n  fly:\n    spec: {rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}\n    family: must_fail\n    seed_modes: [seeded]\n\nmust_fail_excludes: [topp0.01]   # one bin: chi-square cannot reject there by construction\n\n# Cases: controls 2 pairs x 7 settings x 2 modes = 28; tests 2 x 4 x 7 = 56; must-fail 2 x 2 x 6 = 24.\n# Engine seed of (pair, method) = 1000 * statistics.seed + its index in pairs x methods order.\n\nstatistics:\n  n_per_case: 50000\n  seed: 1                 # case i uses seed + i; the adapter derives per-request seeds from it\n  alpha_familywise: 0.01\n  test: >-\n    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling\n    (expected count >= 5 per bin, the rest pooled into one bin).\n  correction: >-\n    Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged\n    at alpha divided by the number of tests that ran.\n  impossible_sample: Any sample with exact probability 0 fails its case outright.\n  power: >-\n    At least 90% power against any deviation whose binned TV is at least delta, at the\n    strictest Holm step (alpha 0.01/56). Cohen's w is at least 2 x binned TV, so\n    delta = sqrt(lambda90 / n) / 2 with lambda90 simulated for each df using the kit's\n    chi_square_sf. True TV is at most delta plus the pooled bin's probability.\n  delta_per_setting:      # same for both pairs (same target); bins / delta / pooled-bin probability at n=50000\n    T1: {bins: 148, delta: 0.0226, pooled: 0.00963}\n    T0.7: {bins: 62, delta: 0.0191, pooled: 0.00302}\n    topk4: {bins: 99, delta: 0.0209, pooled: 0.00267}\n    topp0.8: {bins: 11, delta: 0.0143, pooled: 0.0}\n    minp0.1: {bins: 17, delta: 0.0152, pooled: 0.0}\n    rep1.3: {bins: 187, delta: 0.0238, pooled: 0.01416}\n    topp0.01: {bins: 1, delta: null, pooled: 0.0}   # impossible-sample rule only\n  positive_control_strength: >-\n    In the pilots FLy reached TV 0.05 or more and synthetic 0.20 or more, about 2.5 times\n    delta or more. They show the test detects real deviations on this engine; they do not\n    test the delta bound tightly.\n\ngreedy_check:             # temperature 0 cannot use the chi-square reference\n  description: >-\n    Per pair and lossless method (and the plain control), one temperature-0 continuation;\n    it must equal the reference argmax path.\n  near_tie_gap: 1.0e-4    # a test mismatch where the top-1 minus top-2 probability gap is below this is a near-tie, not a finding\n  controls: A control (plain) greedy result other than an exact match, near-tie included, makes the run INVALID.\n\nspeculation_check: >-\n  The driver records vLLM's speculative-decoding counters (drafts, draft tokens, accepted\n  tokens per position) for every case. A case whose engine is configured to speculate but\n  proposed no draft tokens makes the run INVALID. Acceptance rates are reported for the\n  audit, not tested.\n\ndecision_rule:\n  INVALID: >-\n    Any control fails (chi-square or greedy check); any must-fail control passes; no test\n    ran; must-fail controls were declared and none ran; any planned case is missing or did\n    not run (status other than \"ran\"); a speculative case proposed no draft tokens; the\n    adapter's seed-distinctness assertion fails.\n  KNOWN_BUG_REPRODUCTION: >-\n    A failing case that matches an open upstream issue exactly (linked, not counted as new).\n    Decided by hand from the report.\n  FINDING: >-\n    Any other failing test case, or a greedy-check mismatch at a gap of at least\n    near_tie_gap. Before anything is made public: reproduce at a second seed base, reduce to\n    a minimal script, find the cause in vLLM's code, rule out an adapter or reference\n    mismatch, and check the same case on a second GPU.\n  NO_DEVIATION_DETECTED: >-\n    Otherwise. Reported with each case's delta and the blind spots: deviations below delta,\n    mass inside the pooled bin, draft positions past the horizon, settings and paths not\n    tested (combined settings; FlashInfer's fused top-k/top-p sampler, which this install\n    reports as disabled; other GPUs, dtypes, batch shapes and vLLM versions).\n",
+  "frozen": false,
+  "n": 50000,
+  "vllm": "0.35.0",
+  "cuda_device": "NVIDIA A10",
+  "torch": "2.14.0+cu130",
+  "transformers": "5.25.1",
+  "engine_seeds": {
+   "wide/plain": 1000,
+   "wide/greedy-standard": 1001,
+   "wide/greedy-block": 1002,
+   "wide/prob-standard": 1003,
+   "wide/prob-block": 1004,
+   "wide/synthetic": 1005,
+   "wide/fly": 1006,
+   "close/plain": 1007,
+   "close/greedy-standard": 1008,
+   "close/greedy-block": 1009,
+   "close/prob-standard": 1010,
+   "close/prob-block": 1011,
+   "close/synthetic": 1012,
+   "close/fly": 1013
+  },
+  "started_utc": "2026-12-21T14:13:06Z",
+  "finished_utc": "2026-12-21T14:18:07Z"
+ },
+ "greedy": [
+  {
+   "expected": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "got": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "gaps": [
+    0.6651864904916536,
+    0.864334878442032,
+    0.3296888896038149,
+    0.4415946212921039
+   ],
+   "status": "match",
+   "name": "close/plain/greedy",
+   "family": "control"
+  },
+  {
+   "expected": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "got": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "gaps": [
+    0.6651864904916536,
+    0.864334878442032,
+    0.3296888896038149,
+    0.4415946212921039
+   ],
+   "status": "match",
+   "name": "close/prob-standard/greedy",
+   "family": "test"
+  },
+  {
+   "expected": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "got": [
+    13,
+    0,
+    0,
+    0
+   ],
+   "gaps": [
+    0.6651864904916536,
+    0.864334878442032,
+    0.3296888896038149,
+    0.4415946212921039
+   ],
+   "status": "match",
+   "name": "close/prob-block/greedy",
+   "family": "test"
+  }
+ ],
+ "spec_counters": {
+  "close/plain/seeded/T1": {},
+  "close/plain/seeded/topk4": {},
+  "close/plain/unseeded/T1": {},
+  "close/plain/unseeded/topk4": {},
+  "close/prob-standard/seeded/T1": {
+   "drafts": 69700,
+   "draft_tokens": 139400,
+   "accepted_tokens": 105627,
+   "verified_tokens": 139400,
+   "accepted_tokens_per_pos": [
+    59985,
+    45642
+   ],
+   "verified_tokens_per_pos": [
+    69700,
+    69700
+   ]
+  },
+  "close/prob-standard/seeded/topk4": {
+   "drafts": 69410,
+   "draft_tokens": 138820,
+   "accepted_tokens": 106005,
+   "verified_tokens": 138820,
+   "accepted_tokens_per_pos": [
+    60101,
+    45904
+   ],
+   "verified_tokens_per_pos": [
+    69410,
+    69410
+   ]
+  },
+  "close/prob-block/seeded/T1": {
+   "drafts": 68780,
+   "draft_tokens": 137560,
+   "accepted_tokens": 105437,
+   "verified_tokens": 137560,
+   "accepted_tokens_per_pos": [
+    59308,
+    46129
+   ],
+   "verified_tokens_per_pos": [
+    68780,
+    68780
+   ]
+  },
+  "close/prob-block/seeded/topk4": {
+   "drafts": 68617,
+   "draft_tokens": 137234,
+   "accepted_tokens": 105934,
+   "verified_tokens": 137234,
+   "accepted_tokens_per_pos": [
+    59609,
+    46325
+   ],
+   "verified_tokens_per_pos": [
+    68617,
+    68617
+   ]
+  },
+  "close/synthetic/seeded/T1": {
+   "drafts": 71897,
+   "draft_tokens": 143794,
+   "accepted_tokens": 100593,
+   "verified_tokens": 143794,
+   "accepted_tokens_per_pos": [
+    57454,
+    43139
+   ],
+   "verified_tokens_per_pos": [
+    71897,
+    71897
+   ]
+  },
+  "close/synthetic/seeded/topk4": {
+   "drafts": 72079,
+   "draft_tokens": 144158,
+   "accepted_tokens": 100612,
+   "verified_tokens": 144158,
+   "accepted_tokens_per_pos": [
+    57587,
+    43025
+   ],
+   "verified_tokens_per_pos": [
+    72079,
+    72079
+   ]
+  }
+ },
+ "suite": {
+  "schema": 1,
+  "suite": "conformance_vllm_1",
+  "date": "2026-12-21",
+  "plan": {
+   "alpha_familywise": 0.01,
+   "correction": "holm",
+   "test": "one-sample Pearson chi-square, bins fixed from the exact pmf",
+   "n_per_case": 50000,
+   "seed": 1,
+   "new_tokens": 4,
+   "prompt_ids": [
+    0,
+    3,
+    7,
+    11,
+    3,
+    7,
+    11,
+    3
+   ],
+   "cases": [
+    "close/plain/seeded/T1",
+    "close/plain/seeded/topk4",
+    "close/plain/unseeded/T1",
+    "close/plain/unseeded/topk4",
+    "close/prob-standard/seeded/T1",
+    "close/prob-standard/seeded/topk4",
+    "close/prob-block/seeded/T1",
+    "close/prob-block/seeded/topk4",
+    "close/synthetic/seeded/T1",
+    "close/synthetic/seeded/topk4"
+   ]
+  },
+  "oracle": {
+   "oracle": {
+    "hidden_size": 256,
+    "intermediate_size": 512,
+    "seed": 0,
+    "pairs": {
+     "wide": {
+      "draft_noise": 0.5,
+      "sha256": {
+       "target": "bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e",
+       "draft": "3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32"
+      }
+     },
+     "close": {
+      "draft_noise": 0.1,
+      "sha256": {
+       "target": "bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e",
+       "draft": "c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973"
+      }
+     }
+    }
+   },
+   "engine": {
+    "vllm": "0.35.0",
+    "dtype": "float32",
+    "enforce_eager": true,
+    "max_model_len": 128,
+    "max_logprobs": 0,
+    "num_speculative_tokens": 2,
+    "gpu": "A10G"
+   }
+  },
+  "versions": {
+   "python": "3.12.10",
+   "torch": "2.14.0+cu130",
+   "transformers": "5.25.1",
+   "flashspec": "0.4.4"
+  },
+  "cases": [
+   {
+    "name": "close/plain/seeded/T1",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 148,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 17.616,
+    "ms_per_sample": 0.352,
+    "gof": {
+     "n": 50000,
+     "bins": 148,
+     "statistic": 162.66867049286017,
+     "df": 147,
+     "p_value": 0.17831971614437167,
+     "tv_binned": 0.0117578744284031,
+     "tv_null_q99": 0.014272760516593673,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/plain/seeded/topk4",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 4,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=4",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 99,
+    "support": 256,
+    "status": "ran",
+    "batched": true,
+    "seconds": 17.027,
+    "ms_per_sample": 0.341,
+    "gof": {
+     "n": 50000,
+     "bins": 99,
+     "statistic": 68.90944088939646,
+     "df": 98,
+     "p_value": 0.9886868959104315,
+     "tv_binned": 0.008207031372037342,
+     "tv_null_q99": 0.012893589230616545,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/plain/unseeded/T1",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 148,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 16.969,
+    "ms_per_sample": 0.339,
+    "gof": {
+     "n": 50000,
+     "bins": 148,
+     "statistic": 183.2819319968157,
+     "df": 147,
+     "p_value": 0.022669003587120134,
+     "tv_binned": 0.013133997766152745,
+     "tv_null_q99": 0.014272760516593673,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/plain/unseeded/topk4",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 4,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=4",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 99,
+    "support": 256,
+    "status": "ran",
+    "batched": true,
+    "seconds": 16.801,
+    "ms_per_sample": 0.336,
+    "gof": {
+     "n": 50000,
+     "bins": 99,
+     "statistic": 87.98786528750452,
+     "df": 98,
+     "p_value": 0.7558483638802542,
+     "tv_binned": 0.011242691897965552,
+     "tv_null_q99": 0.012893589230616545,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/prob-standard/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 148,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 20.913,
+    "ms_per_sample": 0.418,
+    "gof": {
+     "n": 50000,
+     "bins": 148,
+     "statistic": 169.38744950344395,
+     "df": 147,
+     "p_value": 0.09972288358024793,
+     "tv_binned": 0.012003501265662577,
+     "tv_null_q99": 0.014272760516593673,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/prob-standard/seeded/topk4",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 4,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=4",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 99,
+    "support": 256,
+    "status": "ran",
+    "batched": true,
+    "seconds": 20.524,
+    "ms_per_sample": 0.41,
+    "gof": {
+     "n": 50000,
+     "bins": 99,
+     "statistic": 90.88829213402333,
+     "df": 98,
+     "p_value": 0.6818501070707096,
+     "tv_binned": 0.010310087236862038,
+     "tv_null_q99": 0.012893589230616545,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/prob-block/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 148,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 21.129,
+    "ms_per_sample": 0.423,
+    "gof": {
+     "n": 50000,
+     "bins": 148,
+     "statistic": 151.6363876169177,
+     "df": 147,
+     "p_value": 0.37964990843048074,
+     "tv_binned": 0.010747064248391537,
+     "tv_null_q99": 0.014272760516593673,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/prob-block/seeded/topk4",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 4,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=4",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 99,
+    "support": 256,
+    "status": "ran",
+    "batched": true,
+    "seconds": 20.32,
+    "ms_per_sample": 0.406,
+    "gof": {
+     "n": 50000,
+     "bins": 99,
+     "statistic": 65.6228344428671,
+     "df": 98,
+     "p_value": 0.995094981718605,
+     "tv_binned": 0.008343595181592575,
+     "tv_null_q99": 0.012893589230616545,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": true,
+    "verdict": "pass"
+   },
+   {
+    "name": "close/synthetic/seeded/T1",
+    "control": false,
+    "must_fail": true,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 148,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 20.78,
+    "ms_per_sample": 0.416,
+    "gof": {
+     "n": 50000,
+     "bins": 148,
+     "statistic": 44022.49105976106,
+     "df": 147,
+     "p_value": 0.0,
+     "tv_binned": 0.27228744984303366,
+     "tv_null_q99": 0.014272760516593673,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": false,
+    "verdict": "fail"
+   },
+   {
+    "name": "close/synthetic/seeded/topk4",
+    "control": false,
+    "must_fail": true,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 4,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=4",
+    "options": {},
+    "n_planned": 50000,
+    "bins": 99,
+    "support": 256,
+    "status": "ran",
+    "batched": true,
+    "seconds": 20.151,
+    "ms_per_sample": 0.403,
+    "gof": {
+     "n": 50000,
+     "bins": 99,
+     "statistic": 44838.288314844525,
+     "df": 98,
+     "p_value": 0.0,
+     "tv_binned": 0.2685670424117006,
+     "tv_null_q99": 0.012893589230616545,
+     "impossible_samples": 0,
+     "impossible_examples": []
+    },
+    "passed_alone": false,
+    "verdict": "fail"
+   }
+  ],
+  "verdict": "pass",
+  "invalid_reasons": [],
+  "must_fail_alpha": 0.0025,
+  "must_fail_not_run": [],
+  "failures": []
+ },
+ "decision": {
+  "verdict": "NO_DEVIATION_DETECTED",
+  "frozen": false,
+  "cases_planned": 10,
+  "invalid_reasons": [],
+  "findings": [],
+  "near_ties": []
+ }
+}
