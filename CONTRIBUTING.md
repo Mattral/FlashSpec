@@ -38,11 +38,19 @@ Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org) **stric
 
 ### Types
 
-`feat` · `fix` · `perf` · `refactor` · `test` · `docs` · `ci` · `chore` · `bench`
+`feat` · `fix` · `perf` · `refactor` · `test` · `docs` · `ci` · `chore` · `bench` ·
+`results` · `release`
+
+`results` adds the stored output of a run (result JSON, logs, ledger rows) and
+no code. `release` bumps the version and moves the changelog entries.
 
 ### Scopes (required)
 
-`kernel` · `bandit` · `engine` · `sampling` · `export` · `bench` · `paper` · `ci`
+A package under `flashspec/`: `advisor` · `bandit` · `conformance` · `engine` ·
+`export` · `kernels` · `metrics` · `sampling` · `serve` · `utils`
+
+Or an area of the repository: `benchmarks` · `gpu` (`gpu_runs/`) · `results` ·
+`paper` · `readme` · `docs` · `changelog` · `ci` · `release`
 
 ### Subject rules
 
@@ -54,8 +62,8 @@ Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org) **stric
 ### Examples
 
 ```
-feat(kernel): add Triton verification kernel with dynamic gamma support
-perf(kernel): tile over vocab_size dimension for H100 SRAM efficiency
+feat(kernels): add Triton verification kernel with dynamic gamma support
+perf(kernels): tile over vocab_size dimension for H100 SRAM efficiency
 fix(sampling): correct residual distribution for zero-probability tokens
 test(bandit): add adversarial acceptance-rate swap convergence test
 bench(engine): add Llama-3-70B throughput vs Medusa comparison
