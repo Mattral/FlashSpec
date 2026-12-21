@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import platform
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -28,7 +28,7 @@ import torch
 from transformers import PreTrainedModel
 
 from flashspec.conformance.engines import Sampler, UnsupportedSettingError
-from flashspec.conformance.reference import SamplingSettings, exact_continuations
+from flashspec.conformance.reference import Continuation, SamplingSettings, exact_continuations
 from flashspec.conformance.stats import chi_square_gof, holm, make_binning
 
 __all__ = ["Case", "run_case", "run_suite"]
@@ -75,10 +75,16 @@ def run_case(
     n: int,
     seed: int,
     progress: Callable[[str], None] | None = None,
+    exact: Mapping[Continuation, float] | None = None,
 ) -> dict[str, Any]:
-    """Run one case and return its result record."""
-    eos = target.generation_config.eos_token_id
-    exact = exact_continuations(target, prompt_ids, new_tokens, case.settings, eos)
+    """Run one case and return its result record.
+
+    ``exact`` is the reference distribution for ``case.settings``; it is
+    computed here when not given.
+    """
+    if exact is None:
+        eos = target.generation_config.eos_token_id
+        exact = exact_continuations(target, prompt_ids, new_tokens, case.settings, eos)
     binning = make_binning(exact, n)
     record: dict[str, Any] = {
         "name": case.name,
@@ -148,8 +154,12 @@ def run_suite(
     alpha: float = 0.01,
     spec: dict[str, Any] | None = None,
     progress: Callable[[str], None] | None = None,
+    checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Run every case and apply Holm-Bonferroni to each family.
+
+    ``checkpoint``, if given, receives the partial report (cases so far, no
+    verdicts) after every case, so a long run can be saved as it goes.
 
     Returns
     -------
@@ -175,12 +185,29 @@ def run_suite(
         "versions": _versions(),
         "cases": [],
     }
+    eos = target.generation_config.eos_token_id
+    references: dict[SamplingSettings, Mapping[Continuation, float]] = {}
     for index, case in enumerate(cases):
         if progress:
             progress(f"[{index + 1}/{len(cases)}] {case.name} ({case.settings.label()})")
+        if case.settings not in references:  # depends on the settings only, not the engine
+            references[case.settings] = exact_continuations(
+                target, prompt_ids, new_tokens, case.settings, eos
+            )
         report["cases"].append(
-            run_case(case, target, prompt_ids, new_tokens, n, seed + index, progress)
+            run_case(
+                case,
+                target,
+                prompt_ids,
+                new_tokens,
+                n,
+                seed + index,
+                progress,
+                exact=references[case.settings],
+            )
         )
+        if checkpoint is not None:
+            checkpoint(report)
 
     def family(r: dict[str, Any]) -> str:
         return "control" if r["control"] else ("must_fail" if r["must_fail"] else "test")

@@ -340,3 +340,59 @@ def test_wrong_lengths_are_a_setup_error_not_a_failure(fake_vllm: None, pair: Pa
     sampler = vllm_engine(_NoEosLLM(pair[0]))
     with pytest.raises(RuntimeError, match="expected 2"):
         sampler.sample_many(PROMPT, 2, SamplingSettings(), 3, seed=0)  # type: ignore[attr-defined]
+
+
+def test_checkpoint_receives_the_partial_report_after_every_case(
+    fake_vllm: None, pair: Pair
+) -> None:
+    """A long run can save its report as it goes."""
+    target, draft = pair
+    seen: list[int] = []
+    cases = [
+        Case("control", lambda: vllm_engine(_FakeLLM(target)), SamplingSettings(), control=True),
+        Case("test", lambda: vllm_engine(_FakeLLM(target)), SamplingSettings(top_k=4)),
+    ]
+    run_suite(
+        "fake",
+        cases,
+        target,
+        PROMPT,
+        new_tokens=2,
+        n=100,
+        seed=0,
+        checkpoint=lambda report: seen.append(len(report["cases"])),
+    )
+    assert seen == [1, 2]
+
+
+def test_suite_computes_each_reference_once_per_setting(
+    fake_vllm: None, pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reference depends on the settings only, so engines sharing a setting share it."""
+    import flashspec.conformance.check as check_mod
+
+    target, _ = pair
+    calls: list[SamplingSettings] = []
+    real = check_mod.exact_continuations
+
+    def counting(
+        model: Any,  # noqa: ANN401
+        ids: torch.Tensor,
+        new: int,
+        settings: SamplingSettings,
+        eos: int | None = None,
+    ) -> dict[tuple[int, ...], float]:
+        calls.append(settings)
+        return real(model, ids, new, settings, eos)
+
+    monkeypatch.setattr(check_mod, "exact_continuations", counting)
+    t1, k4 = SamplingSettings(), SamplingSettings(top_k=4)
+    cases = [
+        Case("a", lambda: vllm_engine(_FakeLLM(target)), t1, control=True),
+        Case("b", lambda: vllm_engine(_FakeLLM(target)), k4, control=True),
+        Case("c", lambda: vllm_engine(_FakeLLM(target)), t1),
+        Case("d", lambda: vllm_engine(_FakeLLM(target)), k4),
+    ]
+    report = run_suite("fake", cases, target, PROMPT, new_tokens=2, n=100, seed=0)
+    assert calls == [t1, k4]
+    assert report["verdict"] == "pass"

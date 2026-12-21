@@ -1,0 +1,166 @@
+"""Modal app for the vLLM conformance check (benchmarks/configs/conformance_vllm_1.yaml).
+
+    # Start (detached, so the run survives the local machine going to sleep):
+    modal run --detach gpu_runs/modal_conformance_vllm.py --label a10g-main
+    # Collect: copy the report from the volume, then delete the volume.
+    modal run gpu_runs/modal_conformance_vllm.py --action collect --label a10g-main --stamp <stamp>
+
+Labels (``RUNS``) fix the GPU and any smoke-test subset; only labels without a subset
+produce a frozen report. The working tree's ``flashspec/``, ``scripts/`` and the config
+must be committed and clean: the commit is recorded with the run.
+
+Results land in ``benchmarks/results/conformance_vllm/<label>/<stamp>/``; the run record
+(app ID, function call ID, commit) in ``gpu_runs/runs/``.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import modal
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = "benchmarks/configs/conformance_vllm_1.yaml"
+VOLUME_NAME = "flashspec-conformance-vllm"
+VOLUME_PATH = Path("/results")
+
+# label -> (Modal GPU, timeout seconds, extra driver arguments)
+RUNS: dict[str, tuple[str, int, list[str]]] = {
+    "a10g-smoke": (
+        "A10G",
+        1800,
+        [
+            "--pairs",
+            "wide",
+            "--settings",
+            "T1,topk4",
+            "--methods",
+            "plain,greedy-standard,prob-block,fly",
+        ],
+    ),
+    "a10g-main": ("A10G", 4 * 3600, []),
+    "a100-main": ("A100-40GB", 4 * 3600, []),
+}
+
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("vllm==0.35.0", "pyyaml")
+    .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
+    .add_local_file(
+        str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+    )
+    .add_local_file(str(ROOT / CONFIG), f"/root/repo/{CONFIG}")
+)
+app = modal.App("flashspec-conformance-vllm", image=image)
+volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+
+
+@app.function(
+    cpu=4.0, memory=16384, retries=0, volumes={str(VOLUME_PATH): volume}, timeout=4 * 3600
+)
+def check(label: str, stamp: str, extra: list[str]) -> dict[str, Any]:
+    """Run the driver, keep its report and log on the volume, return a summary."""
+    import os
+
+    out = VOLUME_PATH / label / stamp
+    out.mkdir(parents=True, exist_ok=True)
+    env_record = {
+        "nvidia_smi": subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip(),
+    }
+    (out / "env.json").write_text(json.dumps(env_record, indent=1))
+    start = time.time()
+    with open(out / "run.log", "w") as log:
+        proc = subprocess.run(
+            [
+                "python",
+                "-u",
+                "scripts/conformance_vllm.py",
+                "--config",
+                CONFIG,
+                "--out",
+                str(out),
+                *extra,
+            ],
+            cwd="/root/repo",
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            # The driver touches CUDA before vLLM starts its engine core; forked workers
+            # then fail with "CUDA error: initialization error", so vLLM must spawn them.
+            env={**os.environ, "VLLM_WORKER_MULTIPROC_METHOD": "spawn"},
+        )
+    summary = {
+        "returncode": proc.returncode,
+        "container_seconds": round(time.time() - start, 1),
+        "env": env_record,
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    volume.commit()
+    return summary
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _collect(label: str, stamp: str) -> Path:
+    dest = ROOT / "benchmarks" / "results" / "conformance_vllm" / label / stamp
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("report.json", "run.log", "env.json", "summary.json"):
+        try:
+            data = b"".join(volume.read_file(f"{label}/{stamp}/{name}"))
+        except FileNotFoundError:
+            print(f"missing on the volume: {name}")
+            continue
+        (dest / name).write_bytes(data)
+    return dest
+
+
+@app.local_entrypoint()
+def main(label: str, action: str = "run", stamp: str = "") -> None:
+    """Start a labelled run (``--action run``) or copy a finished run's files (``collect``)."""
+    if action == "collect":
+        print(f"collected into {_collect(label, stamp)}")
+        print(f"delete the volume once every run is collected: modal volume delete {VOLUME_NAME}")
+        return
+    gpu, timeout, extra = RUNS[label]
+    dirty = _git("status", "--porcelain", "--", "flashspec", "scripts", CONFIG)
+    if dirty:
+        raise SystemExit(f"commit these first, the run records the commit:\n{dirty}")
+    commit = _git("rev-parse", "HEAD")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    record: dict[str, Any] = {
+        "label": label,
+        "stamp_utc": stamp,
+        "app_id": app.app_id,
+        "gpu_requested": gpu,
+        "commit": commit,
+        "config": CONFIG,
+        "extra_args": extra,
+        "status": "started",
+    }
+    path = ROOT / "gpu_runs" / "runs" / f"{stamp}_conformance-vllm-{label}.json"
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    try:
+        call = check.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra)
+        record["function_call_id"] = call.object_id
+        path.write_text(json.dumps(record, indent=1) + "\n")
+        print(json.dumps(record))
+        print(f"If this terminal dies: modal volume ls {VOLUME_NAME} {label}/{stamp}")
+        summary = call.get()
+    except BaseException as exc:
+        record.update(status="error", error=f"{type(exc).__name__}: {exc}")
+        path.write_text(json.dumps(record, indent=1) + "\n")
+        raise
+    record.update(status="finished", **summary)
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    print(f"finished: {json.dumps(summary)}; collected into {_collect(label, stamp)}")
