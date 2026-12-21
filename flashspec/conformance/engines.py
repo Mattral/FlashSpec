@@ -195,6 +195,8 @@ VLLM_SEED_STRIDE = 1 << 24
 class _VllmSampler:
     llm: Any
     seeded: bool = True
+    eos_token_id: int | None = None
+    _calls: int = 0
 
     def _params(self, settings: SamplingSettings, new_tokens: int, seed: int | None) -> Any:  # noqa: ANN401
         from vllm import SamplingParams
@@ -202,6 +204,18 @@ class _VllmSampler:
         if settings.temperature <= 0:
             raise UnsupportedSettingError(
                 "temperature 0 is greedy decoding: compare it token by token, not with chi-square"
+            )
+        # vLLM raises temperatures below 1e-2 to 1e-2 (with a warning) and
+        # rejects ones above 2, so neither samples what the reference describes.
+        if settings.temperature < 1e-2 or settings.temperature > 2:
+            raise UnsupportedSettingError(
+                f"vLLM does not sample at temperature {settings.temperature:g} as given"
+            )
+        # vLLM applies min_p before top_p; the reference (transformers) applies
+        # top_p first. Together they give different distributions by design.
+        if settings.min_p is not None and settings.top_p is not None:
+            raise UnsupportedSettingError(
+                "vLLM applies min_p before top_p, the reference applies top_p first"
             )
         return SamplingParams(
             n=1,
@@ -214,6 +228,7 @@ class _VllmSampler:
             ),
             max_tokens=new_tokens,
             seed=seed,
+            stop_token_ids=[self.eos_token_id] if self.eos_token_id is not None else None,
             detokenize=False,
         )
 
@@ -228,8 +243,9 @@ class _VllmSampler:
         """Draw ``n`` continuations in one ``generate`` call.
 
         Seeded mode gives request ``i`` the seed ``seed * VLLM_SEED_STRIDE + i``.
-        vLLM derives every random draw from the request seed and the position,
-        so distinct seeds give independent draws regardless of batching.
+        vLLM derives every random draw by hashing the request seed (mixed with
+        the speculative step) and the position, so distinct seeds give
+        independent draws within a case regardless of batching.
         Unseeded mode leaves ``seed=None``, the default user path, where vLLM
         draws a fresh random seed per request.
         """
@@ -245,16 +261,30 @@ class _VllmSampler:
         params = [self._params(settings, new_tokens, s) for s in seeds]
         prompt = TokensPrompt(prompt_token_ids=[int(t) for t in prompt_ids.reshape(-1).tolist()])
         outputs = self.llm.generate([prompt] * n, params, use_tqdm=False)
-        return [tuple(int(t) for t in out.outputs[0].token_ids) for out in outputs]
+        samples = [tuple(int(t) for t in out.outputs[0].token_ids) for out in outputs]
+        for sample in samples:  # a setup error must not be scored as an engine failure
+            ends = self.eos_token_id is not None and sample[-1:] == (self.eos_token_id,)
+            if len(sample) != new_tokens and not (ends and len(sample) < new_tokens):
+                raise RuntimeError(
+                    f"vLLM returned {len(sample)} tokens {sample}, expected {new_tokens} "
+                    f"or fewer ending in EOS {self.eos_token_id}: check max_tokens and EOS setup"
+                )
+        return samples
 
     def __call__(
         self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
     ) -> tuple[int, ...]:
-        seed = int(torch.randint(0, 1 << 30, ()).item())
-        return self.sample_many(prompt_ids, new_tokens, settings, 1, seed)[0]
+        # One seed block per call, so repeated single calls never repeat a seed.
+        self._calls += 1
+        return self.sample_many(prompt_ids, new_tokens, settings, 1, self._calls)[0]
 
 
-def vllm_engine(llm: Any, *, seeded: bool = True) -> Sampler:  # noqa: ANN401
+def vllm_engine(
+    llm: Any,  # noqa: ANN401
+    *,
+    seeded: bool = True,
+    eos_token_id: int | None = None,
+) -> Sampler:
     """Sample from a ready ``vllm.LLM``, plain or with a ``speculative_config``.
 
     The caller builds the ``LLM`` (model paths, ``speculative_config``,
@@ -271,5 +301,14 @@ def vllm_engine(llm: Any, *, seeded: bool = True) -> Sampler:  # noqa: ANN401
         Give each request its own seed (reproducible). ``False`` leaves seeds
         unset, which is how most users call vLLM; on GPU it also keeps vLLM's
         default fused sampler, which seeded requests turn off.
+    eos_token_id : int or None
+        The oracle's EOS token, passed as ``stop_token_ids`` so vLLM ends a
+        continuation where the reference does (with ``skip_tokenizer_init``
+        vLLM has no tokenizer EOS of its own). Outputs that are neither
+        ``new_tokens`` long nor end in this token raise ``RuntimeError``.
+
+    Settings vLLM cannot sample as the reference defines them are reported as
+    unsupported: temperature 0 (greedy), temperatures below 1e-2 or above 2,
+    and ``min_p`` together with ``top_p`` (applied in the opposite order).
     """
-    return _VllmSampler(llm, seeded)
+    return _VllmSampler(llm, seeded, eos_token_id)

@@ -91,10 +91,11 @@ class _FakeLLM:
         out = []
         for prompt, p in zip(prompts, params, strict=True):
             settings = _settings_of(p)
-            key = (tuple(prompt.prompt_token_ids), p.max_tokens, settings)
+            eos = p.stop_token_ids[0] if p.stop_token_ids else None
+            key = (tuple(prompt.prompt_token_ids), p.max_tokens, settings, eos)
             if key not in self._exact:
                 exact = exact_continuations(
-                    self.model, torch.tensor(prompt.prompt_token_ids), p.max_tokens, settings, None
+                    self.model, torch.tensor(prompt.prompt_token_ids), p.max_tokens, settings, eos
                 )
                 conts = list(exact)
                 self._exact[key] = (conts, torch.tensor([exact[c] for c in conts]))
@@ -114,10 +115,11 @@ def test_settings_map_to_vllm_off_values(fake_vllm: None, pair: Pair) -> None:
     sampler.sample_many(  # type: ignore[attr-defined]
         PROMPT,
         2,
-        SamplingSettings(temperature=0.7, top_k=4, top_p=0.8, min_p=0.1, repetition_penalty=1.3),
+        SamplingSettings(temperature=0.7, top_k=4, top_p=0.8, repetition_penalty=1.3),
         3,
         seed=0,
     )
+    sampler.sample_many(PROMPT, 2, SamplingSettings(min_p=0.1), 3, seed=0)  # type: ignore[attr-defined]
     off, on = llm.calls[0][1][0], llm.calls[1][1][0]
     assert (off.temperature, off.top_k, off.top_p, off.min_p, off.repetition_penalty) == (
         1.0,
@@ -130,9 +132,10 @@ def test_settings_map_to_vllm_off_values(fake_vllm: None, pair: Pair) -> None:
         0.7,
         4,
         0.8,
-        0.1,
+        0.0,
         1.3,
     )
+    assert llm.calls[2][1][0].min_p == 0.1
     assert off.max_tokens == 2 and off.detokenize is False and off.n == 1
     assert llm.calls[0][0][0].prompt_token_ids == PROMPT.tolist()
 
@@ -262,4 +265,78 @@ def test_suite_lists_must_fail_controls_that_did_not_run(fake_vllm: None, pair: 
     ]
     report = run_suite("fake", cases, target, PROMPT, new_tokens=2, n=100, seed=0)
     assert report["must_fail_not_run"] == ["refused"]
-    assert report["verdict"] == "pass"
+    assert report["verdict"] == "invalid"
+    assert report["invalid_reasons"] == [
+        "no test case ran",
+        "must-fail controls were declared but none ran",
+    ]
+
+
+def test_must_fail_controls_face_the_strictest_test_threshold(fake_vllm: None, pair: Pair) -> None:
+    """The must-fail bar is alpha over the number of tests that ran."""
+    target, draft = pair
+    report = _suite(_FakeLLM(target), _FakeLLM(draft), target)
+    assert report["must_fail_alpha"] == 0.01
+
+
+@pytest.mark.parametrize(
+    ("settings", "match"),
+    [
+        (SamplingSettings(temperature=0.005), "temperature"),
+        (SamplingSettings(temperature=2.5), "temperature"),
+        (SamplingSettings(top_p=0.8, min_p=0.1), "min_p before top_p"),
+    ],
+)
+def test_settings_vllm_samples_differently_are_unsupported(
+    fake_vllm: None, pair: Pair, settings: SamplingSettings, match: str
+) -> None:
+    """Settings vLLM clamps, rejects or orders differently are not tested."""
+    sampler = vllm_engine(_FakeLLM(pair[0]))
+    with pytest.raises(UnsupportedSettingError, match=match):
+        sampler(PROMPT, 2, settings)
+
+
+def test_single_calls_never_repeat_a_seed(fake_vllm: None, pair: Pair) -> None:
+    """Repeated non-batched calls each get a fresh seed block."""
+    llm = _FakeLLM(pair[0])
+    sampler = vllm_engine(llm)
+    for _ in range(5):
+        sampler(PROMPT, 2, SamplingSettings())
+    seeds = [params[0].seed for _, params in llm.calls]
+    assert len(set(seeds)) == 5
+
+
+@pytest.fixture(scope="module")
+def eos_pair() -> Pair:
+    """Build an oracle pair whose generation stops at token 5."""
+    return build_oracle_pair(OracleSpec(eos_token_id=5))
+
+
+def test_eos_is_passed_and_eos_cases_pass(fake_vllm: None, eos_pair: Pair) -> None:
+    """The oracle's EOS becomes stop_token_ids, and early-ending samples are scored."""
+    target, _ = eos_pair
+    llm = _FakeLLM(target)
+    case = Case("vllm-eos", lambda: vllm_engine(llm, eos_token_id=5), SamplingSettings())
+    record = run_case(case, target, PROMPT, new_tokens=3, n=600, seed=0)
+    assert llm.calls[0][1][0].stop_token_ids == [5]
+    assert record["gof"]["impossible_samples"] == 0
+    assert record["gof"]["p_value"] > 0.01
+
+
+class _NoEosLLM(_FakeLLM):
+    """Returns every sample one token short, as a missing max_tokens or EOS setup would."""
+
+    def generate(
+        self, prompts: list[Any], params: list[_SamplingParams], use_tqdm: bool = True
+    ) -> list[Any]:
+        out = super().generate(prompts, params, use_tqdm)
+        for o in out:
+            o.outputs[0].token_ids = o.outputs[0].token_ids[:-1]
+        return out
+
+
+def test_wrong_lengths_are_a_setup_error_not_a_failure(fake_vllm: None, pair: Pair) -> None:
+    """Outputs neither full-length nor ending in EOS raise instead of being scored."""
+    sampler = vllm_engine(_NoEosLLM(pair[0]))
+    with pytest.raises(RuntimeError, match="expected 2"):
+        sampler.sample_many(PROMPT, 2, SamplingSettings(), 3, seed=0)  # type: ignore[attr-defined]

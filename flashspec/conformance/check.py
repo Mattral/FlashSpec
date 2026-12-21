@@ -2,8 +2,9 @@
 
 A case draws ``n`` continuations from one sampler under one setting and
 compares them with the exact distribution. A suite runs many cases from
-one seed; its verdicts use Holm-Bonferroni at a family-wise alpha, with
-plain-sampling controls and must-fail controls each kept in their own family.
+one seed; its verdicts use Holm-Bonferroni at a family-wise alpha, the tests
+and the plain-sampling controls each in their own family. Must-fail controls are judged
+at the strictest threshold any test faces (alpha over the number of tests).
 If a plain-sampling control fails, the reference itself is in doubt; if a
 must-fail control (an engine setting known to change the distribution)
 passes, the test lacks the power it claims. Either way the suite reports
@@ -96,6 +97,8 @@ def run_case(
         start = time.perf_counter()
         sample_many = getattr(sampler, "sample_many", None)
         if sample_many is not None:
+            if progress:
+                progress(f"{case.name}: drawing {n} in one batch")
             samples = list(sample_many(prompt_ids, new_tokens, case.settings, n, seed))
             if len(samples) != n:
                 raise RuntimeError(f"{case.name}: sample_many returned {len(samples)} of {n}")
@@ -182,14 +185,20 @@ def run_suite(
     def family(r: dict[str, Any]) -> str:
         return "control" if r["control"] else ("must_fail" if r["must_fail"] else "test")
 
-    for name in ("control", "must_fail", "test"):
-        ran = [r for r in report["cases"] if r["status"] == "ran" and family(r) == name]
-        rejected = holm(
-            [0.0 if r["gof"]["impossible_samples"] else r["gof"]["p_value"] for r in ran], alpha
-        )
-        for record, reject in zip(ran, rejected, strict=True):
-            record["verdict"] = "fail" if reject else "pass"
+    def p_value(r: dict[str, Any]) -> float:
+        return 0.0 if r["gof"]["impossible_samples"] else float(r["gof"]["p_value"])
+
     ran = [r for r in report["cases"] if r["status"] == "ran"]
+    for name in ("control", "test"):
+        members = [r for r in ran if family(r) == name]
+        for record, reject in zip(members, holm([p_value(r) for r in members], alpha), strict=True):
+            record["verdict"] = "fail" if reject else "pass"
+    # A must-fail control shows the tests' power only if it is rejected at the
+    # strictest threshold any test faces: alpha divided by the number of tests.
+    tests_ran = sum(family(r) == "test" for r in ran)
+    must_fail_alpha = alpha / max(1, tests_ran)
+    for record in (r for r in ran if family(r) == "must_fail"):
+        record["verdict"] = "fail" if p_value(record) <= must_fail_alpha else "pass"
     invalid = [
         f"plain-sampling control failed: {r['name']}"
         for r in ran
@@ -200,9 +209,15 @@ def run_suite(
         for r in ran
         if family(r) == "must_fail" and r["verdict"] == "pass"
     ]
+    if tests_ran == 0:
+        invalid.append("no test case ran")
+    declared = [r for r in report["cases"] if r["must_fail"]]
+    if declared and not any(family(r) == "must_fail" for r in ran):
+        invalid.append("must-fail controls were declared but none ran")
     failures = [r["name"] for r in ran if family(r) == "test" and r["verdict"] == "fail"]
     report["verdict"] = "invalid" if invalid else ("fail" if failures else "pass")
     report["invalid_reasons"] = invalid
+    report["must_fail_alpha"] = must_fail_alpha
     report["must_fail_not_run"] = [
         r["name"] for r in report["cases"] if r["must_fail"] and r["status"] != "ran"
     ]

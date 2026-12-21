@@ -77,9 +77,15 @@ def _run(args: argparse.Namespace) -> int:
         sys.stdout.write(text)
     for record in report["cases"]:
         verdict = record.get("verdict", record["status"])
+        if record.get("must_fail") and verdict == "fail":
+            verdict = "fail (expected)"
         p = record.get("gof", {}).get("p_value")
         p_text = f"p={p:.3g}" if p is not None else ""
-        print(f"{verdict:>11}  {record['name']:<32} {p_text}", file=sys.stderr)
+        print(f"{verdict:>15}  {record['name']:<32} {p_text}", file=sys.stderr)
+    for reason in report.get("invalid_reasons", []):
+        print(f"invalid: {reason}", file=sys.stderr)
+    for name in report.get("must_fail_not_run", []):
+        print(f"must-fail control not run: {name}", file=sys.stderr)
     print(f"suite verdict: {report['verdict']}", file=sys.stderr)
     return 0 if report["verdict"] == "pass" else 1
 

@@ -16,15 +16,21 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   token-id prompts. vLLM is imported only when the adapter is used. Each
   request gets its own seed from a block per case, so cases never share a
   seed; `seeded=False` leaves seeds unset, as most users call vLLM.
-  Temperature 0 is reported as unsupported (greedy decoding is checked token
-  by token, not with chi-square).
+  `eos_token_id` is passed as `stop_token_ids`, and outputs of an unexpected
+  length raise an error instead of being scored. Settings vLLM cannot sample
+  as the reference defines them are reported as unsupported: temperature 0
+  (greedy decoding is checked token by token, not with chi-square),
+  temperatures below 1e-2 or above 2, and `min_p` together with `top_p`
+  (vLLM applies `min_p` first, the reference `top_p` first).
 - Conformance kit: samplers may offer `sample_many(...)` to draw a whole case
   in one call; `run_case` uses it when present.
 - Conformance kit: `Case(must_fail=True)` marks a positive control, an engine
-  setting known to change the distribution. Must-fail controls form their own
-  Holm family; one that passes makes the suite `invalid`, because the test
-  then lacks the power it claims. Reports list the reasons
-  (`invalid_reasons`) and any must-fail control that did not run.
+  setting known to change the distribution. A must-fail control must be
+  rejected at the strictest threshold any test faces (alpha over the number
+  of tests); one that passes makes the suite `invalid`, because the test then
+  lacks the power it claims. A suite is also `invalid` when no test case ran,
+  or when must-fail controls were declared and none ran. Reports list the
+  reasons (`invalid_reasons`) and any must-fail control that did not run.
 
 ### Fixed
 - Advisor: charges verify forwards correctly with the next `transformers`
