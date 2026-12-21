@@ -278,6 +278,17 @@ def main() -> None:
         raise SystemExit(
             f"vLLM {vllm.__version__} installed, config names {config['engine']['vllm']}"
         )
+    flashinfer_sampler = None
+    if config["engine"].get("require_flashinfer_sampler"):
+        # vLLM raises at engine start when this is "1" and the fused sampler cannot run;
+        # checking here as well stops the run before any oracle or engine is built.
+        if os.environ.get("VLLM_USE_FLASHINFER_SAMPLER") != "1":
+            raise SystemExit("the config requires VLLM_USE_FLASHINFER_SAMPLER=1")
+        from vllm.v1.sample.ops.topk_topp_sampler import flashinfer_sampler_supported
+
+        flashinfer_sampler = flashinfer_sampler_supported()
+        if not flashinfer_sampler:
+            raise SystemExit("FlashInfer's top-k/top-p sampler is not available here")
     frozen = not (args.n or args.pairs or args.settings or args.methods)
     n = args.n or config["statistics"]["n_per_case"]
     pick = lambda arg, items: [x for x in items if arg is None or x in arg.split(",")]  # noqa: E731
@@ -406,6 +417,7 @@ def main() -> None:
         "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch": torch.__version__,
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
+        "flashinfer_sampler": flashinfer_sampler,
         "transformers": __import__("transformers").__version__,
         "engine_seeds": {f"{p}/{m}": v for (p, m), v in engine_seeds.items()},
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

@@ -214,7 +214,14 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
     __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
     reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
 )
-@pytest.mark.parametrize("path", [CONFIG, CONFIG.with_name("conformance_vllm_1a.yaml")])
+@pytest.mark.parametrize(
+    "path",
+    [
+        CONFIG,
+        CONFIG.with_name("conformance_vllm_1a.yaml"),
+        CONFIG.with_name("conformance_vllm_1b.yaml"),
+    ],
+)
 def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
     """The pinned oracle hashes in each frozen config describe the weights this code builds."""
     from flashspec.conformance import OracleSpec, build_oracle_pair
@@ -252,4 +259,18 @@ def test_config_case_counts_and_seed_modes() -> None:
     )
     assert tests == 56  # the power analysis in the config is for alpha 0.01/56
     assert config["expected_cases"] == {"control": 28, "test": 56, "must_fail": 24}
+    assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])
+
+
+@pytest.mark.parametrize("name", ["conformance_vllm_1a.yaml", "conformance_vllm_1b.yaml"])
+def test_follow_up_configs_state_the_cases_they_build(name: str) -> None:
+    """expected_cases equals what the driver builds from methods, settings and pairs."""
+    config = yaml.safe_load(CONFIG.with_name(name).read_text())
+    pairs, settings = len(config["oracle"]["pairs"]), len(config["settings"])
+    excluded = len(config["must_fail_excludes"])
+    counts = {"control": 0, "test": 0, "must_fail": 0}
+    for method in config["methods"].values():
+        kept = settings - (excluded if method["family"] == "must_fail" else 0)
+        counts[method["family"]] += pairs * kept * len(method["seed_modes"])
+    assert counts == config["expected_cases"]
     assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])

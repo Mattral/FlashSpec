@@ -1,0 +1,109 @@
+# Pre-registered follow-up to conformance_vllm_1: FlashInfer's fused top-k/top-p sampler.
+# Written after conformance_vllm_1 and 1a and before this run; never edited after this run.
+#
+# Why: conformance_vllm_1 ran in an image without FlashInfer kernels, so vLLM fell back to its
+# PyTorch top-k/top-p sampler and the fused FlashInfer path was a stated blind spot. vLLM takes
+# the fused path for requests without their own seed that use top-k or top-p; in a speculative
+# engine that sampler draws every token of a step without drafts (here the first token), while
+# the rejection sampler handles verified steps. This run uses the official vLLM image, where
+# FlashInfer is available, and sets VLLM_USE_FLASHINFER_SAMPLER=1 so that vLLM raises instead
+# of falling back if the fused sampler cannot run.
+#
+# Same oracle, engine settings, prompt and horizon as conformance_vllm_1.
+
+name: conformance_vllm_1b
+engine:
+  vllm: "0.35.0"
+  dtype: float32
+  enforce_eager: true
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 2
+  gpu: A10G
+  image: vllm/vllm-openai:v0.35.0-x86_64   # official image; VLLM_USE_FLASHINFER_SAMPLER=1
+  require_flashinfer_sampler: true         # the driver refuses to start unless vLLM reports it usable
+
+oracle:
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    wide:
+      draft_noise: 0.5
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: default
+new_tokens: 4
+
+settings:                  # the settings the fused sampler handles
+  topk4: {top_k: 4}
+  topp0.8: {top_p: 0.8}
+  topp0.01: {top_p: 0.01}  # one surviving continuation; impossible-sample rule only
+
+# Unseeded requests take the fused path; seeded ones do not. Plain sampling is tested here too,
+# because the fused sampler is the plain sampler: a deviation there would reach every engine.
+methods:
+  plain-seeded: {spec: null, family: control, seed_modes: [seeded]}
+  plain: {spec: null, family: test, seed_modes: [unseeded]}
+  greedy-standard:
+    spec: {draft_sample_method: greedy, rejection_sample_method: standard}
+    family: test
+    seed_modes: [unseeded]
+  greedy-block:
+    spec: {draft_sample_method: greedy, rejection_sample_method: block}
+    family: test
+    seed_modes: [unseeded]
+  prob-standard:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
+    family: test
+    seed_modes: [unseeded]
+  prob-block:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [unseeded]
+  fly:
+    spec: {rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}
+    family: must_fail
+    seed_modes: [unseeded]
+
+must_fail_excludes: [topp0.01]
+# controls 2 pairs x 3 settings = 6; tests 2 x 5 x 3 = 30; must-fail 2 x 1 x 2 = 4.
+expected_cases: {control: 6, test: 30, must_fail: 4}
+
+statistics:
+  n_per_case: 50000
+  # Case i uses seed 2000 + i. Unseeded requests take their seeds from numpy, reseeded with
+  # the engine seed (1000 * 2000 + index), so none of this run's draws repeat earlier runs'.
+  seed: 2000
+  alpha_familywise: 0.01
+  test: Same as conformance_vllm_1.
+  correction: Holm-Bonferroni within each family (controls; tests); must-fail controls at 0.01 / 30.
+  power: >-
+    About 90% power against any deviation with binned TV of at least delta at the strictest
+    Holm step (alpha 0.01/30), computed as in conformance_vllm_1.
+  delta_per_setting:
+    topk4: {bins: 99, delta: 0.0204, pooled: 0.00267}
+    topp0.8: {bins: 11, delta: 0.0139, pooled: 0.0}
+    topp0.01: {bins: 1, delta: null, pooled: 0.0}
+
+greedy_check:
+  near_tie_gap: 1.0e-4
+  controls: As in conformance_vllm_1.
+
+speculation_check: As in conformance_vllm_1.
+
+decision_rule:
+  INVALID: >-
+    As in conformance_vllm_1; also INVALID if the run log does not contain vLLM's line "Using
+    FlashInfer for top-p & top-k sampling." (vLLM raises at start-up when the fused sampler is
+    requested and unavailable, so the run would not reach any case).
+  FINDING: As in conformance_vllm_1.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise, with the blind spots of conformance_vllm_1 except FlashInfer's fused top-k/top-p
+    sampler, which this run covers for top-k 4 and top-p 0.8 and 0.01 on an A10G.
