@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import sys
 import types
 from collections import Counter
@@ -23,10 +24,12 @@ CONFIG = (
 RULE = {
     "issue": "x#1",
     "method": "ngram-default",
-    "primary_cases": ["c/ngram-default/cold/seeded/T1", "c/ngram-default/cold/unseeded/T1"],
     "comparison_method": "ngram-2",
+    "p_min": 0.001,
     "min_z": 5.0,
 }
+FITS, NOT = {"p_reference": 0.4, "p_predicted": 0.0}, {"p_reference": 0.0, "p_predicted": 0.0}
+PADDED = {"p_reference": 0.0, "p_predicted": 0.4}
 
 
 def _config() -> dict[str, Any]:
@@ -42,7 +45,6 @@ def test_config_states_the_cases_and_deltas_it_builds() -> None:
     names = [c["name"] for c in plan]
     assert len(set(names)) == len(names)
     rule = config["known_issue"]
-    assert set(rule["primary_cases"]) <= set(names)
     assert {rule["method"], rule["comparison_method"]} <= set(config["methods"])
     stats = config["statistics"]
     assert set(stats["delta_per_setting"]) == set(config["settings"])
@@ -63,50 +65,98 @@ def _suite(verdicts: dict[str, str]) -> dict[str, Any]:
     }
 
 
-A, B = RULE["primary_cases"][0], RULE["primary_cases"][1]
-NG2, CHAIN = "c/ngram-2/cold/seeded/T1", "c/draft-chain/warm/seeded/T1"
+NG, NG2 = "c/ngram-default/cold/seeded/T1", "c/ngram-2/cold/seeded/T1"
+CHAIN = "c/draft-chain/warm/seeded/T1"
 
 
 @pytest.mark.parametrize(
-    ("verdicts", "z", "outcome", "verdict"),
+    ("failing", "z", "default", "two", "outcome", "verdict"),
     [
-        ({A: "fail", B: "fail", NG2: "pass"}, {A: 9, B: 9}, "reproduced", "KNOWN_BUG_REPRODUCTION"),
-        ({A: "pass", B: "pass", NG2: "pass"}, {}, "not_reproduced", "NO_DEVIATION_DETECTED"),
-        # one primary case only, a wrong direction, or a failing comparison: not a confirmation
-        ({A: "fail", B: "pass", NG2: "pass"}, {A: 9}, "unclear", "FINDING"),
-        ({A: "fail", B: "fail", NG2: "pass"}, {A: 9, B: -9}, "unclear", "FINDING"),
-        ({A: "fail", B: "fail", NG2: "fail"}, {A: 9, B: 9, NG2: 9}, "unclear", "FINDING"),
-        ({A: "fail", B: "fail"}, {A: 9, B: 9}, "unclear", "FINDING"),
-        # another engine's failure is a new finding even when the issue is reproduced
+        ([NG], {NG: 9}, PADDED, FITS, "reproduced", "KNOWN_BUG_REPRODUCTION"),
+        ([], {}, FITS, FITS, "not_reproduced", "NO_DEVIATION_DETECTED"),
+        # wrong in some other way, a broken comparison, or no probe: not a confirmation
+        ([NG], {NG: 9}, NOT, FITS, "unclear", "FINDING"),
+        ([NG], {NG: 9}, PADDED, NOT, "unclear", "FINDING"),
+        ([NG], {NG: 9}, None, FITS, "unclear", "FINDING"),
         (
-            {A: "fail", B: "fail", NG2: "pass", CHAIN: "fail"},
-            {A: 9, B: 9, CHAIN: 9},
-            "reproduced",
-            "FINDING",
+            [],
+            {},
+            {"p_reference": 0.4, "p_predicted": 0.4},
+            FITS,
+            "unclear",
+            "NO_DEVIATION_DETECTED",
         ),
+        # reproduced, but a case fails without the excess, or another engine fails
+        ([NG], {NG: -9}, PADDED, FITS, "reproduced", "FINDING"),
+        ([NG, CHAIN], {NG: 9, CHAIN: 9}, PADDED, FITS, "reproduced", "FINDING"),
     ],
 )
 def test_known_issue_rule(
-    verdicts: dict[str, str], z: dict[str, float], outcome: str, verdict: str
+    failing: list[str],
+    z: dict[str, float],
+    default: dict[str, float] | None,
+    two: dict[str, float],
+    outcome: str,
+    verdict: str,
 ) -> None:
-    """Only the pre-registered pattern counts as a reproduction."""
-    suite = _suite(verdicts)
-    issue = drv.known_issue(RULE, suite, z)
+    """Only the pre-registered pattern counts, and it excuses only the cases it explains."""
+    suite = _suite({k: "fail" if k in failing else "pass" for k in (NG, NG2, CHAIN)})
+    probes = {"ngram-2": two, **({"ngram-default": default} if default else {})}
+    issue = drv.known_issue(RULE, suite, z, probes)
     assert issue["outcome"] == outcome
     decision = drv.shared.decide(suite, [], {}, set(), frozen=True)
     final = drv.final_decision(decision, issue)
     assert final["verdict"] == verdict
-    if CHAIN in verdicts:
+    if CHAIN in failing:
         assert final["new_findings"] == [CHAIN]
 
 
 def test_an_invalid_run_stays_invalid() -> None:
     """A reproduction inside an invalid run is not reported as one."""
-    suite = _suite({A: "fail", B: "fail", NG2: "pass"})
+    suite = _suite({NG: "fail", NG2: "pass"})
     suite["invalid_reasons"] = ["a control failed"]
     decision = drv.shared.decide(suite, [], {}, set(), frozen=True)
-    issue = drv.known_issue(RULE, suite, {A: 9, B: 9})
+    issue = drv.known_issue(RULE, suite, {NG: 9}, {"ngram-default": PADDED, "ngram-2": FITS})
     assert drv.final_decision(decision, issue)["verdict"] == "INVALID"
+
+
+def _kernel_draw(target: dict[int, float], children: list[int], rng: random.Random) -> int:
+    """SGLang's TreeSpeculativeSamplingTargetOnly for one level, in plain Python."""
+    coin, total, tried = rng.random(), 0.0, set()
+    for token in children:
+        total += target.get(token, 0.0)
+        if target.get(token, 0.0) > 0 and coin < total:
+            return token
+        tried.add(token)
+    rest = {t: p for t, p in target.items() if t not in tried}
+    return rng.choices(list(rest), list(rest.values()))[0]
+
+
+def test_the_padding_prediction_matches_the_kernels_loop() -> None:
+    """padded_pairs is the exact law of the kernel's accept loop on the configured trees."""
+    trees = _config()["known_issue"]["trees"]
+    seconds = {
+        0: {0: 0.05, 3: 0.3, 5: 0.4, 6: 0.25},
+        3: {0: 0.15, 7: 0.5, 5: 0.35},
+        9: {0: 0.04, 1: 0.5, 2: 0.46},
+        10: {0: 0.2, 1: 0.8},
+        12: {1: 1.0},
+    }
+    pairs = {(a, b): p / len(seconds) for a, row in seconds.items() for b, p in row.items()}
+    predicted = drv.padded_pairs(pairs, trees)
+    assert sum(predicted.values()) == pytest.approx(1.0)
+    assert predicted[(10, 0)] == pytest.approx(0.2) and (10, 1) not in predicted
+    rng = random.Random(0)
+    samples = []
+    for i in range(40000):
+        a = list(seconds)[i % len(seconds)]
+        tree = trees.get(a, trees["default"])
+        children = ([tree["child"]] if tree["child"] is not None else []) + [0] * tree["pads"]
+        samples.append((a, _kernel_draw(seconds[a], children, rng)))
+    result = drv.probe_result(samples, pairs, predicted)
+    assert result["p_predicted"] > 0.001 and result["p_reference"] < 1e-12
+    single = [(a, _kernel_draw(seconds[a], [0], rng)) for a, _ in samples]
+    assert drv.probe_result(single, pairs, predicted)["p_reference"] > 0.001
 
 
 def test_excess_z_and_marginal() -> None:
@@ -122,8 +172,8 @@ def test_excess_z_and_marginal() -> None:
 class _FakeSglang(types.ModuleType):
     """A stand-in for ``sglang`` whose engines sample from the exact distribution.
 
-    ``padded`` adds the reported bug: after a flush, n-gram drafts with 12 nodes accept
-    token 0 at position 2 with probability ``min(1, 11 p)``.
+    ``padded`` adds the reported bug: after a flush, the first two tokens of the
+    12-node n-gram engine follow ``padded_pairs``.
     """
 
     def __init__(self, padded: bool) -> None:
@@ -140,7 +190,9 @@ class _FakeSglang(types.ModuleType):
                 module.built.append({"seed": random_seed, "model_path": model_path, **kwargs})
                 self.kwargs = kwargs
                 self.target = AutoModelForCausalLM.from_pretrained(model_path).float().eval()
-                self.gen = torch.Generator().manual_seed(random_seed)
+                # Offset by 1: at offset 0 one correct control lands below its 0.0025 cutoff. Over
+                # 400 other streams that happened in 0.5% of draws, so it is chance, not bias.
+                self.gen = torch.Generator().manual_seed(random_seed + 1)
                 self.cold = False
                 self.memo: dict[Any, Any] = {}
 
@@ -158,7 +210,7 @@ class _FakeSglang(types.ModuleType):
                 setting = SamplingSettings(
                     temperature=p["temperature"], top_k=None if p["top_k"] == -1 else p["top_k"]
                 )
-                key = (ids, setting, bug)
+                key = (ids, setting, bug, p["max_new_tokens"])
                 if key not in self.memo:
                     exact = exact_continuations(
                         self.target, torch.tensor(ids), p["max_new_tokens"], setting, None
@@ -187,17 +239,11 @@ class _FakeSglang(types.ModuleType):
 
 
 def _pad(exact: dict[tuple[int, ...], float]) -> dict[tuple[int, ...], float]:
-    first: Counter[int] = Counter()
-    zero: Counter[int] = Counter()
+    pairs: dict[tuple[int, ...], float] = {}
     for ids, p in exact.items():
-        first[ids[0]] += p  # type: ignore[assignment]
-        zero[ids[0]] += p if ids[1] == 0 else 0.0  # type: ignore[assignment]
-    out = {}
-    for ids, p in exact.items():
-        p0 = zero[ids[0]] / first[ids[0]]
-        accept = min(1.0, 11 * p0)
-        out[ids] = p * (accept / p0 if ids[1] == 0 else (1 - accept) / (1 - p0))
-    return out
+        pairs[ids[:2]] = pairs.get(ids[:2], 0.0) + p
+    new = drv.padded_pairs(pairs, _config()["known_issue"]["trees"])
+    return {ids: p * new.get(ids[:2], 0.0) / pairs[ids[:2]] for ids, p in exact.items()}
 
 
 @pytest.mark.skipif(
@@ -218,8 +264,10 @@ def test_the_whole_driver_tells_a_correct_engine_from_the_reported_bug(
     fake = _FakeSglang(padded)
     monkeypatch.setitem(sys.modules, "sglang", fake)
     monkeypatch.setenv("FLASHSPEC_COMMIT", "abc123")
+    for key, value in _config()["engine"]["env"].items():
+        monkeypatch.setenv(key, value)
     argv = ["x", "--config", str(CONFIG), "--out", str(tmp_path), "--n", "3000"]
-    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,topk4"])
+    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,topk6"])
     drv.main()
     report = json.loads((tmp_path / "report.json").read_text())
     decision = report["decision"]
@@ -227,6 +275,10 @@ def test_the_whole_driver_tells_a_correct_engine_from_the_reported_bug(
     assert decision["known_issue"]["outcome"] == outcome
     assert decision["frozen"] is False and report["meta"]["flashspec_commit"] == "abc123"
     assert decision["cases_planned"] == 34 and len(report["greedy"]) == 7
+    assert {m: p["n"] for m, p in report["probes"].items()} == {
+        "ngram-default": 2000,
+        "ngram-2": 2000,
+    }
     assert fake.live == 0 and len(fake.built) == 8
     assert len({b["seed"] for b in fake.built}) == 8
     with_draft = [b for b in fake.built if "speculative_draft_model_path" in b]

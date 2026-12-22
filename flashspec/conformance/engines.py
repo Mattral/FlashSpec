@@ -368,7 +368,7 @@ class _SglangSampler:
             )
         # SGLang takes the top-p nucleus of the full distribution; the reference takes it
         # after top-k has renormalised.
-        if settings.top_k is not None and settings.top_p is not None:
+        if settings.top_k is not None and settings.top_p not in (None, 1.0):
             raise UnsupportedSettingError(
                 "SGLang applies top_p to the distribution before top_k, the reference after it"
             )

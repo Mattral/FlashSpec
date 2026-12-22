@@ -32,12 +32,14 @@ from flashspec.conformance import (  # noqa: E402
     OracleSpec,
     SamplingSettings,
     build_oracle_pair,
+    chi_square_gof,
     exact_continuations,
+    make_binning,
     run_suite,
     sglang_engine,
 )
 from flashspec.conformance.suites import DEFAULT_PROMPT  # noqa: E402
-from scripts import conformance_vllm as shared  # noqa: E402  (no vLLM import at module level)
+from scripts import conformance_vllm as shared  # noqa: E402  (imports no vLLM)
 
 
 def _log(msg: str) -> None:
@@ -158,33 +160,75 @@ def excess_z(count: int, n: int, p: float) -> float:
     return float((count - n * p) / (n * p * (1 - p)) ** 0.5)
 
 
-def known_issue(
-    rule: dict[str, Any], suite: dict[str, Any], z_scores: dict[str, float]
+def padded_pairs(
+    pairs: dict[tuple[int, ...], float], trees: dict[Any, dict[str, Any]]
+) -> dict[tuple[int, ...], float]:
+    """Predict the first two tokens under the padding mechanism of the known issue.
+
+    ``pairs`` is the exact distribution of (token 1, token 2). ``trees`` gives, for each
+    first token, the root's real child (or None) and the number of token-0 pads.
+    """
+    first: dict[int, float] = {}
+    for (a, _), p in pairs.items():
+        first[a] = first.get(a, 0.0) + p
+    out: dict[tuple[int, ...], float] = {}
+    for a, mass in first.items():
+        target = {ids[1]: p / mass for ids, p in pairs.items() if ids[0] == a}
+        tree = trees.get(a, trees["default"])
+        drawn = {}
+        if tree["child"] is not None:
+            drawn[tree["child"]] = target.get(tree["child"], 0.0)
+        drawn[0] = min(tree["pads"] * target.get(0, 0.0), 1.0 - sum(drawn.values()))
+        left = max(0.0, 1.0 - sum(drawn.values()))
+        rest = {t: p for t, p in target.items() if t not in drawn}
+        scale = left / sum(rest.values()) if rest else 0.0
+        for t, p in [*drawn.items(), *((t, p * scale) for t, p in rest.items())]:
+            if p > 0:
+                out[(a, t)] = mass * p
+    return out
+
+
+def probe_result(
+    samples: list[tuple[int, ...]],
+    pairs: dict[tuple[int, ...], float],
+    predicted: dict[tuple[int, ...], float],
 ) -> dict[str, Any]:
-    """Apply the config's ``known_issue`` rule; ``z_scores`` maps case names to excess_z."""
-    verdicts = {c["name"]: c.get("verdict") for c in suite["cases"]}
+    """Compare probe samples with the reference and with the padding prediction."""
+    n = len(samples)
+    return {
+        "n": n,
+        "p_reference": chi_square_gof(samples, pairs, make_binning(pairs, n)).p_value,
+        "p_predicted": chi_square_gof(samples, predicted, make_binning(predicted, n)).p_value,
+        "pair_counts": {f"{a},{b}": c for (a, b), c in sorted(Counter(samples).items())},
+    }
 
-    def method(name: str) -> str:
-        return name.split("/")[1]
 
-    primary = [verdicts.get(name) for name in rule["primary_cases"]]
-    comparison = [v for name, v in verdicts.items() if method(name) == rule["comparison_method"]]
-    excess = [z_scores.get(name, 0.0) >= rule["min_z"] for name in rule["primary_cases"]]
-    if (
-        all(v == "fail" for v in primary)
-        and all(excess)
-        and comparison
-        and all(v == "pass" for v in comparison)
-    ):
-        outcome = "reproduced"
-    elif all(v == "pass" for v in primary):
-        outcome = "not_reproduced"
-    else:
-        outcome = "unclear"
+def known_issue(
+    rule: dict[str, Any],
+    suite: dict[str, Any],
+    z_scores: dict[str, float],
+    probes: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Apply the config's ``known_issue`` rule.
+
+    ``z_scores`` maps case names to :func:`excess_z`, ``probes`` maps methods to
+    :func:`probe_result`.
+    """
+    outcome = "unclear"
+    subject, comparison = probes.get(rule["method"]), probes.get(rule["comparison_method"])
+    if subject and comparison and comparison["p_reference"] >= rule["p_min"]:
+        fits_reference = subject["p_reference"] >= rule["p_min"]
+        fits_prediction = subject["p_predicted"] >= rule["p_min"]
+        if fits_prediction and not fits_reference:
+            outcome = "reproduced"
+        elif fits_reference and not fits_prediction:
+            outcome = "not_reproduced"
     attributed = [
         name
         for name in suite.get("failures", [])
-        if method(name) == rule["method"] and z_scores.get(name, 0.0) >= rule["min_z"]
+        if outcome == "reproduced"
+        and name.split("/")[1] == rule["method"]
+        and z_scores.get(name, 0.0) >= rule["min_z"]
     ]
     return {"issue": rule["issue"], "outcome": outcome, "attributed": attributed}
 
@@ -193,7 +237,7 @@ def final_decision(decision: dict[str, Any], issue: dict[str, Any]) -> dict[str,
     """Split the findings into attributed and new ones and set the verdict."""
     new = [name for name in decision["findings"] if name not in issue["attributed"]]
     out = {**decision, "known_issue": issue, "new_findings": new}
-    if decision["verdict"] == "FINDING" and not new and issue["outcome"] == "reproduced":
+    if decision["verdict"] == "FINDING" and not new:  # attribution needs a reproduction
         out["verdict"] = "KNOWN_BUG_REPRODUCTION"
     return out
 
@@ -246,6 +290,9 @@ def main() -> None:
         raise SystemExit(
             f"SGLang {sglang.__version__} installed, config names {config['engine']['sglang']}"
         )
+    for key, value in config["engine"]["env"].items():
+        if os.environ.get(key) != value:
+            raise SystemExit(f"the config requires {key}={value}")
     frozen = not (args.n or args.settings or args.methods)
     n = args.n or config["statistics"]["n_per_case"]
 
@@ -269,6 +316,7 @@ def main() -> None:
     report_path = args.out / "report.json"
 
     oracle = config["oracle"]
+    dtype = config["engine"]["kwargs"]["dtype"]
     dirs: dict[str, Path] = {}
     targets: dict[str, Any] = {}
     for pair, pinned in oracle["pairs"].items():
@@ -289,6 +337,8 @@ def main() -> None:
                 f"oracle {pair} weights differ from the config: {got} "
                 f"(CPU dispatch {torch.backends.cpu.get_cpu_capability()}; the hashes need AVX2)"
             )
+        # Round to the engine's dtype first, so the reference uses the weights SGLang serves.
+        target, draft = (m.to(getattr(torch, dtype)) for m in (target, draft))
         dirs[pair] = args.out / "oracles" / pair
         target.save_pretrained(dirs[pair] / "target")
         draft.save_pretrained(dirs[pair] / "draft")
@@ -299,7 +349,23 @@ def main() -> None:
     target = targets[next(iter(targets))]
     expected, gaps = shared.greedy_path(target, prompt, new_tokens)
 
+    rule = config["known_issue"]
+    pairs = exact_continuations(target, torch.tensor(prompt), 2, SamplingSettings(), None)
+    predicted = padded_pairs(pairs, rule["trees"])
+    probes: dict[str, dict[str, Any]] = {}
     greedy: list[dict[str, Any]] = []
+
+    def on_build(pair: str, method: str, engine: Recording) -> None:
+        run_greedy(pair, method, engine)
+        if method in (rule["method"], rule["comparison_method"]):
+            size = min(n, rule["n"])
+            solo = sglang_engine(engine, seeded=False, flush_every=1)
+            samples = solo.sample_many(  # type: ignore[attr-defined]
+                torch.tensor(prompt), 2, SamplingSettings(), size, 0
+            )
+            probes[method] = probe_result(samples, pairs, predicted)
+            shown = {k: v for k, v in probes[method].items() if k != "pair_counts"}
+            _log(f"probe {method}: {shown}")
 
     def run_greedy(pair: str, method: str, engine: Recording) -> None:
         family = config["methods"][method]["family"]
@@ -326,7 +392,7 @@ def main() -> None:
             (pair, method) for method, spec in config["methods"].items() for pair in spec["pairs"]
         )
     }
-    engines = Engines(config, dirs, engine_seeds, run_greedy)
+    engines = Engines(config, dirs, engine_seeds, on_build)
     counters: dict[str, Any] = {}
 
     def sampler(case: dict[str, Any]) -> Observed:
@@ -364,7 +430,6 @@ def main() -> None:
         "engine_seeds": {f"{p}/{m}": v for (p, m), v in engine_seeds.items()},
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    rule = config["known_issue"]
     marginals = {
         name: marginal(
             exact_continuations(
@@ -374,26 +439,32 @@ def main() -> None:
                 SamplingSettings(**config["settings"][name]),
                 None,
             ),
-            rule["position"],
-            rule["token"],
+            position=2,
+            token=0,
         )
         for name in settings
     }
 
     def save(suite: dict[str, Any], finished: bool) -> None:
-        body = {"meta": meta, "greedy": greedy, "counters": counters, "suite": suite}
+        body = {
+            "meta": meta,
+            "greedy": greedy,
+            "probes": probes,
+            "counters": counters,
+            "suite": suite,
+        }
         if finished:
             z_scores = {}
             for c in plan:
                 counts = counters.get(c["name"], {}).get("token_counts")
                 if counts:
-                    count = counts[rule["position"] - 1].get(str(rule["token"]), 0)
+                    count = counts[1].get("0", 0)  # token 0 at position 2
                     z_scores[c["name"]] = excess_z(count, n, marginals[c["setting"]])
             speculative = {c["name"] for c in plan if c["speculative"]}
             decision = shared.decide(suite, greedy, counters, speculative, frozen=frozen)
             body["marginals"] = marginals
             body["z_scores"] = z_scores
-            body["decision"] = final_decision(decision, known_issue(rule, suite, z_scores))
+            body["decision"] = final_decision(decision, known_issue(rule, suite, z_scores, probes))
             _log(f"decision: {json.dumps(body['decision'])}")
         tmp = report_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(body, indent=1, default=str))

@@ -33,7 +33,7 @@ CODE = ("flashspec", "scripts/conformance_sglang.py", "scripts/conformance_vllm.
 # label -> (Modal GPU, timeout seconds, extra driver arguments)
 RUNS: dict[str, tuple[str, int, list[str]]] = {
     # Does every engine build and every counter work? One setting, few samples.
-    "a10g-smoke": ("A10G", 1800, ["--n", "1000", "--settings", "T1,topk4"]),
+    "a10g-smoke": ("A10G", 1800, ["--n", "1000", "--settings", "T1,topk6"]),
     # Timing at the full sample count for the slowest kind of case.
     "a10g-timing": ("A10G", 1200, ["--settings", "T1", "--methods", "plain,ngram-default"]),
     "a10g-main": ("A10G", 3 * 3600, []),
@@ -43,7 +43,9 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("build-essential")  # SGLang compiles its n-gram store and kernels at start-up
     # The index holds the PyTorch build that SGLang 1.0.1 says it is tested with.
-    .pip_install("sglang==1.0.1", "pyyaml", extra_index_url="https://download.pytorch.org/whl/cu134")
+    .pip_install(
+        "sglang==1.0.1", "pyyaml", extra_index_url="https://download.pytorch.org/whl/cu134"
+    )
     .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec", ignore=["**/__pycache__"])
     .add_local_file(str(ROOT / "scripts" / "__init__.py"), "/root/repo/scripts/__init__.py")
     .add_local_file(
@@ -109,6 +111,7 @@ def check(label: str, stamp: str, extra: list[str], commit: str) -> dict[str, An
                 **os.environ,
                 "ATEN_CPU_CAPABILITY": "avx2",  # the pinned oracle hashes hold under AVX2
                 "FLASHSPEC_COMMIT": commit,
+                "SGLANG_ENABLE_COLOCATED_BATCH_GEN": "1",  # required by the config
             },
         )
         while True:  # publish every 5 minutes so a killed container keeps its partial report
@@ -186,7 +189,8 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
         record.update(status="error", error=f"{type(exc).__name__}: {exc}")
         path.write_text(json.dumps(record, indent=1) + "\n")
         raise
-    record.update(status="finished", **{k: v for k, v in summary.items() if k != "log_tail"})
+    status = "finished" if summary["returncode"] == 0 else "driver failed"
+    record.update(status=status, **{k: v for k, v in summary.items() if k != "log_tail"})
     path.write_text(json.dumps(record, indent=1) + "\n")
     print("\n".join(summary["log_tail"]))
     print(f"finished: return code {summary['returncode']}; collected into {_collect(label, stamp)}")

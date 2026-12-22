@@ -15,40 +15,48 @@ engine:                    # keyword arguments every sglang.Engine gets, besides
   sglang: "1.0.1"
   gpu: A10G
   kwargs:
-    dtype: float32
-    attention_backend: triton   # SGLang's default here (FlashInfer attention) has no float32 kernels
-    page_size: 1                # required for draft trees with this backend
+    dtype: float16         # SGLang's CUDA kernels have no float32 version
     skip_tokenizer_init: true
     context_length: 64
     mem_fraction_static: 0.3
     max_running_requests: 128
     cuda_graph_max_bs_decode: 128   # CUDA graphs stay on, as in SGLang's defaults
     log_level: warning
+  env:                     # the scheduler waits until a whole generate call has arrived, so that a
+    SGLANG_ENABLE_COLOCATED_BATCH_GEN: "1"   # cold group is prefilled before any of it is decoded
 
-oracle:                    # the same oracles as conformance_vllm_1 (hashes hold under AVX2 dispatch)
+oracle:                    # hashes are of the float32 weights and hold under AVX2 dispatch
   hidden_size: 256
   intermediate_size: 512
-  seed: 0
+  seed: 3                  # not the seed of the vLLM runs: see precision
   pairs:
     wide:                  # mostly rejected drafts
       draft_noise: 0.5
       sha256:
-        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
-        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+        target: 6d83a88d21ffbc24e722cc58ebaa7a511f2ece383413fecd5688d871d78d371c
+        draft: 7926b4d7af3f27d76c5c000b976ba8bbba9adc25ccb6f64ff2f1737cdce7415f
     close:                 # mostly accepted drafts
       draft_noise: 0.1
       sha256:
-        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
-        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+        target: 6d83a88d21ffbc24e722cc58ebaa7a511f2ece383413fecd5688d871d78d371c
+        draft: 1e06f232a7c8f0ce8f718a770369560b2cd1048fd30376c1c8ad69f44da8613b
+  precision: >-
+    The weights are rounded to float16 before they are saved, and the reference uses the same
+    rounded weights with float32 arithmetic, so only arithmetic rounding separates the two. On a
+    CPU, float16 arithmetic moves the exact distribution by a TV of at most 0.0027 in every
+    setting (chi-square shift at most 2.9 at n=50000) and gives no mass to impossible samples.
+    The oracle seed and the top_k, top_p and min_p values were chosen on a CPU, before any
+    scored run, so that no cutoff on a reachable prefix lies within rounding error of a token:
+    with the vLLM runs' oracle, top_p 0.8 moved the distribution by 0.14.
 prompt: default            # flashspec.conformance.suites.DEFAULT_PROMPT
 new_tokens: 4
 
 settings:                  # each alone. repetition_penalty is out: SGLang counts generated tokens only
   T1: {}
   T0.7: {temperature: 0.7}
-  topk4: {top_k: 4}
-  topp0.8: {top_p: 0.8}
-  minp0.1: {min_p: 0.1}
+  topk6: {top_k: 6}
+  topp0.86: {top_p: 0.86}
+  minp0.12: {min_p: 0.12}
   topp0.01: {top_p: 0.01}  # one possible continuation; tested by the impossible-sample rule only
 
 # family: control | test | must_fail. pairs: which drafts to use (n-gram and plain need none).
@@ -115,11 +123,11 @@ statistics:
     delta is detectable_tv(bins - 1, n, 0.01/84): the binned TV rejected with about 90%
     probability by a large-sample approximation, lower for some shapes with hundreds of bins.
   delta_per_setting:
-    T1: {bins: 148, delta: 0.0229, pooled: 0.00963}
-    T0.7: {bins: 62, delta: 0.0193, pooled: 0.00302}
-    topk4: {bins: 99, delta: 0.0212, pooled: 0.00267}
-    topp0.8: {bins: 11, delta: 0.0145, pooled: 0.0}
-    minp0.1: {bins: 17, delta: 0.0155, pooled: 0.0}
+    T1: {bins: 323, delta: 0.0270, pooled: 0.01932}
+    T0.7: {bins: 154, delta: 0.0231, pooled: 0.00649}
+    topk6: {bins: 289, delta: 0.0264, pooled: 0.01114}
+    topp0.86: {bins: 60, delta: 0.0192, pooled: 0.0}
+    minp0.12: {bins: 34, delta: 0.0174, pooled: 0.0}
     topp0.01: {bins: 1, delta: null, pooled: 0.0}   # impossible-sample rule only
   independence: >-
     Requests in a case share the n-gram store, so earlier outputs choose later drafts. For a
@@ -131,26 +139,48 @@ greedy_check:
     Per engine, one temperature-0 continuation; it must equal the reference argmax path.
   near_tie_gap: 1.0e-4
 
+speculation_check: >-
+  A speculative case that proposed no draft tokens makes the run INVALID. For n-gram drafts SGLang's
+  counter includes the pads, so it shows that verification ran, not that the store had candidates;
+  accepted tokens are reported per case.
+
 known_issue:               # question 2, decided by the driver from this rule
   issue: sgl-project/sglang#43725
+  probe: >-
+    Outside the suite, on the ngram-default and ngram-2 engines: n requests at T=1, unseeded, two new
+    tokens, one request at a time with a cache flush before each, so the store holds only the
+    prompt. The pair (token 1, token 2) is compared by chi-square with the reference and with the
+    distribution that the padding mechanism predicts.
+  n: 2000
   method: ngram-default
-  token: 0
-  position: 2              # the first token that speculation can produce
-  primary_cases: [close/ngram-default/cold/seeded/T1, close/ngram-default/cold/unseeded/T1]
   comparison_method: ngram-2
-  min_z: 5.0
-  predicted: >-
-    With no real candidate in the store, 11 pads accept token 0 with probability min(1, 11 p(0)):
-    P(token 0 at position 2) rises from 0.833 to 0.999 at T1, a TV of about 0.17. Real candidates
-    make it smaller.
+  # Draft trees of ngram-default when the store holds only the prompt, printed by SGLang 1.0.1's own
+  # n-gram code (kernels/jit/csrc/ngram_corpus, commit 48602b7, compiled on a CPU). For each first
+  # token: the one real child of the root, if any, and the number of token-0 pads under the root.
+  trees:
+    0: {child: 3, pads: 4}
+    3: {child: 7, pads: 5}
+    7: {child: 11, pads: 6}
+    11: {child: 3, pads: 7}
+    default: {child: null, pads: 11}
+  prediction: >-
+    The kernel tries the root's children in order with one coin, adding p(token) each time, so m pads
+    accept token 0 with probability min(m p(0), 1 - p(child)); a rejection samples from the target
+    without the tried tokens. P(token 0 at position 2) rises from 0.337 to 0.867.
+  p_min: 0.001             # "fits" means p >= p_min, "rejects" means p < p_min
   reproduced: >-
-    Both primary cases fail; in both, token 0 at position 2 is more frequent than the reference
-    with z of at least min_z; and every comparison_method case passes.
-  not_reproduced: Both primary cases pass.
+    The ngram-default probe rejects the reference and fits the prediction, and the ngram-2 probe fits
+    the reference.
+  not_reproduced: >-
+    The ngram-default probe fits the reference and rejects the prediction, and the ngram-2 probe fits
+    the reference.
   unclear: Anything else.
   attribution: >-
-    A failing ngram-default case with that z at position 2 is attributed to the issue. Every other
-    failing test is a new finding.
+    If the issue is reproduced, a failing ngram-default case in which token 0 at position 2 is more
+    frequent than the reference by min_z standard errors is attributed to it. This is provisional: a
+    second defect in the same case would not be separated. A follow-up run with the padding removed
+    settles it. Every other failing test is a new finding.
+  min_z: 5.0
 
 decision_rule:
   INVALID: >-
@@ -166,6 +196,5 @@ decision_rule:
   NO_DEVIATION_DETECTED: No test case fails. Reported with each delta and the blind spots.
 blind_spots: >-
   Deviations below delta; mass inside the pooled bin; settings alone, not combined; penalties;
-  FlashInfer attention, the default on this GPU; EAGLE and MTP drafts, which need trained heads;
-  external n-gram corpora; other GPUs, dtypes, batch shapes and SGLang versions; real vocabularies
-  and longer outputs.
+  EAGLE and MTP drafts, which need trained heads; external n-gram corpora; other GPUs, dtypes, batch
+  shapes and SGLang versions; real vocabularies and longer outputs.
