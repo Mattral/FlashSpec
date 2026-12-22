@@ -1,0 +1,386 @@
+[
+  {
+    "object_id": "ap-0Mgu5Zh504l5LJpHJmHOJ4",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.01788925"
+  },
+  {
+    "object_id": "ap-0Mgu5Zh504l5LJpHJmHOJ4",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00038841"
+  },
+  {
+    "object_id": "ap-0Mgu5Zh504l5LJpHJmHOJ4",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.13474979"
+  },
+  {
+    "object_id": "ap-0Mgu5Zh504l5LJpHJmHOJ4",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.03391684"
+  },
+  {
+    "object_id": "ap-4Fc6iuId6IpOhv8p6FhL9e",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.01164142"
+  },
+  {
+    "object_id": "ap-4Fc6iuId6IpOhv8p6FhL9e",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00023094"
+  },
+  {
+    "object_id": "ap-4Fc6iuId6IpOhv8p6FhL9e",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.08689987"
+  },
+  {
+    "object_id": "ap-4Fc6iuId6IpOhv8p6FhL9e",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.02310092"
+  },
+  {
+    "object_id": "ap-52zNC5yZETCXHO8IEM3ugV",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.00016334"
+  },
+  {
+    "object_id": "ap-52zNC5yZETCXHO8IEM3ugV",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.00096573"
+  },
+  {
+    "object_id": "ap-9YYLgWYHlpNrPJwmHmBXp7",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.03491554"
+  },
+  {
+    "object_id": "ap-9YYLgWYHlpNrPJwmHmBXp7",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000283"
+  },
+  {
+    "object_id": "ap-9YYLgWYHlpNrPJwmHmBXp7",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.27004987"
+  },
+  {
+    "object_id": "ap-9YYLgWYHlpNrPJwmHmBXp7",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.05160953"
+  },
+  {
+    "object_id": "ap-OD8Sc7OKvjeoT1cQkUKtGy",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.09031111"
+  },
+  {
+    "object_id": "ap-OD8Sc7OKvjeoT1cQkUKtGy",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000252"
+  },
+  {
+    "object_id": "ap-OD8Sc7OKvjeoT1cQkUKtGy",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.69849997"
+  },
+  {
+    "object_id": "ap-OD8Sc7OKvjeoT1cQkUKtGy",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.13349110"
+  },
+  {
+    "object_id": "ap-PgKqEGopZRu1OPSfPxXeaR",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.01430978"
+  },
+  {
+    "object_id": "ap-PgKqEGopZRu1OPSfPxXeaR",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "T4",
+    "cost": "0.06036940"
+  },
+  {
+    "object_id": "ap-PgKqEGopZRu1OPSfPxXeaR",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000252"
+  },
+  {
+    "object_id": "ap-PgKqEGopZRu1OPSfPxXeaR",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.02115165"
+  },
+  {
+    "object_id": "ap-Vu0QOm6WebeYwVc5iCW8a2",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.02496669"
+  },
+  {
+    "object_id": "ap-Vu0QOm6WebeYwVc5iCW8a2",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "T4",
+    "cost": "0.10532824"
+  },
+  {
+    "object_id": "ap-Vu0QOm6WebeYwVc5iCW8a2",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000503"
+  },
+  {
+    "object_id": "ap-Vu0QOm6WebeYwVc5iCW8a2",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.03690389"
+  },
+  {
+    "object_id": "ap-Y341pXo6z36BW3yH15PiYn",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.00262280"
+  },
+  {
+    "object_id": "ap-Y341pXo6z36BW3yH15PiYn",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00005232"
+  },
+  {
+    "object_id": "ap-Y341pXo6z36BW3yH15PiYn",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.01814990"
+  },
+  {
+    "object_id": "ap-Y341pXo6z36BW3yH15PiYn",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.00629344"
+  },
+  {
+    "object_id": "ap-b03PB9ZyfsFbgc9BuU6A27",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.01467899"
+  },
+  {
+    "object_id": "ap-b03PB9ZyfsFbgc9BuU6A27",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000252"
+  },
+  {
+    "object_id": "ap-b03PB9ZyfsFbgc9BuU6A27",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.11353284"
+  },
+  {
+    "object_id": "ap-b03PB9ZyfsFbgc9BuU6A27",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.02169739"
+  },
+  {
+    "object_id": "ap-eVNS1nO3m9yWOVH4XU2UdC",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.00384050"
+  },
+  {
+    "object_id": "ap-eVNS1nO3m9yWOVH4XU2UdC",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "T4",
+    "cost": "0.01470548"
+  },
+  {
+    "object_id": "ap-eVNS1nO3m9yWOVH4XU2UdC",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00009333"
+  },
+  {
+    "object_id": "ap-eVNS1nO3m9yWOVH4XU2UdC",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.01055993"
+  },
+  {
+    "object_id": "ap-kJ4aniHpdNxSgUBgMBabpN",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.01898835"
+  },
+  {
+    "object_id": "ap-kJ4aniHpdNxSgUBgMBabpN",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "T4",
+    "cost": "0.08010711"
+  },
+  {
+    "object_id": "ap-kJ4aniHpdNxSgUBgMBabpN",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000253"
+  },
+  {
+    "object_id": "ap-kJ4aniHpdNxSgUBgMBabpN",
+    "description": "flashspec-vllm-pilot",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.02806716"
+  },
+  {
+    "object_id": "ap-kMPj45DTm7xaX12QbLIxJ0",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.00014699"
+  },
+  {
+    "object_id": "ap-kMPj45DTm7xaX12QbLIxJ0",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.00126996"
+  },
+  {
+    "object_id": "ap-mQulFjHCajDwNwhL1XTgvm",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Memory",
+    "cost": "0.02396442"
+  },
+  {
+    "object_id": "ap-mQulFjHCajDwNwhL1XTgvm",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00000108"
+  },
+  {
+    "object_id": "ap-mQulFjHCajDwNwhL1XTgvm",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "A10G",
+    "cost": "0.18534985"
+  },
+  {
+    "object_id": "ap-mQulFjHCajDwNwhL1XTgvm",
+    "description": "flashspec-conformance-vllm",
+    "environment": "main",
+    "interval_start": "2026-12-21T00:00:00",
+    "resource": "CPU",
+    "cost": "0.03542242"
+  }
+]
