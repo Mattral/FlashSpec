@@ -4,10 +4,11 @@
     python scripts/conformance_report.py --check   # exit 1 if the block is stale
 
 Every number comes from ``benchmarks/results/conformance/*.json``, written by
-``python -m flashspec.conformance run``, and from the frozen vLLM runs in
-``benchmarks/results/conformance_vllm/*/*/report.json``, written by
-``scripts/conformance_vllm.py``. ``tests/unit/test_conformance.py`` fails when
-either block differs from what this script renders.
+``python -m flashspec.conformance run``, and from the frozen vLLM and SGLang runs in
+``benchmarks/results/conformance_{vllm,sglang}/*/*/report.json``, written by
+``scripts/conformance_vllm.py`` and ``scripts/conformance_sglang.py``.
+``tests/unit/test_conformance.py`` fails when a block differs from what this script
+renders.
 """
 
 from __future__ import annotations
@@ -29,7 +30,22 @@ VLLM_RESULTS = ROOT / "benchmarks" / "results" / "conformance_vllm"
 VLLM_BEGIN = "<!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->"
 VLLM_END = "<!-- END GENERATED: conformance-vllm -->"
 
-__all__ = ["BEGIN", "END", "VLLM_BEGIN", "VLLM_END", "render", "render_vllm", "replace_block"]
+SGLANG_RESULTS = ROOT / "benchmarks" / "results" / "conformance_sglang"
+SGLANG_BEGIN = "<!-- BEGIN GENERATED: conformance-sglang (scripts/conformance_report.py) -->"
+SGLANG_END = "<!-- END GENERATED: conformance-sglang -->"
+
+__all__ = [
+    "BEGIN",
+    "END",
+    "SGLANG_BEGIN",
+    "SGLANG_END",
+    "VLLM_BEGIN",
+    "VLLM_END",
+    "render",
+    "render_sglang",
+    "render_vllm",
+    "replace_block",
+]
 
 
 def _sig(value: float, digits: int = 3) -> str:
@@ -177,10 +193,76 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
     return lines
 
 
-def render_vllm() -> str:
-    """Return the vLLM block body: one entry per frozen run with a decision."""
+def _sglang_run(report: dict[str, Any], path: Path) -> list[str]:
+    import yaml
+
+    meta, suite, decision = report["meta"], report["suite"], report["decision"]
+    config = yaml.safe_load(meta["config_text"])
+    by_family: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for case in suite["cases"]:
+        by_family[_family(case)].append(case)
+    tests, controls, must_fail = by_family["test"], by_family["control"], by_family["must_fail"]
+    greedy, issue = report["greedy"], decision["known_issue"]
+
+    def count(group: list[dict[str, Any]], verdict: str) -> str:
+        return f"{sum(c['verdict'] == verdict for c in group)} of {len(group)}"
+
+    def p_text(p: float) -> str:
+        return "below 1e-300" if p == 0 else _sig(p)
+
+    def smallest(group: list[dict[str, Any]]) -> str:
+        ps = [c["gof"]["p_value"] for c in group if c["gof"]["df"] > 0]
+        return p_text(min(ps)) if ps else "one bin"
+
+    patch = f" with {meta['sglang_patch']} applied" if meta["sglang_patch"] else ""
+    lines = [
+        f"**`{config['name']}` on {meta['cuda_device']}: {decision['verdict']}.** "
+        f"SGLang {meta['sglang']}{patch}, torch {meta['torch']}, N = {meta['n']:,} per case, seed "
+        f"{suite['plan']['seed']}. Tests: {count(tests, 'pass')} pass after Holm. "
+        f"Failures attributed to {issue['issue']}: {len(issue['attributed'])}; other failures: "
+        f"{len(decision['new_findings'])}. Controls: {count(controls, 'pass')} pass. Must-fail "
+        f"controls: {count(must_fail, 'fail')} fail (smallest TV "
+        f"{_sig(min(c['gof']['tv_binned'] for c in must_fail))}). Greedy checks: "
+        f"{sum(g['status'] == 'match' for g in greedy)} of {len(greedy)} match. "
+        f"[`{path.relative_to(ROOT)}`]({_link(path)}).",
+        "",
+        "| method | store | tests | smallest p | largest test TV |",
+        "|---|---|---|---|---|",
+    ]
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for case in tests:
+        _, method, store, _, _ = case["name"].split("/")
+        groups[(method, store)].append(case)
+    for (method, store), group in groups.items():
+        lines.append(
+            f"| `{method}` | {store} | {count(group, 'pass')} pass | {smallest(group)} | "
+            f"{_sig(max(c['gof']['tv_binned'] for c in group))} |"
+        )
+    exact = report["marginals"]["T1"]
+    lines += [
+        "",
+        f"Probe for {issue['issue']}, one request per cache flush at T=1: **{issue['outcome']}**. "
+        f"The exact share of token 0 at position 2 is {_sig(exact)}.",
+        "",
+        "| method | requests | share of token 0 at position 2 | p, exact reference "
+        "| p, padding prediction |",
+        "|---|---|---|---|---|",
+    ]
+    for method, probe in report["probes"].items():
+        zeros = sum(c for k, c in probe["pair_counts"].items() if k.split(",")[1] == "0")
+        lines.append(
+            f"| `{method}` | {probe['n']:,} | {_sig(zeros / probe['n'])} | "
+            f"{p_text(probe['p_reference'])} | {p_text(probe['p_predicted'])} |"
+        )
+    return lines
+
+
+def _frozen_runs(
+    results: Path,
+) -> tuple[list[tuple[str, Path, dict[str, Any]]], list[Path]]:
+    """Return the frozen runs with a decision, oldest first, and those without one."""
     reports, incomplete = [], []
-    for path in sorted(VLLM_RESULTS.glob("*/*/report.json")):
+    for path in sorted(results.glob("*/*/report.json")):
         report = json.loads(path.read_text(encoding="utf-8"))
         if not report["meta"].get("frozen"):
             continue
@@ -188,14 +270,44 @@ def render_vllm() -> str:
             reports.append((report["meta"]["started_utc"], path, report))
         else:
             incomplete.append(path)
+    return sorted(reports, key=lambda item: item[0]), incomplete
+
+
+def _incomplete(paths: list[Path]) -> list[str]:
+    out: list[str] = []
+    for path in paths:
+        name = path.relative_to(ROOT)
+        out += [f"Incomplete frozen run (no decision, so INVALID): [`{name}`]({_link(path)}).", ""]
+    return out
+
+
+def render_sglang() -> str:
+    """Return the SGLang block body: one entry per frozen run with a decision."""
+    reports, incomplete = _frozen_runs(SGLANG_RESULTS)
+    if not reports and not incomplete:
+        return "\nNo frozen SGLang runs yet.\n"
+    out: list[str] = [""]
+    for _, path, report in reports:
+        out += _sglang_run(report, path) + [""]
+    out += _incomplete(incomplete)
+    out.append(
+        "Each row pools the test cases of one method, over every setting, oracle pair and seed "
+        "mode; p-values are before the Holm correction. A cold store is flushed before every "
+        "group of requests, a warm one is not."
+    )
+    out.append("")
+    return "\n".join(out)
+
+
+def render_vllm() -> str:
+    """Return the vLLM block body: one entry per frozen run with a decision."""
+    reports, incomplete = _frozen_runs(VLLM_RESULTS)
     if not reports and not incomplete:
         return "\nNo frozen vLLM runs yet.\n"
     out: list[str] = [""]
-    for _, path, report in sorted(reports, key=lambda item: item[0]):
+    for _, path, report in reports:
         out += _vllm_run(report, path) + [""]
-    for path in incomplete:
-        name = path.relative_to(ROOT)
-        out += [f"Incomplete frozen run (no decision, so INVALID): [`{name}`]({_link(path)}).", ""]
+    out += _incomplete(incomplete)
     out.append(
         "Each row pools the test cases run under that setting, over every oracle pair and method; "
         "p-values are before the Holm correction. delta is the binned TV the test detects "
@@ -222,6 +334,8 @@ def main() -> int:
     updated = replace_block(text, render())
     if VLLM_BEGIN in updated:
         updated = replace_block(updated, render_vllm(), VLLM_BEGIN, VLLM_END)
+    if SGLANG_BEGIN in updated:
+        updated = replace_block(updated, render_sglang(), SGLANG_BEGIN, SGLANG_END)
     if args.check:
         if updated != text:
             print("docs/conformance.md is stale: run python scripts/conformance_report.py")

@@ -294,6 +294,16 @@ def test_docs_vllm_block_is_generated_from_frozen_runs() -> None:
     assert "lossless" not in block
 
 
+def test_docs_sglang_block_is_generated_from_frozen_runs() -> None:
+    """The SGLang results in docs/conformance.md match the frozen stored reports."""
+    from scripts.conformance_report import SGLANG_BEGIN, SGLANG_END, render_sglang
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "conformance.md").read_text()
+    block = text[text.index(SGLANG_BEGIN) + len(SGLANG_BEGIN) : text.index(SGLANG_END)]
+    assert block == render_sglang(), "run: python scripts/conformance_report.py"
+    assert "lossless" not in block
+
+
 def test_docs_results_block_is_generated_from_stored_reports() -> None:
     """docs/conformance.md shows exactly what the stored reports say."""
     from scripts.conformance_report import BEGIN, END, render
