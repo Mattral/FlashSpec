@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -102,8 +103,11 @@ def build_oracle_pair(spec: OracleSpec | None = None) -> tuple[LlamaForCausalLM,
     Returns
     -------
     tuple[LlamaForCausalLM, LlamaForCausalLM]
-        The target and the draft, in eval mode. The same ``spec`` always
-        gives bit-identical weights.
+        The target and the draft, in eval mode. The same ``spec`` gives
+        bit-identical weights at any thread count, given the same torch and
+        transformers versions and the same CPU dispatch level (torch's
+        float32 normal sampling differs between AVX2, AVX-512 and the
+        generic path; ``ATEN_CPU_CAPABILITY`` selects one).
     """
     spec = spec or OracleSpec()
     torch.manual_seed(spec.seed)
@@ -117,7 +121,9 @@ def build_oracle_pair(spec: OracleSpec | None = None) -> tuple[LlamaForCausalLM,
     generator = torch.Generator().manual_seed(spec.seed + 1)
     with torch.no_grad():
         for param in draft.parameters():
-            scale = float(param.detach().abs().mean()) or 1.0
+            # math.fsum is exactly rounded: torch's mean depends on the thread count.
+            values = param.detach().abs().flatten().tolist()
+            scale = (math.fsum(values) / len(values)) or 1.0
             noise = torch.randn(param.shape, generator=generator, dtype=param.dtype)
             param.add_(noise * scale * spec.draft_noise)
     draft.generation_config = _generation_config(spec)

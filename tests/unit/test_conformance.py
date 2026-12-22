@@ -54,6 +54,25 @@ def test_oracle_is_deterministic_and_draft_differs() -> None:
     assert t1.config.pad_token_id is None  # a pad id equal to BOS would mask the prompt
 
 
+def test_oracle_weights_do_not_depend_on_the_thread_count() -> None:
+    """Target and draft are bit-identical at any torch thread count (machines differ)."""
+    # Large enough that torch splits reductions across threads (the vLLM check's size).
+    spec = OracleSpec(hidden_size=256, intermediate_size=512, seed=3)
+    before = torch.get_num_threads()
+    built = []
+    try:
+        for threads in (1, 3):
+            torch.set_num_threads(threads)
+            built.append(build_oracle_pair(spec))
+    finally:
+        torch.set_num_threads(before)
+    (t1, d1), (t2, d2) = built
+    for a, b in zip(
+        [*t1.parameters(), *d1.parameters()], [*t2.parameters(), *d2.parameters()], strict=True
+    ):
+        assert torch.equal(a, b)
+
+
 @pytest.mark.parametrize(
     "settings",
     [
@@ -189,6 +208,36 @@ def test_cli_run_writes_a_report_with_provenance(tmp_path: Path) -> None:
     assert report["plan"]["n_per_case"] == 40
 
 
+def test_cli_prints_must_fail_and_invalid_lines(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The summary marks expected failures and lists why a suite is invalid."""
+    import flashspec.conformance.__main__ as cli
+
+    report = {
+        "verdict": "invalid",
+        "cases": [
+            {
+                "name": "mf",
+                "status": "ran",
+                "verdict": "fail",
+                "must_fail": True,
+                "gof": {"p_value": 0.0},
+            },
+        ],
+        "invalid_reasons": ["no test case ran"],
+        "must_fail_not_run": ["mf-2"],
+    }
+    monkeypatch.setattr(cli, "run_suite", lambda *a, **k: dict(report))
+    code = main(["run", "--suite", "flashspec", "--only", "flashspec-auto-T1", "--samples", "10"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "fail (expected)" in err
+    assert "invalid: no test case ran" in err
+    assert "must-fail control not run: mf-2" in err
+    assert "suite verdict: invalid" in err
+
+
 def test_cli_export_oracle(tmp_path: Path) -> None:
     """export-oracle writes both models, a tokenizer and the spec."""
     assert main(["export-oracle", str(tmp_path / "oracle")]) == 0
@@ -232,3 +281,16 @@ def test_docs_results_block_is_generated_from_stored_reports() -> None:
     block = text[text.index(BEGIN) + len(BEGIN) : text.index(END)]
     assert block == render(), "run: python scripts/conformance_report.py"
     assert "No stored reports yet." not in block
+
+
+def test_gof_keeps_counts_and_bin_probabilities_to_rescore_the_statistic() -> None:
+    """A stored result can be re-scored from its own fields."""
+    exact = {(0,): 0.5, (1,): 0.3, (2,): 0.2}
+    samples = [(0,)] * 52 + [(1,)] * 27 + [(2,)] * 21
+    binning = make_binning(exact, len(samples))
+    gof = chi_square_gof(samples, exact, binning)
+    assert sum(gof.observed) == gof.n == 100
+    rescored = sum(
+        (c - p * gof.n) ** 2 / (p * gof.n) for c, p in zip(gof.observed, gof.bin_probs, strict=True)
+    )
+    assert rescored == pytest.approx(gof.statistic)

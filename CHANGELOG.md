@@ -10,7 +10,57 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Conformance kit: `vllm_engine(llm, seeded=True)`, an adapter that samples
+  from a ready `vllm.LLM` (plain or with a `speculative_config`) with
+  token-id prompts. vLLM is imported only when the adapter is used. Each
+  request gets its own seed from a block per case, so cases drawn with
+  `sample_many` never share a seed; `seeded=False` leaves seeds unset, as
+  most users call vLLM.
+  `eos_token_id` is passed as `stop_token_ids`, and outputs of an unexpected
+  length raise an error instead of being scored. Settings vLLM cannot sample
+  as the reference defines them are reported as unsupported: temperature 0
+  (greedy decoding is checked token by token, not with chi-square),
+  temperatures below 1e-2 or above 2, and `min_p` together with `top_p`
+  (vLLM applies `min_p` first, the reference `top_p` first).
+- Conformance kit: samplers may offer `sample_many(...)` to draw a whole case
+  in one call; `run_case` uses it when present.
+- Conformance kit: `Case(must_fail=True)` marks a positive control, an engine
+  setting known to change the distribution. A must-fail control must be
+  rejected at the strictest threshold any test faces (alpha over the number
+  of tests); one that passes makes the suite `invalid`, because the test then
+  lacks the power it claims. A suite that declares must-fail controls and
+  runs none of them is `invalid`. Reports list the reasons
+  (`invalid_reasons`) and any must-fail control that did not run.
+- Conformance kit: `run_suite` computes each reference distribution once per
+  setting and passes it to `run_case` (which also accepts `exact=`), and
+  takes a `checkpoint` callback that receives the partial report after every
+  case.
+- Conformance kit: each goodness-of-fit result keeps its per-bin observed
+  counts and bin probabilities (`observed`, `bin_probs`), so a stored report
+  can be re-scored or pooled without the samples. Impossible samples are
+  counted in `impossible_samples`, not in `observed`.
+- `benchmarks/configs/conformance_vllm_1.yaml`, `scripts/conformance_vllm.py`
+  and `gpu_runs/modal_conformance_vllm.py`: a pre-registered check of vLLM
+  speculative decoding with a draft model against the exact reference, with
+  must-fail controls, a greedy check per engine, and vLLM's
+  speculative-decoding counters recorded per case.
+
+### Changed
+- Conformance kit: a suite in which no test case ran (only controls, or every
+  test unsupported) is now `invalid` instead of `pass`, so
+  `python -m flashspec.conformance run` exits 1 for it. Such a suite checked
+  nothing. Reports carry `"schema": 2`.
+
 ### Fixed
+- Conformance kit: `build_oracle_pair` gave a different draft model at
+  different torch thread counts, because the noise scale came from a
+  multi-threaded mean whose rounding depends on how the work is split. The
+  scale is now an exactly rounded sum (`math.fsum`), so the same spec gives
+  the same draft at any thread count. Weights still depend on torch's CPU
+  dispatch level (AVX2, AVX-512 or generic), which `ATEN_CPU_CAPABILITY`
+  fixes. Drafts built with the same spec before this change differ slightly
+  from the new ones.
 - Advisor: charges verify forwards correctly with the next `transformers`
   release, which would otherwise be charged from the wrong table after a
   full draft. Its assisted decoding sets the target's recorded recurrent

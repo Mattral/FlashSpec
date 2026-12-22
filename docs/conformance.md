@@ -43,6 +43,15 @@ Holm-Bonferroni at a family-wise alpha of 0.01.
 **Controls.** Every suite first runs plain `generate(do_sample=True)` under
 some of the same settings. If a control fails, the reference itself is in
 doubt and the suite reports `invalid` instead of blaming the implementation.
+A suite in which no test case ran (only controls, or every test unsupported)
+is also `invalid`: it has checked nothing.
+
+**Must-fail controls.** A case marked `Case(..., must_fail=True)` runs an
+engine setting known to change the distribution, such as a lossy
+verification mode. It must be rejected at the strictest threshold any test
+faces (alpha divided by the number of tests that ran); if it passes, the test
+lacks the power the suite claims and the suite is `invalid`. They are
+optional; a suite that declares them but runs none of them is `invalid`.
 
 **Effect size and noise floor.** Each case also reports the total variation
 distance between the observed and exact bin frequencies, next to the 99th
@@ -130,13 +139,61 @@ report = run_suite(
 print(report["verdict"], report["cases"][0]["gof"])
 ```
 
+A sampler may also offer `sample_many(prompt_ids, new_tokens, settings, n,
+seed)`, which returns all `n` continuations of a case at once; `run_case` uses
+it when present, so batched engines are checked as they are normally used.
+
+### vLLM
+
+`vllm_engine(llm)` adapts a ready `vllm.LLM`, plain or with a
+`speculative_config`, and draws each case in one `generate` call with token-id
+prompts:
+
+```python
+from pathlib import Path
+from vllm import LLM
+from flashspec.conformance import save_oracle_pair, vllm_engine
+
+# save the target and draft (vLLM's CPU attention needs head_dim 64 or more)
+spec = OracleSpec(hidden_size=256, intermediate_size=512)
+save_oracle_pair(spec, Path("oracle"))
+llm = LLM(
+    model="oracle/target", skip_tokenizer_init=True, dtype="float32",
+    max_logprobs=0,  # vLLM's GPU warm-up asks for more logprobs than 16 tokens
+    seed=1,          # give every engine its own seed (see below)
+    speculative_config={"method": "draft_model", "model": "oracle/draft",
+                        "num_speculative_tokens": 2},
+)
+case = Case("vllm-draft-T1", lambda: vllm_engine(llm), SamplingSettings())
+```
+
+Each request gets its own seed from a block per case. `vllm_engine(llm,
+seeded=False)` leaves seeds unset, as most users call vLLM; vLLM then draws
+them from numpy, reseeded with the engine's `seed` at start-up, so engines
+built with the same seed give the same draws. Settings vLLM does not sample
+as the reference defines them are reported as unsupported: temperature 0
+(check greedy decoding token by token instead), temperatures below 1e-2 or
+above 2, and `min_p` together with `top_p` (vLLM applies `min_p` first). On a
+GPU, start vLLM's workers with `VLLM_WORKER_MULTIPROC_METHOD=spawn`.
+
+`scripts/conformance_vllm.py` runs a whole pre-registered check from a config
+(`benchmarks/configs/conformance_vllm_1.yaml`): must-fail controls, a greedy
+check per engine, and vLLM's speculative-decoding counters per case, which
+show that each engine really proposed drafts. `gpu_runs/modal_conformance_vllm.py`
+runs it on a Modal GPU.
+
 ## Reading a report
 
-`verdict` is `pass`, `fail` or `invalid`. Each case records its settings,
-`p_value`, `statistic`, `df`, `tv_binned`, `tv_null_q99`, `impossible_samples`
-with examples, and the time per sample. The `plan` block records alpha, the
-correction, `N`, the seed, the prompt and the case list, all fixed before any
-sampling.
+`verdict` is `pass`, `fail` or `invalid`; `invalid_reasons` says why a suite
+is invalid, and `must_fail_not_run` lists must-fail controls that did not
+run. Each case records its settings, `p_value`, `statistic`, `df`,
+`tv_binned`, `tv_null_q99`, `impossible_samples` with examples, the time per
+sample, and whether it was drawn as one batch (`batched`). `observed` and
+`bin_probs` hold the per-bin counts and probabilities, so a case can be
+re-scored without its samples; impossible samples are not in `observed`. The
+report gives `must_fail_alpha`, the bar for must-fail controls. The `plan`
+block records alpha, the correction, `N`, the seed, the prompt and the case
+list, all fixed before any sampling.
 
 Before calling a failure a bug, re-run that case with a fresh seed and four
 times the samples. A real defect fails again, with a total variation distance
@@ -145,7 +202,14 @@ has a single cause.
 
 ## Limits
 
-- Batch size 1. Batched engines can still be checked one sequence at a time.
+- Samplers without `sample_many` are called one sequence at a time; engines
+  that batch internally are only checked in batches through `sample_many`
+  (as the vLLM adapter does).
+- The oracle's weights depend on the torch and `transformers` versions and on
+  torch's CPU dispatch level (AVX2, AVX-512 or generic; `ATEN_CPU_CAPABILITY`
+  picks one). Re-running a stored report reproduces its numbers closely, not
+  exactly, on a different setup; the draft also changed slightly when its
+  noise scale became thread-independent.
 - Small vocabularies only: the reference enumerates every continuation.
   Bugs that only appear with large vocabularies or long contexts are out of
   reach of this method.

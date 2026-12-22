@@ -1,0 +1,231 @@
+"""Modal app for the vLLM conformance check (benchmarks/configs/conformance_vllm_1.yaml).
+
+    # Start (detached, so the run survives the local machine going to sleep):
+    modal run --detach gpu_runs/modal_conformance_vllm.py --label a10g-main
+    # Collect: copy the report from the volume, then delete the volume.
+    modal run gpu_runs/modal_conformance_vllm.py --action collect --label a10g-main --stamp <stamp>
+
+Labels (``RUNS``) fix the GPU and any smoke-test subset; only labels without a subset
+produce a frozen report. The working tree's ``flashspec/``, ``scripts/`` and the config
+must be committed and clean: the commit is recorded with the run.
+
+Results land in ``benchmarks/results/conformance_vllm/<label>/<stamp>/``; the run record
+(app ID, function call ID, commit) in ``gpu_runs/runs/``.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import modal
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = "benchmarks/configs/conformance_vllm_1.yaml"
+# Labels that read another pre-registered config (default: CONFIG).
+CONFIGS: dict[str, str] = {"a10g-1a": "benchmarks/configs/conformance_vllm_1a.yaml"}
+VOLUME_NAME = "flashspec-conformance-vllm"
+VOLUME_PATH = Path("/results")
+
+# label -> (Modal GPU, timeout seconds, extra driver arguments)
+RUNS: dict[str, tuple[str, int, list[str]]] = {
+    "a10g-smoke": (
+        "A10G",
+        1800,
+        [
+            "--pairs",
+            "wide",
+            "--settings",
+            "T1,topk4",
+            "--methods",
+            "plain,greedy-standard,prob-block,fly",
+        ],
+    ),
+    # After the review changes: probabilistic drafts (acceptance counters on GPU) and
+    # unseeded plain top-k on the accept-heavy pair.
+    "a10g-smoke-2": (
+        "A10G",
+        1800,
+        [
+            "--pairs",
+            "close",
+            "--settings",
+            "T1,topk4",
+            "--methods",
+            "plain,prob-standard,prob-block,synthetic",
+        ],
+    ),
+    # Every case at n=2000: all settings through every engine before the main run.
+    "a10g-pilot-full": ("A10G", 1800, ["--n", "2000"]),
+    # 108 cases at about 23 s each plus 14 engine builds: about 50 min on the A10G smoke.
+    "a10g-main": ("A10G", 2 * 3600, []),
+    # Follow-up (conformance_vllm_1a): 6 cases at n=200000, about 10 minutes.
+    "a10g-1a": ("A10G", 3600, []),
+    "a100-main": ("A100-40GB", 2 * 3600, []),
+}
+
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("vllm==0.35.0", "transformers==5.25.1", "pyyaml")
+    .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
+    .add_local_file(
+        str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+    )
+    .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
+)
+app = modal.App("flashspec-conformance-vllm", image=image)
+volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+
+
+@app.function(
+    cpu=4.0, memory=16384, retries=0, volumes={str(VOLUME_PATH): volume}, timeout=4 * 3600
+)
+def check(label: str, stamp: str, extra: list[str], config: str = CONFIG) -> dict[str, Any]:
+    """Run the driver, keep its report and log on the volume, return a summary."""
+    import os
+
+    out = VOLUME_PATH / label / stamp
+    out.mkdir(parents=True, exist_ok=True)
+    env_record = {
+        "nvidia_smi": subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip(),
+    }
+    (out / "env.json").write_text(json.dumps(env_record, indent=1))
+    # The driver works on local disk: vLLM keeps the oracle weights open for the whole run,
+    # and a volume commit reloads the volume, which fails while files on it are open. Only
+    # closed copies of the report and the log go to the volume.
+    work = Path("/tmp/conformance")
+    work.mkdir(parents=True, exist_ok=True)
+    log_path = work / "run.log"
+
+    def publish() -> None:
+        for name, src in (("report.json", work / "report.json"), ("run.log", log_path)):
+            if src.exists():
+                shutil.copyfile(src, out / name)
+        try:
+            volume.commit()
+        except Exception as exc:  # a failed commit must never end the run
+            print(f"volume commit failed: {exc!r}", flush=True)
+
+    start = time.time()
+    with open(log_path, "w") as log:
+        proc = subprocess.Popen(
+            [
+                "python",
+                "-u",
+                "scripts/conformance_vllm.py",
+                "--config",
+                config,
+                "--out",
+                str(work),
+                *extra,
+            ],
+            cwd="/root/repo",
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env={
+                **os.environ,
+                # The driver touches CUDA before vLLM starts its engine core; forked workers
+                # then fail with "CUDA error: initialization error", so vLLM must spawn them.
+                "VLLM_WORKER_MULTIPROC_METHOD": "spawn",
+                # torch's float32 normal sampling differs between CPU dispatch levels, so the
+                # pinned oracle hashes hold under AVX2 dispatch (the level they were made at).
+                "ATEN_CPU_CAPABILITY": "avx2",
+            },
+        )
+        while True:  # publish every 5 minutes so a killed container keeps its partial report
+            try:
+                proc.wait(timeout=300)
+                break
+            except subprocess.TimeoutExpired:
+                log.flush()
+                publish()
+    log_lines = log_path.read_text(errors="replace").splitlines()
+    summary = {
+        # Which top-k/top-p sampler vLLM chose (the FlashInfer path is a stated blind spot).
+        "flashinfer_lines": sorted({x.split("] ", 1)[-1] for x in log_lines if "FlashInfer" in x})[
+            :10
+        ],
+        "returncode": proc.returncode,
+        "container_seconds": round(time.time() - start, 1),
+        "env": env_record,
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    publish()
+    return summary
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _collect(label: str, stamp: str) -> Path:
+    dest = ROOT / "benchmarks" / "results" / "conformance_vllm" / label / stamp
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("report.json", "run.log", "env.json", "summary.json"):
+        try:
+            data = b"".join(volume.read_file(f"{label}/{stamp}/{name}"))
+        except FileNotFoundError:
+            print(f"missing on the volume: {name}")
+            continue
+        (dest / name).write_bytes(data)
+    return dest
+
+
+@app.local_entrypoint()
+def main(label: str, action: str = "run", stamp: str = "") -> None:
+    """Start a labelled run (``--action run``) or copy a finished run's files (``collect``)."""
+    if action == "collect":
+        print(f"collected into {_collect(label, stamp)}")
+        print(f"delete the volume once every run is collected: modal volume delete {VOLUME_NAME}")
+        return
+    gpu, timeout, extra = RUNS[label]
+    config = CONFIGS.get(label, CONFIG)
+    dirty = _git(
+        "status",
+        "--porcelain",
+        "--",
+        "flashspec",
+        "scripts",
+        "gpu_runs/modal_conformance_vllm.py",
+        config,
+    )
+    if dirty:
+        raise SystemExit(f"commit these first, the run records the commit:\n{dirty}")
+    commit = _git("rev-parse", "HEAD")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    record: dict[str, Any] = {
+        "label": label,
+        "stamp_utc": stamp,
+        "app_id": app.app_id,
+        "gpu_requested": gpu,
+        "commit": commit,
+        "config": config,
+        "extra_args": extra,
+        "status": "started",
+    }
+    path = ROOT / "gpu_runs" / "runs" / f"{stamp}_conformance-vllm-{label}.json"
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    try:
+        call = check.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra, config)
+        record["function_call_id"] = call.object_id
+        path.write_text(json.dumps(record, indent=1) + "\n")
+        print(json.dumps(record))
+        print(f"If this terminal dies: modal volume ls {VOLUME_NAME} {label}/{stamp}")
+        summary = call.get()
+    except BaseException as exc:
+        record.update(status="error", error=f"{type(exc).__name__}: {exc}")
+        path.write_text(json.dumps(record, indent=1) + "\n")
+        raise
+    record.update(status="finished", **summary)
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    print(f"finished: {json.dumps(summary)}; collected into {_collect(label, stamp)}")

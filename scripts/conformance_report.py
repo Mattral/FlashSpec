@@ -46,6 +46,8 @@ def _row(case: dict[str, Any]) -> str:
         p_text = _sig(gof["p_value"])
     tv = f"{_sig(gof['tv_binned'])} / {_sig(gof['tv_null_q99'])}"
     verdict = case["verdict"] + (" (control)" if case["control"] else "")
+    if case.get("must_fail"):
+        verdict += " (must-fail control)"
     return f"| {name} | {settings} | {verdict} | {p_text} | {tv} |"
 
 

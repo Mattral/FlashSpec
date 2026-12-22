@@ -1,0 +1,7 @@
+{
+ "returncode": 0,
+ "container_seconds": 473.0,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}
