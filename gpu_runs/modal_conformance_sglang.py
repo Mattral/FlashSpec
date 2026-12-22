@@ -1,4 +1,4 @@
-"""Modal app for the SGLang conformance check (benchmarks/configs/conformance_sglang_1b.yaml).
+"""Modal app for the SGLang conformance checks (benchmarks/configs/conformance_sglang_1b.yaml, 1c).
 
     # Start (detached, so the run survives the local machine going to sleep):
     modal run --detach gpu_runs/modal_conformance_sglang.py --label a10g-main
@@ -25,44 +25,65 @@ from typing import Any
 import modal
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = "benchmarks/configs/conformance_sglang_1b.yaml"
+CONFIGS = "benchmarks/configs"
 VOLUME_NAME = "flashspec-conformance-sglang"
 VOLUME_PATH = Path("/results")
 CODE = ("flashspec", "scripts/conformance_sglang.py", "scripts/conformance_vllm.py")
 
-# label -> (Modal GPU, timeout seconds, extra driver arguments)
-RUNS: dict[str, tuple[str, int, list[str]]] = {
+# label -> (config, Modal GPU, timeout seconds, extra driver arguments)
+RUNS: dict[str, tuple[str, str, int, list[str]]] = {
     # Does every planned case run and every counter work? The full plan, few samples.
-    "a10g-smoke": ("A10G", 1800, ["--n", "300"]),
-    # Timing at the full sample count for the slowest kind of case.
-    "a10g-timing": ("A10G", 1200, ["--settings", "T1", "--methods", "plain,ngram-default"]),
-    "a10g-main": ("A10G", 3 * 3600, []),
+    "a10g-smoke": ("conformance_sglang_1b", "A10G", 1800, ["--n", "300"]),
+    "a10g-main": ("conformance_sglang_1b", "A10G", 3 * 3600, []),
+    # The follow-up on SGLang with the draft padding fixed.
+    "a10g-1c-smoke": ("conformance_sglang_1c", "A10G", 1200, ["--n", "300"]),
+    "a10g-1c": ("conformance_sglang_1c", "A10G", 3600, []),
 }
 
-image = (
+# The result.cpp hunk of sgl-project/sglang#43742: pads get no parent in the draft tree. SGLang
+# compiles this file at start-up. The build fails unless the line is there exactly once.
+PATCHED_CONFIG = "conformance_sglang_1c"
+PATCH = "sgl-project/sglang#43742 result.cpp"
+PATCH_FILE = "/sgl-workspace/sglang/python/sglang/kernels/jit/csrc/ngram_corpus/result.cpp"
+PATCH_COMMANDS = [
+    f"test $(grep -c 'prevs.emplace_back(0);' {PATCH_FILE}) -eq 1",
+    f"sed -i 's/prevs.emplace_back(0);/prevs.emplace_back(-1);/' {PATCH_FILE}",
+    f"test $(grep -c 'prevs.emplace_back(-1);' {PATCH_FILE}) -eq 1",
+]
+
+base = (
     # The official v1.0.1 image (amd64). SGLang compiles kernels at start-up, which needs a full
     # CUDA toolkit; its install guide says the pip packages do not replace one.
     modal.Image.from_registry(
         "lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc"
     )
-    .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec", ignore=["**/__pycache__"])
-    .add_local_file(str(ROOT / "scripts" / "__init__.py"), "/root/repo/scripts/__init__.py")
-    .add_local_file(
-        str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
-    )
-    .add_local_file(
-        str(ROOT / "scripts" / "conformance_sglang.py"), "/root/repo/scripts/conformance_sglang.py"
-    )
-    .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
 )
-app = modal.App("flashspec-conformance-sglang", image=image)
+
+
+def _with_code(image: modal.Image) -> modal.Image:
+    return (
+        image.add_local_dir(
+            str(ROOT / "flashspec"), "/root/repo/flashspec", ignore=["**/__pycache__"]
+        )
+        .add_local_file(str(ROOT / "scripts" / "__init__.py"), "/root/repo/scripts/__init__.py")
+        .add_local_file(
+            str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+        )
+        .add_local_file(
+            str(ROOT / "scripts" / "conformance_sglang.py"),
+            "/root/repo/scripts/conformance_sglang.py",
+        )
+        .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
+    )
+
+
+image = _with_code(base)
+patched_image = _with_code(base.run_commands(*PATCH_COMMANDS).env({"SGLANG_PATCH": PATCH}))
+app = modal.App("flashspec-conformance-sglang")
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
 
-@app.function(
-    cpu=4.0, memory=32768, retries=0, volumes={str(VOLUME_PATH): volume}, timeout=3 * 3600
-)
-def check(label: str, stamp: str, extra: list[str], commit: str) -> dict[str, Any]:
+def _check(label: str, stamp: str, config: str, extra: list[str], commit: str) -> dict[str, Any]:
     """Run the driver, keep its report and log on the volume, return a summary."""
     import os
     import sys
@@ -98,7 +119,7 @@ def check(label: str, stamp: str, extra: list[str], commit: str) -> dict[str, An
                 "-u",
                 "scripts/conformance_sglang.py",
                 "--config",
-                CONFIG,
+                config,
                 "--out",
                 str(work),
                 *extra,
@@ -131,6 +152,29 @@ def check(label: str, stamp: str, extra: list[str], commit: str) -> dict[str, An
     return summary
 
 
+FUNCTION: dict[str, Any] = {
+    "cpu": 4.0,
+    "memory": 32768,
+    "retries": 0,
+    "volumes": {str(VOLUME_PATH): volume},
+    "timeout": 3 * 3600,
+}
+
+
+@app.function(image=image, **FUNCTION)
+def check(label: str, stamp: str, config: str, extra: list[str], commit: str) -> dict[str, Any]:
+    """Run the driver on SGLang as released."""
+    return _check(label, stamp, config, extra, commit)
+
+
+@app.function(image=patched_image, **FUNCTION)
+def check_patched(
+    label: str, stamp: str, config: str, extra: list[str], commit: str
+) -> dict[str, Any]:
+    """Run the driver on SGLang with ``PATCH`` applied."""
+    return _check(label, stamp, config, extra, commit)
+
+
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
@@ -157,9 +201,11 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
         print(f"collected into {_collect(label, stamp)}")
         print(f"delete the volume once every run is collected: modal volume delete {VOLUME_NAME}")
         return
-    gpu, timeout, extra = RUNS[label]
+    name, gpu, timeout, extra = RUNS[label]
+    config = f"{CONFIGS}/{name}.yaml"
+    function = check_patched if name == PATCHED_CONFIG else check
     dirty = _git(
-        "status", "--porcelain", "--", *CODE, "gpu_runs/modal_conformance_sglang.py", CONFIG
+        "status", "--porcelain", "--", *CODE, "gpu_runs/modal_conformance_sglang.py", config
     )
     if dirty:
         raise SystemExit(f"commit these first, the run records the commit:\n{dirty}")
@@ -171,14 +217,16 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
         "app_id": app.app_id,
         "gpu_requested": gpu,
         "commit": commit,
-        "config": CONFIG,
+        "config": config,
         "extra_args": extra,
         "status": "started",
     }
     path = ROOT / "gpu_runs" / "runs" / f"{stamp}_conformance-sglang-{label}.json"
     path.write_text(json.dumps(record, indent=1) + "\n")
     try:
-        call = check.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra, commit)
+        call = function.with_options(gpu=gpu, timeout=timeout).spawn(
+            label, stamp, config, extra, commit
+        )
         record["function_call_id"] = call.object_id
         path.write_text(json.dumps(record, indent=1) + "\n")
         print(json.dumps(record))

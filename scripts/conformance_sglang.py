@@ -294,6 +294,9 @@ def main() -> None:
         raise SystemExit(
             f"SGLang {sglang.__version__} installed, config names {config['engine']['sglang']}"
         )
+    patch = os.environ.get("SGLANG_PATCH")
+    if patch != config["engine"].get("patch"):
+        raise SystemExit(f"SGLang patch {patch!r}, config names {config['engine'].get('patch')!r}")
     for key, value in config["engine"]["env"].items():
         if os.environ.get(key) != value:
             raise SystemExit(f"the config requires {key}={value}")
@@ -425,7 +428,7 @@ def main() -> None:
         "n": n,
         "flashspec_commit": os.environ.get("FLASHSPEC_COMMIT"),
         "sglang": sglang.__version__,
-        "sglang_patch": os.environ.get("SGLANG_PATCH"),
+        "sglang_patch": patch,
         "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch": torch.__version__,
         "flashinfer": shared._version("flashinfer-python"),

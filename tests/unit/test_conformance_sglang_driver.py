@@ -37,25 +37,55 @@ def _config() -> dict[str, Any]:
     return config
 
 
-def test_config_states_the_cases_and_deltas_it_builds() -> None:
+@pytest.mark.parametrize("name", ["conformance_sglang_1b", "conformance_sglang_1c"])
+def test_config_states_the_cases_and_deltas_it_builds(name: str) -> None:
     """Case counts, unique names, primary cases and deltas agree with the config."""
-    config = _config()
+    config = yaml.safe_load(CONFIG.with_name(f"{name}.yaml").read_text())
     plan = drv.build_plan(config, list(config["methods"]), list(config["settings"]))
     assert dict(Counter(c["family"] for c in plan)) == config["expected_cases"]
     names = [c["name"] for c in plan]
     assert len(set(names)) == len(names)
     # SGLang refuses min_p on a speculative engine; without speculation it is a control.
-    assert {c["method"] for c in plan if c["setting"] == "minp0.12"} == {"plain"}
+    assert {c["method"] for c in plan if c["setting"] == "minp0.12"} <= {"plain"}
     rule = config["known_issue"]
     assert {rule["method"], rule["comparison_method"]} <= set(config["methods"])
     stats = config["statistics"]
     assert set(stats["delta_per_setting"]) == set(config["settings"])
     alpha = stats["alpha_familywise"] / config["expected_cases"]["test"]
-    for name, row in stats["delta_per_setting"].items():
+    for setting, row in stats["delta_per_setting"].items():
         delta = detectable_tv(row["bins"] - 1, stats["n_per_case"], alpha)
-        assert (delta is None) == (row["delta"] is None), name
+        assert (delta is None) == (row["delta"] is None), setting
         if delta is not None:
-            assert delta == pytest.approx(row["delta"], abs=6e-5), name
+            assert delta == pytest.approx(row["delta"], abs=6e-5), setting
+
+
+def test_the_follow_up_repeats_the_failing_cases_under_the_same_rule() -> None:
+    """1c changes the engine, not the question: same oracle, probe, rule and engine arguments."""
+    old = _config()
+    new = yaml.safe_load(CONFIG.with_name("conformance_sglang_1c.yaml").read_text())
+    for key in ("oracle", "known_issue", "decision_rule", "greedy_check", "cold_group"):
+        assert new[key] == old[key], key
+    assert {k: v for k, v in new["engine"].items() if k != "patch"} == old["engine"]
+    cases = [
+        {c["name"] for c in drv.build_plan(x, ["ngram-default"], list(x["settings"]))}
+        for x in (old, new)
+    ]
+    assert cases[1] == {n for n in cases[0] if "/cold/" in n and not n.endswith("topp0.01")}
+
+
+def test_the_driver_refuses_an_engine_the_config_does_not_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A patched config needs the patched image, and the other way round."""
+    monkeypatch.setitem(sys.modules, "sglang", _FakeSglang(False))
+    for name, patch in (("conformance_sglang_1c", None), ("conformance_sglang_1b", "x")):
+        monkeypatch.delenv("SGLANG_PATCH", raising=False)
+        if patch:
+            monkeypatch.setenv("SGLANG_PATCH", patch)
+        config = str(CONFIG.with_name(f"{name}.yaml"))
+        monkeypatch.setattr(sys, "argv", ["x", "--config", config, "--out", str(tmp_path / "o")])
+        with pytest.raises(SystemExit, match="SGLang patch"):
+            drv.main()
 
 
 def _suite(verdicts: dict[str, str]) -> dict[str, Any]:
