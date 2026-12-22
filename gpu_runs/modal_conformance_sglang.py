@@ -41,14 +41,19 @@ RUNS: dict[str, tuple[str, str, int, list[str]]] = {
 }
 
 # The result.cpp hunk of sgl-project/sglang#43742: pads get no parent in the draft tree. SGLang
-# compiles this file at start-up. The build fails unless the line is there exactly once.
+# compiles this file at start-up. The build fails unless the file is the released one before the
+# change and exactly the changed one after it.
 PATCHED_CONFIG = "conformance_sglang_1c"
 PATCH = "sgl-project/sglang#43742 result.cpp"
 PATCH_FILE = "/sgl-workspace/sglang/python/sglang/kernels/jit/csrc/ngram_corpus/result.cpp"
+PATCH_SHA256 = (  # before, after
+    "880ec83219022f080285d4bf432c3ed6ecf7dfc8ae7af559ce10fd5eac01dd39",
+    "234565a0c220362ad58a311e5469f65a66e983a91d8e32f0a7e3a0ddc1878a4c",
+)
 PATCH_COMMANDS = [
-    f"test $(grep -c 'prevs.emplace_back(0);' {PATCH_FILE}) -eq 1",
+    f"echo '{PATCH_SHA256[0]}  {PATCH_FILE}' | sha256sum --check",
     f"sed -i 's/prevs.emplace_back(0);/prevs.emplace_back(-1);/' {PATCH_FILE}",
-    f"test $(grep -c 'prevs.emplace_back(-1);' {PATCH_FILE}) -eq 1",
+    f"echo '{PATCH_SHA256[1]}  {PATCH_FILE}' | sha256sum --check",
 ]
 
 base = (
