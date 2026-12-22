@@ -40,11 +40,10 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
 }
 
 image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .apt_install("build-essential")  # SGLang compiles its n-gram store and kernels at start-up
-    # The index holds the PyTorch build that SGLang 1.0.1 says it is tested with.
-    .pip_install(
-        "sglang==1.0.1", "pyyaml", extra_index_url="https://download.pytorch.org/whl/cu134"
+    # The official v1.0.1 image (amd64). SGLang compiles kernels at start-up, which needs a full
+    # CUDA toolkit; its install guide says the pip packages do not replace one.
+    modal.Image.from_registry(
+        "lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc"
     )
     .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec", ignore=["**/__pycache__"])
     .add_local_file(str(ROOT / "scripts" / "__init__.py"), "/root/repo/scripts/__init__.py")

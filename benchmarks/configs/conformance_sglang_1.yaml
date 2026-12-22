@@ -13,6 +13,7 @@
 name: conformance_sglang_1
 engine:                    # keyword arguments every sglang.Engine gets, besides model, seed and method
   sglang: "1.0.1"
+  image: lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc   # official v1.0.1, amd64
   gpu: A10G
   kwargs:
     dtype: float16         # SGLang's CUDA kernels have no float32 version
