@@ -1,0 +1,17 @@
+{
+ "label": "a10g-1b",
+ "stamp_utc": "20261221T160411Z",
+ "app_id": "ap-9YYLgWYHlpNrPJwmHmBXp7",
+ "gpu_requested": "A10G",
+ "commit": "bdc7d5ddfd7aadebcb6e59896013acba69dbca87",
+ "config": "benchmarks/configs/conformance_vllm_1b.yaml",
+ "extra_args": [],
+ "status": "finished",
+ "function_call_id": "fc-01MACNH9CVT9E7VEG3J9J7PX52",
+ "flashinfer_lines": [],
+ "returncode": 0,
+ "container_seconds": 973.6,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}

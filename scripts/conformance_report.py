@@ -4,8 +4,10 @@
     python scripts/conformance_report.py --check   # exit 1 if the block is stale
 
 Every number comes from ``benchmarks/results/conformance/*.json``, written by
-``python -m flashspec.conformance run``. ``tests/unit/test_conformance.py``
-fails when the block differs from what this script renders.
+``python -m flashspec.conformance run``, and from the frozen vLLM runs in
+``benchmarks/results/conformance_vllm/*/*/report.json``, written by
+``scripts/conformance_vllm.py``. ``tests/unit/test_conformance.py`` fails when
+either block differs from what this script renders.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +25,11 @@ DOC = ROOT / "docs" / "conformance.md"
 BEGIN = "<!-- BEGIN GENERATED: conformance (scripts/conformance_report.py) -->"
 END = "<!-- END GENERATED: conformance -->"
 
-__all__ = ["BEGIN", "END", "render", "replace_block"]
+VLLM_RESULTS = ROOT / "benchmarks" / "results" / "conformance_vllm"
+VLLM_BEGIN = "<!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->"
+VLLM_END = "<!-- END GENERATED: conformance-vllm -->"
+
+__all__ = ["BEGIN", "END", "VLLM_BEGIN", "VLLM_END", "render", "render_vllm", "replace_block"]
 
 
 def _sig(value: float, digits: int = 3) -> str:
@@ -92,10 +99,115 @@ def render() -> str:
     return "\n".join(out)
 
 
-def replace_block(text: str, body: str) -> str:
+def _family(case: dict[str, Any]) -> str:
+    return "control" if case["control"] else "must_fail" if case.get("must_fail") else "test"
+
+
+def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
+    import yaml
+
+    meta, suite, decision = report["meta"], report["suite"], report["decision"]
+    config = yaml.safe_load(meta["config_text"])
+    deltas = config["statistics"]["delta_per_setting"]
+    cases = [c for c in suite["cases"] if c["status"] == "ran"]
+    by_family: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for case in cases:
+        by_family[_family(case)].append(case)
+    tests, controls, must_fail = by_family["test"], by_family["control"], by_family["must_fail"]
+    greedy = report["greedy"]
+
+    def count(group: list[dict[str, Any]], verdict: str) -> str:
+        return f"{sum(c['verdict'] == verdict for c in group)} of {len(group)}"
+
+    p_values = [c["gof"]["p_value"] for c in tests if c["gof"]["df"] > 0]
+    lines = [
+        f"**`{config['name']}` on {meta['cuda_device']}: {decision['verdict']}.** "
+        f"vLLM {meta['vllm']}, torch {meta['torch']}, N = {meta['n']:,} per case, seed "
+        f"{suite['plan']['seed']}. Tests: {count(tests, 'pass')} pass after Holm"
+        + (f" (smallest uncorrected p {_sig(min(p_values))})" if p_values else "")
+        + f". Controls: {count(controls, 'pass')} pass. Must-fail controls: "
+        f"{count(must_fail, 'fail')} fail"
+        + (
+            f" (smallest TV {_sig(min(c['gof']['tv_binned'] for c in must_fail))})"
+            if must_fail
+            else ""
+        )
+        + f". Greedy checks: {sum(g['status'] == 'match' for g in greedy)} of {len(greedy)} "
+        f"match. [`{path.relative_to(ROOT)}`]({_link(path)}).",
+    ]
+    counters = report["spec_counters"]
+    has_fused = any("fused_rows" in v for v in counters.values())
+
+    def speculative(case: dict[str, Any]) -> bool:
+        return config["methods"][case["name"].split("/")[1]]["spec"] is not None
+
+    def fused(group: list[dict[str, Any]]) -> str:
+        if not group:
+            return "none"
+        rows = sum(counters[c["name"]]["fused_rows"] for c in group)
+        return f"{rows:,} of {sum(counters[c['name']]['tokens'] for c in group):,}"
+
+    header = "| setting | tests | smallest p | largest test TV | delta |"
+    rule = "|---|---|---|---|---|"
+    if has_fused:
+        header += " fused rows: plain tests | fused rows: speculative tests |"
+        rule += "---|---|"
+    lines += ["", header, rule]
+    for setting, spec_delta in deltas.items():
+        group = [c for c in tests if c["name"].rsplit("/", 1)[1] == setting]
+        if not group:
+            continue
+        ps = [c["gof"]["p_value"] for c in group if c["gof"]["df"] > 0]
+        delta = spec_delta["delta"]
+        row = (
+            f"| {group[0]['settings_label']} | {count(group, 'pass')} pass | "
+            + (_sig(min(ps)) if ps else "one bin")
+            + f" | {_sig(max(c['gof']['tv_binned'] for c in group))} | "
+            + (_sig(delta) if delta is not None else "impossible samples only")
+            + " |"
+        )
+        if has_fused:
+            row += (
+                f" {fused([c for c in group if not speculative(c)])} |"
+                f" {fused([c for c in group if speculative(c)])} |"
+            )
+        lines.append(row)
+    return lines
+
+
+def render_vllm() -> str:
+    """Return the vLLM block body: one entry per frozen run with a decision."""
+    reports, incomplete = [], []
+    for path in sorted(VLLM_RESULTS.glob("*/*/report.json")):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if not report["meta"].get("frozen"):
+            continue
+        if "decision" in report:
+            reports.append((report["meta"]["started_utc"], path, report))
+        else:
+            incomplete.append(path)
+    if not reports and not incomplete:
+        return "\nNo frozen vLLM runs yet.\n"
+    out: list[str] = [""]
+    for _, path, report in sorted(reports, key=lambda item: item[0]):
+        out += _vllm_run(report, path) + [""]
+    for path in incomplete:
+        name = path.relative_to(ROOT)
+        out += [f"Incomplete frozen run (no decision, so INVALID): [`{name}`]({_link(path)}).", ""]
+    out.append(
+        "Each row pools the test cases run under that setting, over every oracle pair and method; "
+        "p-values are before the Holm correction. delta is the binned TV the test detects "
+        "with about 90% power at the strictest Holm step. Fused rows are the draws made by "
+        "FlashInfer's fused top-k/top-p sampler, out of all tokens drawn."
+    )
+    out.append("")
+    return "\n".join(out)
+
+
+def replace_block(text: str, body: str, begin: str = BEGIN, end_marker: str = END) -> str:
     """Replace the text between the markers with ``body``."""
-    start = text.index(BEGIN) + len(BEGIN)
-    end = text.index(END)
+    start = text.index(begin) + len(begin)
+    end = text.index(end_marker)
     return text[:start] + body + text[end:]
 
 
@@ -106,6 +218,8 @@ def main() -> int:
     args = parser.parse_args()
     text = DOC.read_text(encoding="utf-8")
     updated = replace_block(text, render())
+    if VLLM_BEGIN in updated:
+        updated = replace_block(updated, render_vllm(), VLLM_BEGIN, VLLM_END)
     if args.check:
         if updated != text:
             print("docs/conformance.md is stale: run python scripts/conformance_report.py")

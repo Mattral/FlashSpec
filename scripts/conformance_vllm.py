@@ -156,17 +156,52 @@ def _delta(after: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+class FusedRows:
+    """Count the rows FlashInfer's fused top-k/top-p sampler draws.
+
+    The wrapper replaces ``flashinfer_sample`` in vLLM's GPU sampler module, so it
+    only sees draws made in this process: the engine must run in-process
+    (``VLLM_ENABLE_V1_MULTIPROCESSING=0``).
+    """
+
+    def __init__(self) -> None:
+        self.rows = 0
+
+    def install(self) -> None:
+        """Wrap vLLM's fused sampler; call before any engine is built."""
+        from vllm.v1.worker.gpu.sample import sampler as module
+
+        original = module.flashinfer_sample
+
+        def counted(logits: torch.Tensor, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+            self.rows += int(logits.shape[0])
+            return original(logits, *args, **kwargs)
+
+        module.flashinfer_sample = counted
+
+
 class Counted:
     """Wrap a vLLM sampler and record the speculative-decoding counters of each batch."""
 
-    def __init__(self, sampler: Any, llm: Any, sink: dict[str, Any], name: str) -> None:  # noqa: ANN401
-        self.sampler, self.llm, self.sink, self.name = sampler, llm, sink, name
+    def __init__(
+        self,
+        sampler: Any,  # noqa: ANN401
+        llm: Any,  # noqa: ANN401
+        sink: dict[str, Any],
+        name: str,
+        fused: FusedRows | None = None,
+    ) -> None:
+        self.sampler, self.llm, self.sink, self.name, self.fused = sampler, llm, sink, name, fused
 
     def sample_many(self, *args: Any, **kwargs: Any) -> list[tuple[int, ...]]:  # noqa: ANN401
         """Draw the batch and store the counter increase under the case name."""
         before = spec_counters(self.llm)
+        rows = self.fused.rows if self.fused else 0
         samples = self.sampler.sample_many(*args, **kwargs)
         self.sink[self.name] = _delta(spec_counters(self.llm), before)
+        if self.fused:
+            self.sink[self.name]["fused_rows"] = self.fused.rows - rows
+            self.sink[self.name]["tokens"] = sum(len(sample) for sample in samples)
         return list(samples)
 
     def __call__(self, *args: Any, **kwargs: Any) -> tuple[int, ...]:  # noqa: ANN401
@@ -216,17 +251,43 @@ def greedy_check(
     return record
 
 
+def must_draw_fused(config: dict[str, Any], method: str, mode: str) -> bool:
+    """Whether a case must draw every token with FlashInfer's fused sampler.
+
+    True for unseeded plain test cases when the config requires the fused sampler.
+    """
+    spec = config["methods"][method]
+    return bool(
+        config["engine"].get("require_flashinfer_sampler")
+        and spec["spec"] is None
+        and spec["family"] == "test"
+        and mode == "unseeded"
+    )
+
+
+def _version(distribution: str) -> str | None:
+    import importlib.metadata
+
+    try:
+        return importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def decide(
     suite: dict[str, Any],
     greedy: list[dict[str, Any]],
     counters: dict[str, Any],
     speculative: set[str],
     frozen: bool,
+    fused_all: set[str] | None = None,
 ) -> dict[str, Any]:
     """Apply the config's decision rule; return verdict and reasons.
 
     ``counters`` maps case names to their speculative-decoding counter increase;
     ``speculative`` names the cases whose engine was configured to speculate.
+    ``fused_all`` names the cases that must draw every token with FlashInfer's
+    fused sampler (one row per token drawn).
     """
     reasons = list(suite.get("invalid_reasons", []))
     planned = suite["plan"]["cases"]
@@ -239,6 +300,10 @@ def decide(
     for name in sorted(speculative):
         if counters.get(name, {}).get("draft_tokens", 0) <= 0:
             reasons.append(f"speculation inactive: {name} proposed no draft tokens")
+    for name in sorted(fused_all or set()):
+        got, tokens = (counters.get(name, {}).get(k, 0) for k in ("fused_rows", "tokens"))
+        if got == 0 or got != tokens:
+            reasons.append(f"fused sampler not used throughout: {name} {got} rows, {tokens} tokens")
     for g in greedy:
         if g["family"] == "control" and g["status"] != "match":
             reasons.append(f"greedy control {g['name']}: {g['status']}")
@@ -278,6 +343,24 @@ def main() -> None:
         raise SystemExit(
             f"vLLM {vllm.__version__} installed, config names {config['engine']['vllm']}"
         )
+    flashinfer_sampler = None
+    if config["engine"].get("require_flashinfer_sampler"):
+        # vLLM raises at engine start when this is "1" and the fused sampler cannot run;
+        # checking here as well stops the run before any oracle or engine is built.
+        needed = {"VLLM_USE_FLASHINFER_SAMPLER": "1", "VLLM_ENABLE_V1_MULTIPROCESSING": "0"}
+        for key, value in needed.items():
+            if os.environ.get(key) != value:
+                raise SystemExit(f"the config requires {key}={value}")
+        from vllm.v1.sample.ops.topk_topp_sampler import flashinfer_sampler_supported
+
+        # With the variable set to 1, an unusable fused sampler raises here on CUDA; on
+        # other platforms it returns False.
+        flashinfer_sampler = flashinfer_sampler_supported()
+        if not flashinfer_sampler:
+            raise SystemExit("FlashInfer's top-k/top-p sampler is not available here")
+    fused = FusedRows() if config["engine"].get("require_flashinfer_sampler") else None
+    if fused:
+        fused.install()
     frozen = not (args.n or args.pairs or args.settings or args.methods)
     n = args.n or config["statistics"]["n_per_case"]
     pick = lambda arg, items: [x for x in items if arg is None or x in arg.split(",")]  # noqa: E731
@@ -351,10 +434,11 @@ def main() -> None:
     engines = Engines(config, engine_seeds, on_build=run_greedy)
     counters: dict[str, Any] = {}
     speculative: set[str] = set()
+    fused_all: set[str] = set()  # unseeded plain tests: every token on the fused path
 
     def sampler(pair_dir: Path, method: str, seeded: bool, case_name: str) -> Counted:
         llm = engines.get(pair_dir, method)
-        return Counted(vllm_engine(llm, seeded=seeded), llm, counters, case_name)
+        return Counted(vllm_engine(llm, seeded=seeded), llm, counters, case_name, fused)
 
     cases: list[Case] = []
     for pair in pairs:
@@ -368,6 +452,8 @@ def main() -> None:
                     case_name = f"{pair}/{method}/{mode}/{name}"
                     if config["methods"][method]["spec"] is not None:
                         speculative.add(case_name)
+                    if must_draw_fused(config, method, mode):
+                        fused_all.add(case_name)
                     cases.append(
                         Case(
                             case_name,
@@ -406,6 +492,11 @@ def main() -> None:
         "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch": torch.__version__,
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
+        "flashinfer_sampler": flashinfer_sampler,
+        "flashinfer": _version("flashinfer-python"),
+        "flashinfer_kernels": {
+            d: _version(d) for d in ("flashinfer-cubin", "flashinfer-jit-cache")
+        },
         "transformers": __import__("transformers").__version__,
         "engine_seeds": {f"{p}/{m}": v for (p, m), v in engine_seeds.items()},
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -414,7 +505,9 @@ def main() -> None:
     def save(suite: dict[str, Any], finished: bool) -> None:
         body = {"meta": meta, "greedy": greedy, "spec_counters": counters, "suite": suite}
         if finished:
-            body["decision"] = decide(suite, greedy, counters, speculative, frozen=frozen)
+            body["decision"] = decide(
+                suite, greedy, counters, speculative, frozen=frozen, fused_all=fused_all
+            )
         tmp = report_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(body, indent=1, default=str))
         os.replace(tmp, report_path)
@@ -445,7 +538,7 @@ def main() -> None:
     if missing:  # every such engine ran sampling cases, so its greedy check must exist
         raise SystemExit(f"greedy checks missing: {sorted(missing)}")
     save(suite, finished=True)
-    decision = decide(suite, greedy, counters, speculative, frozen=frozen)
+    decision = decide(suite, greedy, counters, speculative, frozen=frozen, fused_all=fused_all)
     _log(f"decision: {json.dumps(decision)}")
 
 

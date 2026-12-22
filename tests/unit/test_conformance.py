@@ -273,6 +273,16 @@ def test_assistant_settings_take_effect_and_do_not_leak(pair: Pair) -> None:
     assert original.num_assistant_tokens is None  # the heuristic's write-back did not stick
 
 
+def test_docs_vllm_block_is_generated_from_frozen_runs() -> None:
+    """The vLLM results in docs/conformance.md match the frozen stored reports."""
+    from scripts.conformance_report import VLLM_BEGIN, VLLM_END, render_vllm
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "conformance.md").read_text()
+    block = text[text.index(VLLM_BEGIN) + len(VLLM_BEGIN) : text.index(VLLM_END)]
+    assert block == render_vllm(), "run: python scripts/conformance_report.py"
+    assert "lossless" not in block
+
+
 def test_docs_results_block_is_generated_from_stored_reports() -> None:
     """docs/conformance.md shows exactly what the stored reports say."""
     from scripts.conformance_report import BEGIN, END, render
@@ -294,3 +304,17 @@ def test_gof_keeps_counts_and_bin_probabilities_to_rescore_the_statistic() -> No
         (c - p * gof.n) ** 2 / (p * gof.n) for c, p in zip(gof.observed, gof.bin_probs, strict=True)
     )
     assert rescored == pytest.approx(gof.statistic)
+
+
+def test_vllm_block_lists_a_frozen_run_without_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frozen run that stopped before its decision is shown, not dropped."""
+    import scripts.conformance_report as report_mod
+
+    run = tmp_path / "label" / "stamp"
+    run.mkdir(parents=True)
+    (run / "report.json").write_text(json.dumps({"meta": {"frozen": True}}))
+    monkeypatch.setattr(report_mod, "VLLM_RESULTS", tmp_path)
+    monkeypatch.setattr(report_mod, "ROOT", tmp_path)
+    assert "Incomplete frozen run (no decision, so INVALID)" in report_mod.render_vllm()

@@ -27,7 +27,13 @@ import modal
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = "benchmarks/configs/conformance_vllm_1.yaml"
 # Labels that read another pre-registered config (default: CONFIG).
-CONFIGS: dict[str, str] = {"a10g-1a": "benchmarks/configs/conformance_vllm_1a.yaml"}
+CONFIGS: dict[str, str] = {
+    "a10g-1a": "benchmarks/configs/conformance_vllm_1a.yaml",
+    "a10g-1b-smoke": "benchmarks/configs/conformance_vllm_1b.yaml",
+    "a10g-1b": "benchmarks/configs/conformance_vllm_1b.yaml",
+}
+# Labels that run with FlashInfer's kernels and its fused sampler required.
+FLASHINFER = {"a10g-1b-smoke", "a10g-1b"}
 VOLUME_NAME = "flashspec-conformance-vllm"
 VOLUME_PATH = Path("/results")
 
@@ -66,16 +72,50 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
     # Follow-up (conformance_vllm_1a): 6 cases at n=200000, about 10 minutes.
     "a10g-1a": ("A10G", 3600, []),
     "a100-main": ("A100-40GB", 2 * 3600, []),
+    # conformance_vllm_1b (FlashInfer): one engine of each kind at n=2000 first, then all 40 cases.
+    "a10g-1b-smoke": (
+        "A10G",
+        1800,
+        [
+            "--n",
+            "2000",
+            "--pairs",
+            "close",
+            "--settings",
+            "topk4",
+            "--methods",
+            "plain-seeded,plain,prob-standard,fly",
+        ],
+    ),
+    "a10g-1b": ("A10G", 2 * 3600, []),
 }
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .pip_install("vllm==0.35.0", "transformers==5.25.1", "pyyaml")
-    .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
-    .add_local_file(
-        str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+base = modal.Image.debian_slim(python_version="3.12").pip_install(
+    "vllm==0.35.0", "transformers==5.25.1", "pyyaml"
+)
+
+
+def _with_code(img: modal.Image) -> modal.Image:
+    """Add the kit, the driver and the configs (local files go last)."""
+    return (
+        img.add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec")
+        .add_local_file(
+            str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
+        )
+        .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
     )
-    .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
+
+
+image = _with_code(base)
+# The same image plus FlashInfer's prebuilt kernels, which vLLM needs for its fused
+# top-k/top-p sampler. "vllm download-kernels" runs FlashInfer's installer but needs a
+# GPU to start; the installer itself takes the architecture instead (sm 86: A10G).
+# The version is the flashinfer-python that vllm 0.35.0 pins (its default).
+# (The official vLLM image uses Python 3.14, which Modal could not start.)
+flashinfer_image = _with_code(
+    base.env({"FLASHINFER_DISABLE_VERSION_CHECK": "1"}).run_commands(
+        "python -m flashinfer download-kernels --sm 86 --flashinfer-version 0.7.6.post1"
+    )
 )
 app = modal.App("flashspec-conformance-vllm", image=image)
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
@@ -85,8 +125,38 @@ volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
     cpu=4.0, memory=16384, retries=0, volumes={str(VOLUME_PATH): volume}, timeout=4 * 3600
 )
 def check(label: str, stamp: str, extra: list[str], config: str = CONFIG) -> dict[str, Any]:
+    """Run the driver in the pip-installed image (FlashInfer kernels absent)."""
+    return _run(label, stamp, extra, config, {})
+
+
+@app.function(
+    image=flashinfer_image,
+    cpu=4.0,
+    memory=16384,
+    retries=0,
+    volumes={str(VOLUME_PATH): volume},
+    timeout=4 * 3600,
+)
+def check_flashinfer(label: str, stamp: str, extra: list[str], config: str) -> dict[str, Any]:
+    """Run the driver with FlashInfer's kernels and its fused sampler required.
+
+    The engine runs in-process so the driver can count the rows the fused sampler draws.
+    """
+    return _run(
+        label,
+        stamp,
+        extra,
+        config,
+        {"VLLM_USE_FLASHINFER_SAMPLER": "1", "VLLM_ENABLE_V1_MULTIPROCESSING": "0"},
+    )
+
+
+def _run(
+    label: str, stamp: str, extra: list[str], config: str, env_extra: dict[str, str]
+) -> dict[str, Any]:
     """Run the driver, keep its report and log on the volume, return a summary."""
     import os
+    import sys
 
     out = VOLUME_PATH / label / stamp
     out.mkdir(parents=True, exist_ok=True)
@@ -118,7 +188,7 @@ def check(label: str, stamp: str, extra: list[str], config: str = CONFIG) -> dic
     with open(log_path, "w") as log:
         proc = subprocess.Popen(
             [
-                "python",
+                sys.executable,
                 "-u",
                 "scripts/conformance_vllm.py",
                 "--config",
@@ -138,6 +208,7 @@ def check(label: str, stamp: str, extra: list[str], config: str = CONFIG) -> dic
                 # torch's float32 normal sampling differs between CPU dispatch levels, so the
                 # pinned oracle hashes hold under AVX2 dispatch (the level they were made at).
                 "ATEN_CPU_CAPABILITY": "avx2",
+                **env_extra,
             },
         )
         while True:  # publish every 5 minutes so a killed container keeps its partial report
@@ -216,7 +287,8 @@ def main(label: str, action: str = "run", stamp: str = "") -> None:
     path = ROOT / "gpu_runs" / "runs" / f"{stamp}_conformance-vllm-{label}.json"
     path.write_text(json.dumps(record, indent=1) + "\n")
     try:
-        call = check.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra, config)
+        function = check_flashinfer if label in FLASHINFER else check
+        call = function.with_options(gpu=gpu, timeout=timeout).spawn(label, stamp, extra, config)
         record["function_call_id"] = call.object_id
         path.write_text(json.dumps(record, indent=1) + "\n")
         print(json.dumps(record))

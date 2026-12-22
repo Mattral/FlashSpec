@@ -1,0 +1,122 @@
+# Pre-registered follow-up to conformance_vllm_1: FlashInfer's fused top-k/top-p sampler.
+# Written after conformance_vllm_1 and 1a and before this run; never edited after this run.
+#
+# Why: conformance_vllm_1 ran in an image without FlashInfer kernels, so vLLM fell back to its
+# PyTorch top-k/top-p sampler and the fused FlashInfer path was a stated blind spot. vLLM takes
+# the fused path for requests without their own seed that use top-k or top-p, in batch steps
+# where no request has draft tokens; steps with drafts go to the rejection sampler, which does
+# not use FlashInfer.
+#
+# What this run tests: the unseeded plain cases draw every token with the fused sampler; the
+# driver counts its rows and the run is INVALID unless each plain test drew one row per token.
+# In the speculative engines only some steps (no request in the batch has drafts) are fused;
+# the driver records the fused share per case, and their tests cover that mixture, not the
+# fused path alone.
+#
+# This run uses the image of conformance_vllm_1 plus FlashInfer's prebuilt kernels (its
+# download-kernels command for sm 86), sets VLLM_USE_FLASHINFER_SAMPLER=1 so that vLLM raises instead of falling
+# back, and runs the engine in-process (VLLM_ENABLE_V1_MULTIPROCESSING=0) so the driver can
+# count fused rows. Same oracle, engine settings, prompt and horizon as conformance_vllm_1.
+
+name: conformance_vllm_1b
+engine:
+  vllm: "0.35.0"
+  dtype: float32
+  enforce_eager: true
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 2
+  gpu: A10G
+  image: pip vllm==0.35.0, transformers==5.25.1, then "python -m flashinfer download-kernels --sm 86"
+  require_flashinfer_sampler: true   # needs VLLM_USE_FLASHINFER_SAMPLER=1, VLLM_ENABLE_V1_MULTIPROCESSING=0
+
+oracle:
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    wide:
+      draft_noise: 0.5
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: default
+new_tokens: 4
+
+settings:                  # the settings the fused sampler handles
+  topk4: {top_k: 4}
+  topp0.8: {top_p: 0.8}
+  topp0.01: {top_p: 0.01}  # one surviving continuation; impossible-sample rule only
+
+# Unseeded requests take the fused path; seeded ones do not. The control is seeded plain
+# sampling: same image and engine, vLLM's non-fused top-k/top-p sampler.
+methods:
+  plain-seeded: {spec: null, family: control, seed_modes: [seeded]}
+  plain: {spec: null, family: test, seed_modes: [unseeded]}
+  greedy-standard:
+    spec: {draft_sample_method: greedy, rejection_sample_method: standard}
+    family: test
+    seed_modes: [unseeded]
+  greedy-block:
+    spec: {draft_sample_method: greedy, rejection_sample_method: block}
+    family: test
+    seed_modes: [unseeded]
+  prob-standard:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
+    family: test
+    seed_modes: [unseeded]
+  prob-block:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [unseeded]
+  fly:
+    spec: {rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}
+    family: must_fail
+    seed_modes: [unseeded]
+
+must_fail_excludes: [topp0.01]
+# controls 2 pairs x 3 settings = 6; tests 2 x 5 x 3 = 30; must-fail 2 x 1 x 2 = 4.
+expected_cases: {control: 6, test: 30, must_fail: 4}
+
+statistics:
+  n_per_case: 50000
+  # Case i uses seed 2000 + i. The fused sampler draws from torch's CUDA generator and the
+  # rejection sampler from numpy-drawn request seeds; vLLM seeds both with the engine seed
+  # (1000 * 2000 + index) at start-up, so none of this run's draws repeat earlier runs'.
+  seed: 2000
+  alpha_familywise: 0.01
+  test: Same as conformance_vllm_1.
+  correction: Holm-Bonferroni within each family (controls; tests); must-fail controls at 0.01 / 30.
+  must_fail_scope: >-
+    FLy's deviation is in the rejection sampler, so the must-fail controls show the test's power
+    there and on this oracle, not a deviation inside the fused sampler itself.
+  power: >-
+    About 90% power against any deviation with binned TV of at least delta at the strictest
+    Holm step (alpha 0.01/30), computed as in conformance_vllm_1.
+  delta_per_setting:
+    topk4: {bins: 99, delta: 0.0204, pooled: 0.00267}
+    topp0.8: {bins: 11, delta: 0.0139, pooled: 0.0}
+    topp0.01: {bins: 1, delta: null, pooled: 0.0}
+
+greedy_check:
+  near_tie_gap: 1.0e-4
+  controls: As in conformance_vllm_1.
+
+speculation_check: As in conformance_vllm_1.
+
+decision_rule:
+  INVALID: >-
+    As in conformance_vllm_1; also INVALID if an unseeded plain test case did not draw every
+    token with FlashInfer's fused sampler (fused rows counted by the driver differ from the
+    tokens drawn, or are zero).
+  FINDING: As in conformance_vllm_1.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise, with the blind spots of conformance_vllm_1 except FlashInfer's fused top-k/top-p
+    sampler for plain sampling, which this run covers for top-k 4 and top-p 0.8 and 0.01 on an
+    A10G; speculative engines are covered with the recorded fused share, and the engine ran
+    in-process instead of in vLLM's default engine-core process.

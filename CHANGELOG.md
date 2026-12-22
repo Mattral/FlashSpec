@@ -45,6 +45,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   speculative decoding with a draft model against the exact reference, with
   must-fail controls, a greedy check per engine, and vLLM's
   speculative-decoding counters recorded per case.
+- `scripts/conformance_report.py` renders a second block in `docs/conformance.md`
+  from the frozen vLLM reports: decision, family counts, greedy checks and, per
+  setting, the smallest p-value and largest TV next to the pre-registered delta.
+- `benchmarks/configs/conformance_vllm_1b.yaml`, a follow-up that tests vLLM's
+  FlashInfer top-k/top-p sampler. The driver can require that sampler, runs the
+  engine in-process to count the rows it draws, and marks a run invalid unless
+  each unseeded plain test drew every token with it.
 
 ### Changed
 - Conformance kit: a suite in which no test case ran (only controls, or every

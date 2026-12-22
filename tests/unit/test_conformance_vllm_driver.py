@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 import yaml
 
 from scripts import conformance_vllm as drv
@@ -214,7 +215,14 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
     __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
     reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
 )
-@pytest.mark.parametrize("path", [CONFIG, CONFIG.with_name("conformance_vllm_1a.yaml")])
+@pytest.mark.parametrize(
+    "path",
+    [
+        CONFIG,
+        CONFIG.with_name("conformance_vllm_1a.yaml"),
+        CONFIG.with_name("conformance_vllm_1b.yaml"),
+    ],
+)
 def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
     """The pinned oracle hashes in each frozen config describe the weights this code builds."""
     from flashspec.conformance import OracleSpec, build_oracle_pair
@@ -253,3 +261,81 @@ def test_config_case_counts_and_seed_modes() -> None:
     assert tests == 56  # the power analysis in the config is for alpha 0.01/56
     assert config["expected_cases"] == {"control": 28, "test": 56, "must_fail": 24}
     assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])
+
+
+@pytest.mark.parametrize("name", ["conformance_vllm_1a.yaml", "conformance_vllm_1b.yaml"])
+def test_follow_up_configs_state_the_cases_they_build(name: str) -> None:
+    """expected_cases equals what the driver builds from methods, settings and pairs."""
+    config = yaml.safe_load(CONFIG.with_name(name).read_text())
+    pairs, settings = len(config["oracle"]["pairs"]), len(config["settings"])
+    excluded = len(config["must_fail_excludes"])
+    counts = {"control": 0, "test": 0, "must_fail": 0}
+    for method in config["methods"].values():
+        kept = settings - (excluded if method["family"] == "must_fail" else 0)
+        counts[method["family"]] += pairs * kept * len(method["seed_modes"])
+    assert counts == config["expected_cases"]
+    assert set(config["statistics"]["delta_per_setting"]) == set(config["settings"])
+
+
+def test_unseeded_plain_cases_must_draw_every_token_on_the_fused_path() -> None:
+    """A plain test case is invalid unless FlashInfer drew one row per token."""
+    suite = {"plan": {"cases": ["a", "b"]}, "cases": [{"name": x, "status": "ran"} for x in "ab"]}
+    counters = {"a": {"fused_rows": 8, "tokens": 8}, "b": {"fused_rows": 3, "tokens": 8}}
+    decision = drv.decide(suite, [], counters, set(), frozen=True, fused_all={"a", "b"})
+    assert decision["verdict"] == "INVALID"
+    assert decision["invalid_reasons"] == ["fused sampler not used throughout: b 3 rows, 8 tokens"]
+    counters["b"]["fused_rows"] = 8
+    assert (
+        drv.decide(suite, [], counters, set(), True, {"a", "b"})["verdict"]
+        == "NO_DEVIATION_DETECTED"
+    )
+    zero = {"a": {"fused_rows": 0, "tokens": 0}}
+    assert drv.decide(suite, [], zero, set(), True, {"a"})["verdict"] == "INVALID"
+
+
+def test_fused_rows_counts_rows_through_the_wrapped_sampler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FusedRows wraps vLLM's flashinfer_sample and counts the rows of each call."""
+    module = types.ModuleType("vllm.v1.worker.gpu.sample.sampler")
+    module.flashinfer_sample = lambda logits, k, p: logits.argmax(-1)  # type: ignore[attr-defined]
+    package = types.ModuleType("vllm.v1.worker.gpu.sample")
+    package.sampler = module  # type: ignore[attr-defined]
+    for name in ("vllm", "vllm.v1", "vllm.v1.worker", "vllm.v1.worker.gpu"):
+        monkeypatch.setitem(sys.modules, name, sys.modules.get(name) or types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "vllm.v1.worker.gpu.sample", package)
+    monkeypatch.setitem(sys.modules, "vllm.v1.worker.gpu.sample.sampler", module)
+    counter = drv.FusedRows()
+    counter.install()
+    module.flashinfer_sample(torch.zeros(5, 16), None, None)  # type: ignore[attr-defined]
+    module.flashinfer_sample(torch.zeros(2, 16), None, None)  # type: ignore[attr-defined]
+    assert counter.rows == 7
+
+
+def test_fused_rule_covers_exactly_the_unseeded_plain_tests_when_required() -> None:
+    """Only unseeded plain test cases must be fused, and only if the config requires it."""
+    config = yaml.safe_load(CONFIG.with_name("conformance_vllm_1b.yaml").read_text())
+    chosen = {
+        (method, mode)
+        for method, spec in config["methods"].items()
+        for mode in spec["seed_modes"]
+        if drv.must_draw_fused(config, method, mode)
+    }
+    assert chosen == {("plain", "unseeded")}
+    main_config = yaml.safe_load(CONFIG.read_text())
+    assert not any(
+        drv.must_draw_fused(main_config, method, mode)
+        for method, spec in main_config["methods"].items()
+        for mode in spec["seed_modes"]
+    )
+
+
+def test_vllm_calls_flashinfer_sample_through_the_wrapped_module_name() -> None:
+    """The counter patches the name vLLM's GPU sampler looks up when it draws."""
+    sampler = pytest.importorskip("vllm.v1.worker.gpu.sample.sampler")
+    names: set[str] = set()
+    for value in vars(sampler.Sampler).values():
+        code = getattr(value, "__code__", None)
+        if code is not None:
+            names.update(code.co_names)
+    assert "flashinfer_sample" in names
