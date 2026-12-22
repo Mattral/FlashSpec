@@ -1,0 +1,168 @@
+# Pre-registered conformance run: SGLang speculative decoding vs the exact reference.
+# Written before the main run; never edited after it (amendments go into a separate dated file).
+# Driver: scripts/conformance_sglang.py. GPU app: gpu_runs/modal_conformance_sglang.py.
+#
+# Questions:
+#   1. Does SGLang 1.0.1 sample from the target model's exact distribution with n-gram and
+#      draft-model speculation under common sampling settings?
+#   2. Does sgl-project/sglang#43725 (n-gram speculation over-samples token 0 because the draft
+#      tree is padded with duplicate token-0 nodes; reported by another user on 0.5.21) also
+#      occur in 1.0.1?
+# A pass means "no deviation detected at the stated power", never "lossless".
+
+name: conformance_sglang_1
+engine:                    # keyword arguments every sglang.Engine gets, besides model, seed and method
+  sglang: "1.0.1"
+  gpu: A10G
+  kwargs:
+    dtype: float32
+    skip_tokenizer_init: true
+    context_length: 64
+    mem_fraction_static: 0.3
+    max_running_requests: 128
+    cuda_graph_max_bs_decode: 128   # CUDA graphs stay on, as in SGLang's defaults
+    log_level: warning
+
+oracle:                    # the same oracles as conformance_vllm_1 (hashes hold under AVX2 dispatch)
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    wide:                  # mostly rejected drafts
+      draft_noise: 0.5
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+    close:                 # mostly accepted drafts
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: default            # flashspec.conformance.suites.DEFAULT_PROMPT
+new_tokens: 4
+
+settings:                  # each alone. repetition_penalty is out: SGLang counts generated tokens only
+  T1: {}
+  T0.7: {temperature: 0.7}
+  topk4: {top_k: 4}
+  topp0.8: {top_p: 0.8}
+  minp0.1: {min_p: 0.1}
+  topp0.01: {top_p: 0.01}  # one possible continuation; tested by the impossible-sample rule only
+
+# family: control | test | must_fail. pairs: which drafts to use (n-gram and plain need none).
+# seed_modes: "seeded" gives every request its own sampling_seed; "unseeded" sets none (the
+# default). They use different random number code for sampling and for verification.
+# store: "warm" sends the whole case in one call, so the n-gram store fills up; "cold" flushes the
+# engine's caches before every group of cold_group requests, so each group starts with an empty
+# store. The store is shared by all requests, so the two modes test different draft trees.
+cold_group: 128
+methods:
+  plain:
+    family: control
+    pairs: [close]
+    kwargs: {}
+    seed_modes: [seeded, unseeded]
+    stores: [warm]
+  ngram-default:           # 12 draft tokens; padded with token 0 when the store has fewer candidates
+    family: test
+    pairs: [close]
+    kwargs: {speculative_algorithm: NGRAM}
+    seed_modes: [seeded, unseeded]
+    stores: [cold, warm]
+  ngram-2:                 # one draft node, so a pad can have no duplicate siblings
+    family: test
+    pairs: [close]
+    kwargs: {speculative_algorithm: NGRAM, speculative_num_draft_tokens: 2, speculative_num_steps: 1}
+    seed_modes: [seeded, unseeded]
+    stores: [cold]
+  draft-chain:             # SGLang's defaults for STANDALONE
+    family: test
+    pairs: [wide, close]
+    kwargs: {speculative_algorithm: STANDALONE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4}
+    seed_modes: [seeded, unseeded]
+    stores: [warm]
+  draft-tree:              # several distinct siblings per level
+    family: test
+    pairs: [wide, close]
+    kwargs: {speculative_algorithm: STANDALONE, speculative_num_steps: 2, speculative_eagle_topk: 4, speculative_num_draft_tokens: 8}
+    seed_modes: [seeded, unseeded]
+    stores: [warm]
+  draft-lossy:             # SGLang's documented lossy option: accept with min(1, p / 0.5)
+    family: must_fail
+    pairs: [wide]
+    kwargs: {speculative_algorithm: STANDALONE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4, speculative_accept_threshold_acc: 0.5}
+    seed_modes: [unseeded]
+    stores: [warm]
+must_fail_excludes: [topp0.01]   # one bin: chi-square cannot reject there by construction
+
+# controls 6 settings x 2 modes = 12; tests 6 x (2x2 + 2 + 2x2 + 2x2) = 84; must-fail 5.
+expected_cases: {control: 12, test: 84, must_fail: 5}   # a frozen run refuses any other count
+
+statistics:
+  n_per_case: 50000
+  seed: 3000              # case i uses seed + i; disjoint from the vLLM runs
+  alpha_familywise: 0.01
+  test: >-
+    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
+    (expected count >= 5 per bin, the rest pooled into one bin).
+  correction: >-
+    Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged
+    at alpha divided by the number of tests that ran.
+  impossible_sample: Any sample with exact probability 0 fails its case outright.
+  power: >-
+    delta is detectable_tv(bins - 1, n, 0.01/84): the binned TV rejected with about 90%
+    probability by a large-sample approximation, lower for some shapes with hundreds of bins.
+  delta_per_setting:
+    T1: {bins: 148, delta: 0.0229, pooled: 0.00963}
+    T0.7: {bins: 62, delta: 0.0193, pooled: 0.00302}
+    topk4: {bins: 99, delta: 0.0212, pooled: 0.00267}
+    topp0.8: {bins: 11, delta: 0.0145, pooled: 0.0}
+    minp0.1: {bins: 17, delta: 0.0155, pooled: 0.0}
+    topp0.01: {bins: 1, delta: null, pooled: 0.0}   # impossible-sample rule only
+  independence: >-
+    Requests in a case share the n-gram store, so earlier outputs choose later drafts. For a
+    correct engine the drafts do not change the output distribution, so samples stay independent
+    and the test level holds. For an incorrect engine the p-value only says "rejected".
+
+greedy_check:
+  description: >-
+    Per engine, one temperature-0 continuation; it must equal the reference argmax path.
+  near_tie_gap: 1.0e-4
+
+known_issue:               # question 2, decided by the driver from this rule
+  issue: sgl-project/sglang#43725
+  method: ngram-default
+  token: 0
+  position: 2              # the first token that speculation can produce
+  primary_cases: [close/ngram-default/cold/seeded/T1, close/ngram-default/cold/unseeded/T1]
+  comparison_method: ngram-2
+  min_z: 5.0
+  predicted: >-
+    With no real candidate in the store, 11 pads accept token 0 with probability min(1, 11 p(0)):
+    P(token 0 at position 2) rises from 0.833 to 0.999 at T1, a TV of about 0.17. Real candidates
+    make it smaller.
+  reproduced: >-
+    Both primary cases fail; in both, token 0 at position 2 is more frequent than the reference
+    with z of at least min_z; and every comparison_method case passes.
+  not_reproduced: Both primary cases pass.
+  unclear: Anything else.
+  attribution: >-
+    A failing ngram-default case with that z at position 2 is attributed to the issue. Every other
+    failing test is a new finding.
+
+decision_rule:
+  INVALID: >-
+    The report has no decision block; any control fails (chi-square or greedy); any must-fail
+    control passes; any planned case is missing or did not run; any test case is untested; a
+    speculative case proposed no draft tokens.
+  FINDING: >-
+    Any failing test case that is not attributed to the known issue, or a greedy mismatch at a
+    gap of at least near_tie_gap. Before anything is made public: reproduce at a second seed base,
+    reduce to a minimal script, find the cause in SGLang's code, and rule out an adapter or
+    reference mismatch.
+  KNOWN_BUG_REPRODUCTION: Every failing test case is attributed to the known issue, and it is reproduced.
+  NO_DEVIATION_DETECTED: No test case fails. Reported with each delta and the blind spots.
+blind_spots: >-
+  Deviations below delta; mass inside the pooled bin; settings alone, not combined; penalties;
+  EAGLE and MTP drafts, which need trained heads; external n-gram corpora; other GPUs, dtypes,
+  batch shapes and SGLang versions; real vocabularies and longer outputs.
