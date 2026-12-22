@@ -1,0 +1,16 @@
+{
+ "label": "a10g-main",
+ "stamp_utc": "20261222T135940Z",
+ "app_id": "ap-OLFHWwszwZQb7zmcuFPFSi",
+ "gpu_requested": "A10G",
+ "commit": "8af672969532facb976ce6f14760b817039f038c",
+ "config": "benchmarks/configs/conformance_sglang_1.yaml",
+ "extra_args": [],
+ "status": "driver failed",
+ "function_call_id": "fc-01MAF0SZG6910RMM1R24S5390R",
+ "returncode": 1,
+ "container_seconds": 1298.6,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}

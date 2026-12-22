@@ -1,0 +1,24 @@
+{
+ "returncode": -9,
+ "container_seconds": 49.4,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ },
+ "log_tail": [
+  "             ^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layernorm.py\", line 681, in forward_cuda",
+  "    result = rmsnorm(x, self.weight.data, self.variance_epsilon)",
+  "             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/sgl_kernel/elementwise.py\", line 122, in rmsnorm",
+  "    return _rmsnorm_internal(input, weight, eps, out, enable_pdl)",
+  "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/sgl_kernel/elementwise.py\", line 27, in _rmsnorm_internal",
+  "    torch.ops.sgl_kernel.rmsnorm.default(out, input, weight, eps, enable_pdl)",
+  "  File \"/usr/local/lib/python3.12/site-packages/torch/_ops.py\", line 916, in __call__",
+  "    return self._op(*args, **kwargs)",
+  "           ^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "RuntimeError: rmsnorm(at::Tensor&, at::Tensor&, at::Tensor&, double, bool)::<lambda()> failed to dispatch data type Float",
+  "",
+  "[2026-12-22 13:26:02] Received sigquit from a child process. It usually means the child failed."
+ ]
+}

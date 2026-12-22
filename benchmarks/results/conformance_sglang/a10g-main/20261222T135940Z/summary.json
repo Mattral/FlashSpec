@@ -1,0 +1,24 @@
+{
+ "returncode": 1,
+ "container_seconds": 1298.6,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ },
+ "log_tail": [
+  "  File \"uvloop/loop.pyx\", line 1514, in uvloop.loop.Loop.run_until_complete",
+  "  File \"/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py\", line 1409, in generate_request",
+  "    async for response in self._handle_batch_request(",
+  "  File \"/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py\", line 3577, in _handle_batch_request",
+  "    outputs = await self._collect_batch_responses(generators)",
+  "              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py\", line 3586, in _collect_batch_responses",
+  "    return await asyncio.gather(*tasks)",
+  "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py\", line 3370, in _stream_one_response",
+  "    abort_out = await self._handle_abort_finish_reason(",
+  "                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py\", line 3232, in _handle_abort_finish_reason",
+  "    raise ValueError(finish_reason[\"message\"])",
+  "ValueError: min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding."
+ ]
+}

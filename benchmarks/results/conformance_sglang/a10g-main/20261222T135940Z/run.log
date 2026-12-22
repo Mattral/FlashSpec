@@ -1,0 +1,486 @@
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 464.23it/s]
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 647.27it/s]
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 528.38it/s]
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 923.86it/s]
+14:00:11 [1/101] close/plain/warm/seeded/T1 (T=1)
+14:00:12 engine: building close/plain
+[2026-12-22 14:00:32] No HuggingFace chat template found
+Multi-thread loading shards:   0% Completed | 0/1 [00:00<?, ?it/s]Multi-thread loading shards: 100% Completed | 1/1 [00:00<00:00, 539.88it/s]
+  0%|          | 0/50 [00:00<?, ?it/s]Capturing prefill shape (num_tokens=4096 avail_mem=14.47 GB):   0%|          | 0/50 [00:00<?, ?it/s]/opt/sglang/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+Capturing prefill shape (num_tokens=4096 avail_mem=14.47 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=3840 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=3584 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=3328 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=3072 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=2816 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=2560 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=2304 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=2048 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=1792 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=1536 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=1280 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:25<20:36, 25.23s/it]Capturing prefill shape (num_tokens=1280 avail_mem=14.38 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=1024 avail_mem=14.38 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=960 avail_mem=14.38 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it] Capturing prefill shape (num_tokens=896 avail_mem=14.38 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=832 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=768 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=704 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=640 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=576 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=512 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=480 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=448 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=416 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=384 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=352 avail_mem=14.37 GB):  24%|██▍       | 12/50 [00:25<00:57,  1.52s/it]Capturing prefill shape (num_tokens=352 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=320 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=288 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=256 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=240 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=224 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=208 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=192 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=176 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=160 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=144 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=128 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=112 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=96 avail_mem=14.37 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s] Capturing prefill shape (num_tokens=80 avail_mem=14.36 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=64 avail_mem=14.36 GB):  52%|█████▏    | 26/50 [00:25<00:13,  1.77it/s]Capturing prefill shape (num_tokens=64 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=48 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=32 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=28 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=24 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=20 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=16 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=12 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=8 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s] Capturing prefill shape (num_tokens=4 avail_mem=14.36 GB):  82%|████████▏ | 41/50 [00:25<00:02,  3.44it/s]Capturing prefill shape (num_tokens=4 avail_mem=14.36 GB): 100%|██████████| 50/50 [00:25<00:00,  1.95it/s]
+  0%|          | 0/20 [00:00<?, ?it/s]Capturing batches (bs=128 avail_mem=14.38 GB):   0%|          | 0/20 [00:00<?, ?it/s]Capturing batches (bs=128 avail_mem=14.38 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=120 avail_mem=14.38 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=112 avail_mem=14.38 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=104 avail_mem=14.36 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=96 avail_mem=14.36 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s] Capturing batches (bs=88 avail_mem=14.35 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=80 avail_mem=14.34 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=72 avail_mem=14.32 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=64 avail_mem=14.32 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=56 avail_mem=14.30 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=48 avail_mem=14.30 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=40 avail_mem=14.28 GB):   5%|▌         | 1/20 [00:00<00:01,  9.80it/s]Capturing batches (bs=40 avail_mem=14.28 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=32 avail_mem=14.28 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=24 avail_mem=14.27 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=16 avail_mem=14.27 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=12 avail_mem=14.25 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=8 avail_mem=14.24 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s] Capturing batches (bs=4 avail_mem=14.22 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=2 avail_mem=14.22 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=1 avail_mem=14.20 GB):  60%|██████    | 12/20 [00:00<00:00, 64.02it/s]Capturing batches (bs=1 avail_mem=14.20 GB): 100%|██████████| 20/20 [00:00<00:00, 65.43it/s]Capturing batches (bs=1 avail_mem=14.20 GB): 100%|██████████| 20/20 [00:00<00:00, 60.05it/s]
+14:01:29 engine: ready close/plain
+14:01:43 greedy close/plain/greedy: match
+14:01:43 close/plain/warm/seeded/T1: drawing 50000 in one batch
+14:03:02 [2/101] close/plain/warm/seeded/T0.7 (T=0.7)
+14:03:02 close/plain/warm/seeded/T0.7: drawing 50000 in one batch
+14:04:16 [3/101] close/plain/warm/seeded/topk6 (T=1, top_k=6)
+14:04:16 close/plain/warm/seeded/topk6: drawing 50000 in one batch
+14:05:25 [4/101] close/plain/warm/seeded/topp0.86 (T=1, top_p=0.86)
+14:05:25 close/plain/warm/seeded/topp0.86: drawing 50000 in one batch
+14:06:33 [5/101] close/plain/warm/seeded/minp0.12 (T=1, min_p=0.12)
+14:06:34 close/plain/warm/seeded/minp0.12: drawing 50000 in one batch
+14:07:46 [6/101] close/plain/warm/seeded/topp0.01 (T=1, top_p=0.01)
+14:07:46 close/plain/warm/seeded/topp0.01: drawing 50000 in one batch
+14:08:55 [7/101] close/plain/warm/unseeded/T1 (T=1)
+14:08:55 close/plain/warm/unseeded/T1: drawing 50000 in one batch
+14:10:03 [8/101] close/plain/warm/unseeded/T0.7 (T=0.7)
+14:10:03 close/plain/warm/unseeded/T0.7: drawing 50000 in one batch
+14:11:13 [9/101] close/plain/warm/unseeded/topk6 (T=1, top_k=6)
+14:11:13 close/plain/warm/unseeded/topk6: drawing 50000 in one batch
+14:12:22 [10/101] close/plain/warm/unseeded/topp0.86 (T=1, top_p=0.86)
+14:12:22 close/plain/warm/unseeded/topp0.86: drawing 50000 in one batch
+14:13:32 [11/101] close/plain/warm/unseeded/minp0.12 (T=1, min_p=0.12)
+14:13:32 close/plain/warm/unseeded/minp0.12: drawing 50000 in one batch
+14:14:39 [12/101] close/plain/warm/unseeded/topp0.01 (T=1, top_p=0.01)
+14:14:39 close/plain/warm/unseeded/topp0.01: drawing 50000 in one batch
+14:15:50 [13/101] close/ngram-default/cold/seeded/T1 (T=1)
+14:15:51 engine: building close/ngram-default
+[2026-12-22 14:15:51] speculative_num_draft_tokens is set to 12 by default for ngram speculative decoding. You can override this by explicitly setting --speculative-num-draft-tokens.
+[2026-12-22 14:15:51] The mixed chunked prefill are disabled because of using ngram speculative decoding.
+/opt/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/multiprocessing/resource_tracker.py:147: UserWarning: resource_tracker: process died unexpectedly, relaunching.  Some resources might leak.
+  warnings.warn('resource_tracker: process died unexpectedly, '
+[2026-12-22 14:15:51] No HuggingFace chat template found
+Multi-thread loading shards:   0% Completed | 0/1 [00:00<?, ?it/s]Multi-thread loading shards: 100% Completed | 1/1 [00:00<00:00, 300.13it/s]
+/opt/sglang/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+  0%|          | 0/50 [00:00<?, ?it/s]Capturing prefill shape (num_tokens=4096 avail_mem=14.47 GB):   0%|          | 0/50 [00:00<?, ?it/s]Capturing prefill shape (num_tokens=4096 avail_mem=14.47 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=3840 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=3584 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=3328 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=3072 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=2816 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=2560 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=2304 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=2048 avail_mem=14.39 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=1792 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=1536 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=1280 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=1024 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s]Capturing prefill shape (num_tokens=960 avail_mem=14.38 GB):   2%|▏         | 1/50 [00:00<00:29,  1.64it/s] Capturing prefill shape (num_tokens=960 avail_mem=14.38 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=896 avail_mem=14.38 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=832 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=768 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=704 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=640 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=576 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=512 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=480 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=448 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=416 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=384 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=352 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=320 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=288 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=256 avail_mem=14.37 GB):  28%|██▊       | 14/50 [00:00<00:01, 25.69it/s]Capturing prefill shape (num_tokens=256 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=240 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=224 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=208 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=192 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=176 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=160 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=144 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=128 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=112 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=96 avail_mem=14.37 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s] Capturing prefill shape (num_tokens=80 avail_mem=14.36 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=64 avail_mem=14.36 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=48 avail_mem=14.36 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=32 avail_mem=14.36 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=28 avail_mem=14.36 GB):  58%|█████▊    | 29/50 [00:00<00:00, 51.59it/s]Capturing prefill shape (num_tokens=28 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s]Capturing prefill shape (num_tokens=24 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s]Capturing prefill shape (num_tokens=20 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s]Capturing prefill shape (num_tokens=16 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s]Capturing prefill shape (num_tokens=12 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s]Capturing prefill shape (num_tokens=8 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s] Capturing prefill shape (num_tokens=4 avail_mem=14.36 GB):  88%|████████▊ | 44/50 [00:00<00:00, 73.74it/s]Capturing prefill shape (num_tokens=4 avail_mem=14.36 GB): 100%|██████████| 50/50 [00:01<00:00, 49.99it/s]
+  0%|          | 0/35 [00:00<?, ?it/s]Capturing batches (bs=128 avail_mem=14.38 GB):   0%|          | 0/35 [00:00<?, ?it/s]Capturing batches (bs=120 avail_mem=14.38 GB):   0%|          | 0/35 [00:00<?, ?it/s]Capturing batches (bs=112 avail_mem=14.38 GB):   0%|          | 0/35 [00:00<?, ?it/s]Capturing batches (bs=104 avail_mem=14.36 GB):   0%|          | 0/35 [00:00<?, ?it/s]Capturing batches (bs=96 avail_mem=14.36 GB):   0%|          | 0/35 [00:00<?, ?it/s] Capturing batches (bs=88 avail_mem=14.34 GB):   0%|          | 0/35 [00:00<?, ?it/s]Capturing batches (bs=88 avail_mem=14.34 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=80 avail_mem=14.34 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=72 avail_mem=14.32 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=64 avail_mem=14.32 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=60 avail_mem=14.30 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=56 avail_mem=14.30 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=52 avail_mem=14.28 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=48 avail_mem=14.28 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=44 avail_mem=14.26 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=40 avail_mem=14.26 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=32 avail_mem=14.24 GB):  17%|█▋        | 6/35 [00:00<00:00, 55.98it/s]Capturing batches (bs=32 avail_mem=14.24 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=30 avail_mem=14.24 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=28 avail_mem=14.22 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=26 avail_mem=14.22 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=24 avail_mem=14.20 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=22 avail_mem=14.20 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=20 avail_mem=14.18 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=18 avail_mem=14.18 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=16 avail_mem=14.16 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=14 avail_mem=14.16 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=12 avail_mem=14.14 GB):  46%|████▌     | 16/35 [00:00<00:00, 76.82it/s]Capturing batches (bs=12 avail_mem=14.14 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=10 avail_mem=14.14 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=8 avail_mem=14.12 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s] Capturing batches (bs=7 avail_mem=14.12 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=6 avail_mem=14.10 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=5 avail_mem=14.10 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=4 avail_mem=14.08 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=3 avail_mem=14.08 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=2 avail_mem=14.06 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=1 avail_mem=14.06 GB):  74%|███████▍  | 26/35 [00:00<00:00, 84.35it/s]Capturing batches (bs=1 avail_mem=14.06 GB): 100%|██████████| 35/35 [00:00<00:00, 83.18it/s]
+14:16:19 engine: ready close/ngram-default
+14:16:28 greedy close/ngram-default/greedy: match
+14:17:35 probe ngram-default: {'n': 2000, 'p_reference': 0.0, 'p_predicted': 0.5895663139147029}
+14:17:35 close/ngram-default/cold/seeded/T1: drawing 50000 in one batch
+[2026-12-22 14:17:35 PID443] sampling_seed is ignored with speculative decoding unless --enable-deterministic-inference is set.
+[2026-12-22 14:17:37 PID443] Triton kernel 'copy_all_layer_kv_cache_tiled' took 1.75 s to compile after serving started. Serving-time compilation can stall the engine; pre-compile it during engine init.
+[2026-12-22 14:17:41 PID443] Triton kernel 'copy_all_layer_kv_cache_tiled' took 2.13 s to compile after serving started. Serving-time compilation can stall the engine; pre-compile it during engine init.
+[2026-12-22 14:17:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 19
+[2026-12-22 14:17:43 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:17:44 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:17:44 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:17:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:17:46 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:17:50 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:17:52 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:17:53 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:17:54 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:17:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:17:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:17:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:18:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:18:09 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:18:11 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 19
+[2026-12-22 14:18:13 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:13 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:14 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:18:15 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:18:19 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:18:26 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:18:27 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:31 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:18:31 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:31 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:33 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:18:34 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:18:35 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:18:36 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+14:18:37 [14/101] close/ngram-default/cold/seeded/T0.7 (T=0.7)
+14:18:37 close/ngram-default/cold/seeded/T0.7: drawing 50000 in one batch
+[2026-12-22 14:18:38 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:38 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:18:38 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:39 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:40 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:40 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:40 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:18:40 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:18:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:43 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:43 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:18:43 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:18:43 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:44 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 4
+[2026-12-22 14:18:44 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:18:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:46 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:18:47 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:47 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:47 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:48 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:49 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:49 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:50 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:50 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:51 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:51 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:51 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:51 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:18:52 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:18:52 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:18:52 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 4
+[2026-12-22 14:18:52 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:53 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:53 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:54 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:55 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:55 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:55 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:18:56 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:56 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:56 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:56 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:18:56 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:18:57 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:18:57 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:18:57 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:57 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:18:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:18:59 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:18:59 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:18:59 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:00 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:19:00 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:00 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:01 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:01 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 5
+[2026-12-22 14:19:01 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:02 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:02 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 3
+[2026-12-22 14:19:02 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:02 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:02 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:03 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:03 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:03 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:03 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 3
+[2026-12-22 14:19:03 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:04 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:04 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:04 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:04 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:19:06 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:06 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:19:06 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:06 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:07 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:07 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:07 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:07 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:08 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:19:08 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:19:08 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:08 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:09 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 4
+[2026-12-22 14:19:10 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:19:10 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 4
+[2026-12-22 14:19:10 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:19:10 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 3
+[2026-12-22 14:19:11 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:19:11 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:12 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:13 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 3
+[2026-12-22 14:19:13 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:19:14 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 5
+[2026-12-22 14:19:14 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:19:14 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:14 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:15 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:16 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:16 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:16 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:17 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:19:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:19 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:19 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:19:20 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:20 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 5
+[2026-12-22 14:19:20 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:20 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 5
+[2026-12-22 14:19:20 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:21 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:21 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:22 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:22 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:22 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:19:22 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:23 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:23 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 4
+[2026-12-22 14:19:23 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:19:24 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:24 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:24 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:24 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:25 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:19:25 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:25 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:26 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:26 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:19:26 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:26 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 6
+[2026-12-22 14:19:26 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:19:27 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:27 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:27 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:27 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 5
+[2026-12-22 14:19:28 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:28 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:28 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:29 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 5
+[2026-12-22 14:19:29 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:29 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:29 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:30 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:19:30 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:31 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:31 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:32 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:32 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:32 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:32 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:19:32 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 8
+[2026-12-22 14:19:33 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 7
+[2026-12-22 14:19:33 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+14:19:33 [15/101] close/ngram-default/cold/seeded/topk6 (T=1, top_k=6)
+14:19:33 close/ngram-default/cold/seeded/topk6: drawing 50000 in one batch
+[2026-12-22 14:19:34 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:35 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:19:38 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 21
+[2026-12-22 14:19:39 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 19
+[2026-12-22 14:19:44 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:19:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:19:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:19:46 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:19:47 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 22
+[2026-12-22 14:19:47 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 21
+[2026-12-22 14:19:49 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:19:51 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:19:53 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:19:54 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 21
+[2026-12-22 14:19:57 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 23
+[2026-12-22 14:19:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 21
+[2026-12-22 14:19:59 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:19:59 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:20:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:20:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:20:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:20:09 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:20:13 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:20:16 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:20:16 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:20:17 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 17
+[2026-12-22 14:20:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:20:23 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:20:25 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+14:20:29 [16/101] close/ngram-default/cold/seeded/topp0.86 (T=1, top_p=0.86)
+14:20:29 close/ngram-default/cold/seeded/topp0.86: drawing 50000 in one batch
+[2026-12-22 14:20:32 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:20:33 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:20:34 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 10
+[2026-12-22 14:20:35 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:20:36 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:20:39 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:20:41 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:20:42 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:20:45 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 12
+[2026-12-22 14:20:48 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:20:49 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 11
+[2026-12-22 14:20:56 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:20:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:20:58 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:20:59 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 13
+[2026-12-22 14:21:02 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 20
+[2026-12-22 14:21:05 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 19
+[2026-12-22 14:21:12 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:21:13 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 23
+[2026-12-22 14:21:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 16
+[2026-12-22 14:21:18 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 9
+[2026-12-22 14:21:20 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 14
+[2026-12-22 14:21:22 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 18
+[2026-12-22 14:21:22 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+[2026-12-22 14:21:23 PID443] Cache not flushed because there are pending requests. #queue-req: 0, #running-req: 15
+14:21:25 [17/101] close/ngram-default/cold/seeded/minp0.12 (T=1, min_p=0.12)
+14:21:25 close/ngram-default/cold/seeded/minp0.12: drawing 50000 in one batch
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='354cd9feb02c4df19aa1c8f9750a073b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='21e0c3d93fb34232b595f469e500917e'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e1967ee892284403b7f7e35a3be7ed89'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='63d09ce1935d42ceb203cc59fd778cd1'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='c60183d51c0a40219010ffb4c0e078e4'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='810024274c3441adb54637259d19d318'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='aa23369487ec438a8327a2c31d8cb0bb'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='30774b1b943f4d1484bcd4756f39da47'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='2d441662fc1d481abf5fc9a90e5b430b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a9fa1a7987ca4cc5959cf4b2db2340e2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a5fc1b6a69044963924ad55a2f4b3729'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='992982989fd34299bdc1e248dd7525b9'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='19c166334cf64387ba232a84819b028b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='0310b0a980c8400f954a95514e9bb594'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='8d29b7f44354433f94e66272fa570955'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e26f697d543142b88b4968eb7f3d81d9'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='ceccf08dafd24f1495297fb3a807b4b0'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='9faf5e53a9e047baba2665442cfdc8be'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b578545b5fb54e98b988a648afddaf7b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='6582a007ca574050b04e49351a005b16'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='194ee8494549484d82bdb398bf6a6896'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='80dfdb907f434b70957801ef6d7d3e20'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3b9237eabda044ffb9195780c92e0d8c'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b35877a13fc3441baa35d5d720d8f168'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='bda7ce5a0b9c40d490575a972bab82bc'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='220a19358065495d9cb0e4a50a27bd23'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='c504f19a3dcc4ba2a298fc31097623fa'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='5900236ae99f4884918031fa55b6e808'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b9c38b905dbb4101889a0b6c8dc957f0'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='6941bb6cd21144938b8e42caf7bcca16'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='238ca9fdeb1441ec8f7be9c544f7f0af'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='62fe603918b24d7f96a0199b15164bfb'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='4c3d97aa8b524af7845896ddd7adb1da'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='f9703d8b971f4cfc900bbb5b05b6d78c'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='13ec47659f594414b65f1a405e5395af'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='68c90ebcf7e4415abc4c8a67696669cd'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='41428a1a578041b88ddef4f1978e9801'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e10bdd55f51148a7a222261196bb3e97'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='20a92e03a7ef41fab1c69026a9898fdb'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='91ce5871f3db42afbcc774d1fca08b38'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='399b7c6090d54821a7c2faca7a7ad4c2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='6d892dc188584bf1850a35e6d65a5fb2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b0215047e06343d8b95e8e04d9bb3257'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='01b4243b27084ec19ee62e4a361d5267'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='79de5766e83c4eb2ae9b5be3fc5b7dc5'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e2b6089297d44b3fa780a7398f37bd54'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='1b598364257442948b635e40514a85a0'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3582ead27c864e22859f49f2a170134e'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='cb2cfb5e2fc048a482ad36ececcbcccc'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='f482d7f96f8c4d3798d904215d730d5a'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='21e95633003c450aa19d22fe951b3de2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='01d7f75654f041f7ac6620d74f77a7d5'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='df6fd974c1b94325816d0ecfb46e1896'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b1383c2fec2043628a2b42c22a7f55e8'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='4a1960a7d77149a98129120526dfb737'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e7d4bbee28c84009ad87252a52527722'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b335a3f4b2e3421f89660973cdff9a01'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='94e8a13d9d3f4301b910d6529c0cc252'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3670815313db4ac9a4c57182c70676a3'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e3d8908ec31444e4b1bbc33518d9a100'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3ee0352effa1467080b94d6469e621f0'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e8a2896d4db044b588f3ae3c9786ec4a'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='8dca37230e6e4124b2d7cc1609045986'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='ffe75a655ab04b7c884127ce641c7dbe'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='977e967520aa4818859f8bccb764f382'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='7e888a81421d4f05babaab28be7d4b7b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='ba7569bf7dfb45e7aec0a234465b711d'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='5ebe5bd5168e41a6a16db47acbd92e0e'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a11ba7c8bf1748d3a478323e40a78c16'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='c9033dab4cff431da052cdc24cc330cc'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3c203fdb4dd241f3862a867d7ea4e64c'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='435df0ff3a6a4aa4b5f0f6683c30a19e'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='42307b8c9d9a45e6836faae0b4c28d33'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b55be11895114853b8fafe449b923bde'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='101911b72f55466e984d4cbc1b8f8672'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a99c875a4a664b12af1e1781b3a8d4d3'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='688704804a9b410fa801d78b3675c02c'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='5e3f769bce234e3693e948f30fc0ccde'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='8afda3714dc844849927c11cdac1e663'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a7e7c79ead104a96b73e01758fe827ae'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='afeb9ec78f034475ac4607fb4b560338'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='7dc1751fc93e411bae521b46167e6c77'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='53f58c8309194c849f57fc59f7ffd344'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='46178a962be1414ea743a798c5313b40'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='ec4a68e29a204d1faef9314268b50d64'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='6a2f5559c1fb44458dc6014cadbcbc61'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='1f64002a7fec4af09d4474f15204d564'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='8fdc643d3f6c4885934dc8eb20f0552f'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='e0b1d92246484933a938a8c97e27b8b9'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='fdde399f672443aaa976506c5c82f63d'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='8d899b5bdfe341bcb3e664cd98f35fad'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='7e67a3d9913b481482561d14c0f4bbc8'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='dc214b1a3b8446f78a6c6f02abc4b1a6'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='6afdb804b7c5411c9c8e437dd3251ded'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='b4e83bd84aff40fd91d59ca7cb71f3ad'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='bef658c0f36042ae9dd6c48bde686bea'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='dd63f6d4036f4ec09719755f377dc13c'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='772780084d9e4dca894f53b16d74d301'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='10212078fd174e50a20ac8982ffc4a21'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a49fe188cf9d46c0bd2647769205a8a8'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a0941a2441764196830b81ffc80931d8'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='6f836652ce1542f4a0f443a2a8e201d2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3fabe4349de2421d92ace94f87035813'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a7c5ec53a35f492797ddeb7c53843fe2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='f1cb20613a034bae92926af80d23fd0b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='a1b5b61c612a4a719d1de5ab830cd0a7'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='fe99862b9fe349cd86608b819e085efb'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='9eb6e37357754ee9b11047bcd572b506'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='03172a039eb04752b51f7d5c4165b9b9'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3347786f813f4b7aafaa98ff5a17a5e4'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='04884362988a42a08369f871720c4412'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='38723fe2d62245c3baf59ccbeae32a26'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='0ebd13b673bf45ae884e16dc4967bb6c'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='973917d9d21341b4836474dfa5c50379'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='06780c4a40d34d88ac3d3ef6359caf34'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3ef14282c4bc432693da476a3eb8c264'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='1e48fb341d204212bd160526a86f82d6'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='68efe4190ab64beeb13f59d61a0c2b32'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='71b1a6a8be46473484a362f6aa1ee6b2'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='2ec0d57444384de69c49f7ffa3eed5a8'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='ac46519464984e198f6f424391f10d4a'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='3df971ad236448fbbb208131f28a4592'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='2b174f7fd6ba4aa482ca2420451948f1'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='38f9c817c0f547e886f54f7a4f51a2f6'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='74ce5481e7e74712b10b513aeea6123b'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='0eca0591dca04252b71a71a36d7c3f9e'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='55907933bdb44f6aabf00b9e67da34b7'
+[2026-12-22 14:21:25 PID443] min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding., self.rid='d762cc1e15af42328d167195fffe87c1'
+Traceback (most recent call last):
+  File "/root/repo/scripts/conformance_sglang.py", line 500, in <module>
+    main()
+  File "/root/repo/scripts/conformance_sglang.py", line 474, in main
+    suite = run_suite(
+            ^^^^^^^^^^
+  File "/root/repo/flashspec/conformance/check.py", line 202, in run_suite
+    run_case(
+  File "/root/repo/flashspec/conformance/check.py", line 109, in run_case
+    batch = sample_many(prompt_ids, new_tokens, case.settings, n, seed)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/repo/scripts/conformance_sglang.py", line 135, in sample_many
+    samples: list[tuple[int, ...]] = self.sampler.sample_many(*args, **kwargs)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/repo/flashspec/conformance/engines.py", line 424, in sample_many
+    outputs = self.engine.generate(input_ids=[prompt] * len(group), sampling_params=group)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/repo/scripts/conformance_sglang.py", line 70, in generate
+    outputs: list[dict[str, Any]] = self.engine.generate(**kwargs)
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/sgl-workspace/sglang/python/sglang/srt/entrypoints/engine.py", line 540, in generate
+    ret = self.loop.run_until_complete(generator.__anext__())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "uvloop/loop.pyx", line 1514, in uvloop.loop.Loop.run_until_complete
+  File "/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py", line 1409, in generate_request
+    async for response in self._handle_batch_request(
+  File "/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py", line 3577, in _handle_batch_request
+    outputs = await self._collect_batch_responses(generators)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py", line 3586, in _collect_batch_responses
+    return await asyncio.gather(*tasks)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py", line 3370, in _stream_one_response
+    abort_out = await self._handle_abort_finish_reason(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py", line 3232, in _handle_abort_finish_reason
+    raise ValueError(finish_reason["message"])
+ValueError: min_p is not supported with NGRAM speculative decoding; disable min_p or speculative decoding.

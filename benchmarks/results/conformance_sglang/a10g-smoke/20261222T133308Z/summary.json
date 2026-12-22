@@ -1,0 +1,24 @@
+{
+ "returncode": -9,
+ "container_seconds": 47.8,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ },
+ "log_tail": [
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/jit/core.py\", line 398, in _timed_build",
+  "    self.build()",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/jit/core.py\", line 636, in build",
+  "    self.write_ninja()",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/jit/core.py\", line 563, in write_ninja",
+  "    content = generate_ninja_build_for_op(",
+  "              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/jit/cpp_ext.py\", line 490, in generate_ninja_build_for_op",
+  "    cuda_home = get_cuda_path()",
+  "                ^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/jit/cpp_ext.py\", line 76, in get_cuda_path",
+  "    raise RuntimeError(",
+  "RuntimeError: Could not find nvcc and default cuda_home='/usr/local/cuda' doesn't exist",
+  "",
+  "[2026-12-22 13:35:10] Received sigquit from a child process. It usually means the child failed."
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "returncode": -9,
+ "container_seconds": 50.2,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ },
+ "log_tail": [
+  "    self.call_begin_forward(",
+  "  File \"/usr/local/lib/python3.12/site-packages/sglang/srt/layers/attention/flashinfer_backend.py\", line 2556, in call_begin_forward",
+  "    wrapper_ragged.begin_forward(",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/prefill.py\", line 9043, in plan",
+  "    self._cached_module = get_batch_prefill_module(",
+  "                          ^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/prefill.py\", line 599, in get_batch_prefill_module",
+  "    uri = get_batch_prefill_uri(backend, *args)",
+  "          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "  File \"/usr/local/lib/python3.12/site-packages/flashinfer/jit/attention/modules.py\", line 462, in get_batch_prefill_uri",
+  "    f\"batch_prefill_with_kv_cache_dtype_q_{filename_safe_dtype_map[dtype_q]}_\"",
+  "                                           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^",
+  "KeyError: torch.float32",
+  "",
+  "[2026-12-22 13:19:59] Received sigquit from a child process. It usually means the child failed."
+ ]
+}
