@@ -22,7 +22,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - `scripts/conformance_sglang.py` and its Modal app run a pre-registered check
   of SGLang 1.0.1 (`benchmarks/configs/conformance_sglang_1b.yaml`, `1c`). The
   check reproduces sgl-project/sglang#43725, reported by another user, and
-  finds no deviation in the other cases; see docs/conformance.md.
+  detects no deviation in the other cases at the stated power; see
+  docs/conformance.md.
 
 ## [0.5.0] — 2026-12-22 — Conformance kit: vLLM
 

@@ -15,7 +15,14 @@ import torch
 import yaml
 from transformers import AutoModelForCausalLM
 
-from flashspec.conformance import SamplingSettings, detectable_tv, exact_continuations
+from flashspec.conformance import (
+    OracleSpec,
+    SamplingSettings,
+    build_oracle_pair,
+    detectable_tv,
+    exact_continuations,
+)
+from flashspec.conformance.stats import chi_square_sf, holm
 from scripts import conformance_sglang as drv
 
 CONFIG = (
@@ -191,6 +198,51 @@ def test_the_padding_prediction_matches_the_kernels_loop() -> None:
     assert drv.probe_result(single, pairs, predicted)["p_reference"] > 0.001
 
 
+@pytest.mark.skipif(
+    torch.backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
+def test_the_stored_verdicts_hold_under_the_corrected_reference(tmp_path: Path) -> None:
+    """The stored runs' reference had rounded rotary frequencies; re-score their counts.
+
+    Same bins as in the run, probabilities from the reference the driver builds now.
+    """
+    oracle = _config()["oracle"]
+    target, _ = build_oracle_pair(
+        OracleSpec(hidden_size=256, intermediate_size=512, seed=oracle["seed"])
+    )
+    target = target.to(torch.float16)
+    target.save_pretrained(tmp_path)
+    cast = target.float().eval()
+    loaded = AutoModelForCausalLM.from_pretrained(tmp_path, dtype=torch.float32).eval()
+    prompt = torch.tensor(drv.DEFAULT_PROMPT)
+    n = _config()["statistics"]["n_per_case"]
+    bins: dict[str, list[float]] = {}
+    for name, kwargs in _config()["settings"].items():
+        settings = SamplingSettings(**kwargs)
+        used, right = (exact_continuations(m, prompt, 4, settings, None) for m in (cast, loaded))
+        assert used.keys() == right.keys()
+        assert 0 < sum(abs(p - right[c]) for c, p in used.items()) / 2 < 1e-4 or len(used) == 1
+        binning = drv.make_binning(used, n)
+        bins[name] = [0.0] * len(binning.probs)
+        for c, p in right.items():
+            bins[name][binning.bin_of(c)] += p
+    for run in ("a10g-main/20261222T143042Z", "a10g-1c/20261222T170021Z"):
+        path = CONFIG.parents[1] / "results" / "conformance_sglang" / run / "report.json"
+        cases = json.loads(path.read_text())["suite"]["cases"]
+        p_values = {}
+        for case in cases:
+            expected = [n * p for p in bins[case["name"].rsplit("/", 1)[1]]]
+            observed = case["gof"]["observed"]
+            stat = sum((o - e) ** 2 / e for o, e in zip(observed, expected, strict=True))
+            p_values[case["name"]] = chi_square_sf(stat, len(expected) - 1)
+        for control in (True, False):
+            family = [c for c in cases if c["control"] == control and not c["must_fail"]]
+            rejected = holm([p_values[c["name"]] for c in family], 0.01)
+            assert rejected == [c["verdict"] == "fail" for c in family]
+        assert all(p_values[c["name"]] < 1e-4 for c in cases if c["must_fail"])
+
+
 def test_excess_z_and_marginal() -> None:
     """The z-score is signed, and the marginal sums over the other positions."""
     assert drv.excess_z(60, 100, 0.5) == pytest.approx(2.0)
@@ -213,6 +265,7 @@ class _FakeSglang(types.ModuleType):
         self.__version__ = "1.0.1"
         self.live = 0
         self.built: list[dict[str, Any]] = []
+        self.requests: list[Counter[Any]] = []  # per engine: sampled 4-token requests by setting
         module = self
 
         class Engine:
@@ -220,6 +273,8 @@ class _FakeSglang(types.ModuleType):
                 assert module.live == 0, "two engines alive at once"
                 module.live += 1
                 module.built.append({"seed": random_seed, "model_path": model_path, **kwargs})
+                module.requests.append(Counter())
+                self.requests = module.requests[-1]
                 self.kwargs = kwargs
                 self.server_args = types.SimpleNamespace(
                     speculative_algorithm=kwargs.get("speculative_algorithm")
@@ -270,6 +325,11 @@ class _FakeSglang(types.ModuleType):
                     raise ValueError(
                         "min_p is not supported with speculative decoding"
                     )  # as SGLang
+                if sampling_params[0]["max_new_tokens"] == 4:
+                    self.requests.update(
+                        (p["top_k"], p["min_p"], p["sampling_seed"] is not None)
+                        for p in sampling_params
+                    )
                 conts, probs = self._dist(tuple(input_ids[0]), sampling_params[0])
                 picks = torch.multinomial(probs, len(input_ids), True, generator=self.gen)
                 spec = "speculative_algorithm" in self.kwargs
@@ -329,3 +389,57 @@ def test_the_whole_driver_tells_a_correct_engine_from_the_reported_bug(
     assert sum(cold["token_counts"][1].values()) == 3000
     warm = report["counters"]["close/ngram-default/warm/seeded/T1"]
     assert warm["flushes"] == 0
+    # Every engine gets the config's arguments and its own pair's draft ...
+    shared_args = _config()["engine"]["kwargs"]
+    assert all({k: b.get(k) for k in shared_args} == shared_args for b in fake.built)
+    drafts = [Path(b["speculative_draft_model_path"]).parent.name for b in with_draft]
+    assert drafts == ["wide", "close", "wide", "close", "wide"]
+    # ... every case its own setting and seed mode ...
+    modes = (True, False)
+    plain = {(k, m, s): 3000 for k, m in ((-1, 0.0), (6, 0.0), (-1, 0.12)) for s in modes}
+    assert fake.requests[0] == plain
+    assert fake.requests[1] == {(k, 0.0, s): 6000 for k in (-1, 6) for s in modes}  # cold, warm
+    # ... and the reference uses the rounded weights the engine was given.
+    served = AutoModelForCausalLM.from_pretrained(fake.built[0]["model_path"])
+    assert served.dtype == torch.float16
+    exact = exact_continuations(
+        served.float().eval(), torch.tensor(drv.DEFAULT_PROMPT), 4, SamplingSettings(), None
+    )
+    assert report["marginals"]["T1"] == pytest.approx(drv.marginal(exact, 2, 0), abs=1e-12)
+
+
+@pytest.mark.skipif(
+    torch.backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
+def test_a_run_without_its_greedy_checks_gets_no_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The driver stops before a decision when a planned greedy check did not run."""
+    monkeypatch.setitem(sys.modules, "sglang", _FakeSglang(False))
+    for key, value in _config()["engine"]["env"].items():
+        monkeypatch.setenv(key, value)
+
+    class NoChecks(drv.Engines):
+        def __init__(self, config: Any, dirs: Any, seeds: Any, on_build: Any) -> None:  # noqa: ANN401
+            super().__init__(config, dirs, seeds, lambda *_: None)
+
+    monkeypatch.setattr(drv, "Engines", NoChecks)
+    argv = ["x", "--config", str(CONFIG), "--out", str(tmp_path), "--n", "50"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1", "--methods", "plain"])
+    with pytest.raises(SystemExit, match="greedy checks missing"):
+        drv.main()
+    assert "decision" not in json.loads((tmp_path / "report.json").read_text())
+
+
+def test_the_guides_example_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The SGLang example in docs/conformance.md runs as written, on the fake engine."""
+    doc = (CONFIG.parents[2] / "docs" / "conformance.md").read_text()
+    guide = doc[doc.index("`sglang_engine(engine)` adapts") :]
+    code = guide.split("```python\n", 1)[1].split("```", 1)[0]
+    monkeypatch.setitem(sys.modules, "sglang", _FakeSglang(False))
+    monkeypatch.chdir(tmp_path)
+    exec(compile(code, "example", "exec"), {"__name__": "__main__"})  # noqa: S102
+    assert capsys.readouterr().out.startswith("pass ")

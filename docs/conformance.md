@@ -188,27 +188,36 @@ These runs check SGLang 1.0.1 with n-gram drafts and with a draft model, each
 against the exact reference distribution. They also ask whether
 [sgl-project/sglang#43725](https://github.com/sgl-project/sglang/issues/43725)
 still occurs: another user reported there, for 0.5.21, that n-gram speculation
-samples token 0 too often. Both decision rules were committed before the runs.
+samples token 0 too often. Each config was committed before its scored run.
 
-It does occur in 1.0.1. SGLang drafts from a store of earlier text. When the
-store has too few candidates, the draft tree is filled up with token 0, and
-every copy hangs under the same node. The verifier tries the copies one after
-another and adds the probability of token 0 each time. All failing cases use
-the default n-gram settings with a store that was just flushed. The same
-settings pass once the store is warm, and n-gram speculation with one draft
-token passes because there is no room for copies.
+It does occur in 1.0.1. The issue explains the cause, and the code of 1.0.1
+still has it: SGLang drafts from a store of earlier text, and when the store
+has too few candidates it fills the draft tree with copies of token 0 under
+the same node. The verifier tries the copies one after another and adds the
+probability of token 0 each time. A probe that sends one request per cache
+flush fits the distribution this predicts. All failing cases use the default
+n-gram settings with a store that is flushed every 128 requests; every such
+case that chi-square can reject fails. No deviation is detected with the same
+settings and a warm store, or with one draft token, where the tree has no room
+for copies.
 
 `conformance_sglang_1c` repeats the failing cases with one line changed, as
 proposed in the open pull request
 [sgl-project/sglang#43742](https://github.com/sgl-project/sglang/pull/43742),
-so that the filler tokens have no parent. All of them then pass.
+so that the filler tokens have no parent. All of them then pass, so the
+filler tokens account for the failures at the stated power.
 
 The first frozen run, `conformance_sglang_1`, stopped early because SGLang
 refuses `min_p` with speculation. It has no verdict; `conformance_sglang_1b`
-replaced it with new seeds.
+replaced it with new seeds. Small unscored runs came before the scored ones and
+are stored next to them. One of them, before `conformance_sglang_1`, already
+showed the failures of the n-gram cases, and the ones for `1b` and `1c` used the
+same seeds as the scored runs, with 300 samples per case. Modal restarted
+`conformance_sglang_1c` three times; its report comes from the last attempt
+alone.
 
 <!-- BEGIN GENERATED: conformance-sglang (scripts/conformance_report.py) -->
-**`conformance_sglang_1b` on NVIDIA A10: KNOWN_BUG_REPRODUCTION.** SGLang 1.0.1, torch 2.15.0+cu134, N = 50,000 per case, seed 4000. Tests: 62 of 70 pass after Holm. Failures attributed to sgl-project/sglang#43725: 8; other failures: 0. Controls: 12 of 12 pass. Must-fail controls: 4 of 4 fail (smallest TV 0.0702). Greedy checks: 7 of 7 match. [`benchmarks/results/conformance_sglang/a10g-main/20261222T143042Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_sglang/a10g-main/20261222T143042Z/report.json).
+**`conformance_sglang_1b` on NVIDIA A10: KNOWN_BUG_REPRODUCTION.** SGLang 1.0.1, torch 2.15.0+cu134, N = 50,000 per case, seed 4000. Tests: 62 of 70 pass after Holm, 14 of them checked for impossible samples only. Failures attributed to sgl-project/sglang#43725: 8; other failures: 0. Controls: 12 of 12 pass. Must-fail controls: 4 of 4 fail (smallest TV 0.0702). Greedy checks: 7 of 7 match. [`benchmarks/results/conformance_sglang/a10g-main/20261222T143042Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_sglang/a10g-main/20261222T143042Z/report.json).
 
 | method | store | tests | smallest p | largest test TV |
 |---|---|---|---|---|
@@ -225,6 +234,8 @@ Probe for sgl-project/sglang#43725, one request per cache flush at T=1: **reprod
 | `ngram-default` | 2,000 | 0.863 | below 1e-300 | 0.944 |
 | `ngram-2` | 2,000 | 0.334 | 0.318 | below 1e-300 |
 
+Not planned before the run: pooled over the 48 passing chi-square tests, the share of token 0 at position 2 differs from the reference by -0.00112 (-3.65 standard errors).
+
 **`conformance_sglang_1c` on NVIDIA A10: NO_DEVIATION_DETECTED.** SGLang 1.0.1 with sgl-project/sglang#43742 result.cpp applied, torch 2.15.0+cu134, N = 50,000 per case, seed 5000. Tests: 12 of 12 pass after Holm. Failures attributed to sgl-project/sglang#43725: 0; other failures: 0. Controls: 4 of 4 pass. Must-fail controls: 1 of 1 fail (smallest TV 0.131). Greedy checks: 3 of 3 match. [`benchmarks/results/conformance_sglang/a10g-1c/20261222T170021Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_sglang/a10g-1c/20261222T170021Z/report.json).
 
 | method | store | tests | smallest p | largest test TV |
@@ -238,6 +249,8 @@ Probe for sgl-project/sglang#43725, one request per cache flush at T=1: **not_re
 |---|---|---|---|---|
 | `ngram-default` | 2,000 | 0.343 | 0.542 | below 1e-300 |
 | `ngram-2` | 2,000 | 0.353 | 0.263 | below 1e-300 |
+
+Not planned before the run: pooled over the 12 passing chi-square tests, the share of token 0 at position 2 differs from the reference by +0.00022 (+0.36 standard errors).
 
 Incomplete frozen run (no decision, so INVALID): [`benchmarks/results/conformance_sglang/a10g-main/20261222T135940Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_sglang/a10g-main/20261222T135940Z/report.json).
 
@@ -253,8 +266,15 @@ longer prompts and longer outputs. In `conformance_sglang_1c` the drafts taken
 from the prompt are almost never accepted, because the oracle gives those
 tokens almost no probability, so accepted drafts occur only at the last token.
 The warm cases of `conformance_sglang_1b` cover accepted drafts at earlier
-tokens. The reference is computed with float32 arithmetic from the
+tokens. The pooled shift printed below the table of `conformance_sglang_1b` is
+far smaller than any `delta` here and spread over all methods. Rounding to
+float16 can cause shifts of that size, but these runs cannot tell rounding from
+a small error in SGLang. The reference is computed with float32 arithmetic from the
 float16 weights; each config states how far rounding moves the distribution.
+The reference of these runs also used rotary frequencies rounded to float16,
+which SGLang does not. The driver was corrected afterwards. The correct
+reference differs by a TV below 0.0001 in every setting, and scoring the stored
+counts against it changes no verdict (`tests/unit/test_conformance_sglang_driver.py`).
 
 ## Testing another engine
 
@@ -344,13 +364,15 @@ runs it on a Modal GPU.
 
 `sglang_engine(engine)` adapts a ready `sglang.Engine`, plain or with a
 `speculative_algorithm`, and draws each case in one `generate` call with
-token-id prompts. It is not in a release yet. SGLang's CUDA kernels have no
-float32 version, so round the oracle to float16 before saving it and use the
-same rounded weights as the reference:
+token-id prompts. It is not in a release yet. SGLang 1.0.1 did not start in
+float32 on the GPU we used (its `rmsnorm` kernel and FlashInfer's attention have
+no float32 version), so round the oracle to float16 before saving it and use
+the same rounded weights as the reference:
 
 ```python
 import torch
 import sglang
+from transformers import AutoModelForCausalLM
 
 from flashspec.conformance import (
     Case, OracleSpec, SamplingSettings, build_oracle_pair, run_suite, sglang_engine,
@@ -362,6 +384,8 @@ if __name__ == "__main__":  # SGLang starts its workers with spawn
     target, draft = (m.half() for m in build_oracle_pair(spec))
     target.save_pretrained("oracle/target")
     draft.save_pretrained("oracle/draft")
+    # load the reference from disk: a cast in memory also rounds the rotary frequencies
+    target = AutoModelForCausalLM.from_pretrained("oracle/target", dtype=torch.float32).eval()
     engine = sglang.Engine(
         model_path="oracle/target", dtype="float16", skip_tokenizer_init=True,
         context_length=64, mem_fraction_static=0.3, max_running_requests=128,
@@ -372,7 +396,7 @@ if __name__ == "__main__":  # SGLang starts its workers with spawn
     report = run_suite(
         "sglang",
         [Case("sglang-draft-T1", lambda: sglang_engine(engine), SamplingSettings())],
-        target.float().eval(), torch.tensor(DEFAULT_PROMPT), new_tokens=3, n=20000, seed=0,
+        target, torch.tensor(DEFAULT_PROMPT), new_tokens=3, n=20000, seed=0,
     )
     engine.shutdown()
     print(report["verdict"], report["cases"][0]["delta"], report["cases"][0]["gof"])
@@ -385,11 +409,16 @@ that no token is close to; the comments in
 `benchmarks/configs/conformance_sglang_1b.yaml` give an example.
 
 `seeded=False` leaves request seeds unset, as most users call SGLang.
-N-gram speculation drafts from a store shared by all requests, so later
-requests of a large batch see a filled store. `flush_every=k` flushes SGLang's
-caches before every `k` requests, which also tests a store that is nearly
-empty. Requests of one call reach the scheduler one by one; set
-`SGLANG_ENABLE_COLOCATED_BATCH_GEN=1` to have it wait for all of them.
+
+N-gram speculation drafts from a store shared by all requests, so most
+requests of a large batch see a filled store. **For n-gram engines, set
+`flush_every`.** Without it, SGLang 1.0.1 passes although it has the bug above.
+`flush_every=k` flushes SGLang's caches before every `k` requests; the runs
+above used 128. Requests of one call reach the scheduler one by one, so early
+ones can fill the store for later ones. The runs above therefore set the
+environment variable `SGLANG_ENABLE_COLOCATED_BATCH_GEN=1`, which is off by
+default, before starting the engine; the scheduler then waits for the whole
+call. With `flush_every=1` it makes no difference.
 
 Settings SGLang does not sample as the reference defines them are reported as
 unsupported: temperature 0 or below 1e-6 (SGLang decodes greedily),

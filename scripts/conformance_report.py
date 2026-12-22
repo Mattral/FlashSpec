@@ -203,6 +203,7 @@ def _sglang_run(report: dict[str, Any], path: Path) -> list[str]:
         by_family[_family(case)].append(case)
     tests, controls, must_fail = by_family["test"], by_family["control"], by_family["must_fail"]
     greedy, issue = report["greedy"], decision["known_issue"]
+    one_bin = sum(c["gof"]["df"] <= 0 for c in tests)
 
     def count(group: list[dict[str, Any]], verdict: str) -> str:
         return f"{sum(c['verdict'] == verdict for c in group)} of {len(group)}"
@@ -218,8 +219,9 @@ def _sglang_run(report: dict[str, Any], path: Path) -> list[str]:
     lines = [
         f"**`{config['name']}` on {meta['cuda_device']}: {decision['verdict']}.** "
         f"SGLang {meta['sglang']}{patch}, torch {meta['torch']}, N = {meta['n']:,} per case, seed "
-        f"{suite['plan']['seed']}. Tests: {count(tests, 'pass')} pass after Holm. "
-        f"Failures attributed to {issue['issue']}: {len(issue['attributed'])}; other failures: "
+        f"{suite['plan']['seed']}. Tests: {count(tests, 'pass')} pass after Holm"
+        + (f", {one_bin} of them checked for impossible samples only" if one_bin else "")
+        + f". Failures attributed to {issue['issue']}: {len(issue['attributed'])}; other failures: "
         f"{len(decision['new_findings'])}. Controls: {count(controls, 'pass')} pass. Must-fail "
         f"controls: {count(must_fail, 'fail')} fail (smallest TV "
         f"{_sig(min(c['gof']['tv_binned'] for c in must_fail))}). Greedy checks: "
@@ -254,6 +256,20 @@ def _sglang_run(report: dict[str, Any], path: Path) -> list[str]:
             f"| `{method}` | {probe['n']:,} | {_sig(zeros / probe['n'])} | "
             f"{p_text(probe['p_reference'])} | {p_text(probe['p_predicted'])} |"
         )
+    pooled = [c for c in tests if c["verdict"] == "pass" and c["gof"]["df"] > 0]
+    excess = variance = 0.0
+    for case in pooled:
+        p = report["marginals"][case["name"].rsplit("/", 1)[1]]
+        count_0 = report["counters"][case["name"]]["token_counts"][1].get("0", 0)
+        excess += count_0 - meta["n"] * p
+        variance += meta["n"] * p * (1 - p)
+    lines += [
+        "",
+        f"Not planned before the run: pooled over the {len(pooled)} passing chi-square tests, the "
+        f"share of token 0 at position 2 differs from the reference by "
+        f"{excess / (len(pooled) * meta['n']):+.5f} "
+        f"({excess / variance**0.5:+.2f} standard errors).",
+    ]
     return lines
 
 

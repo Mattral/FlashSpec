@@ -1,4 +1,4 @@
-"""Run the pre-registered SGLang conformance check (benchmarks/configs/conformance_sglang_1.yaml).
+"""Run a pre-registered SGLang conformance check (conformance_sglang_1b.yaml and 1c in configs).
 
 Needs SGLang (the version the config names) and a CUDA GPU:
 
@@ -24,6 +24,7 @@ from typing import Any
 
 import torch
 import yaml
+from transformers import AutoModelForCausalLM
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -344,12 +345,16 @@ def main() -> None:
                 f"oracle {pair} weights differ from the config: {got} "
                 f"(CPU dispatch {torch.backends.cpu.get_cpu_capability()}; the hashes need AVX2)"
             )
-        # Round to the engine's dtype first, so the reference uses the weights SGLang serves.
+        # Round to the engine's dtype first and load the reference from the saved files, so it
+        # uses the weights SGLang serves. Casting the model in memory instead would also round
+        # its rotary frequencies, which are not weights and which SGLang computes itself.
         target, draft = (m.to(getattr(torch, dtype)) for m in (target, draft))
         dirs[pair] = args.out / "oracles" / pair
         target.save_pretrained(dirs[pair] / "target")
         draft.save_pretrained(dirs[pair] / "draft")
-        targets[pair] = target.float().eval()
+        targets[pair] = AutoModelForCausalLM.from_pretrained(
+            dirs[pair] / "target", dtype=torch.float32
+        ).eval()
     hashes = {p["sha256"]["target"] for p in oracle["pairs"].values()}
     if len(hashes) != 1:
         raise SystemExit("the pairs must share one target: the suite has one reference")
