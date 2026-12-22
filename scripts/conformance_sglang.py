@@ -57,6 +57,7 @@ class Recording:
 
     def __init__(self, engine: Any) -> None:  # noqa: ANN401
         self.engine = engine
+        self.server_args = engine.server_args  # the adapter reads the speculation method
         self.totals: Counter[str] = Counter()
 
     def flush_cache(self) -> Any:  # noqa: ANN401
@@ -249,6 +250,7 @@ def build_plan(
     plan = []
     for method in methods:
         spec = config["methods"][method]
+        speculative = "speculative_algorithm" in spec["kwargs"]
         for pair in spec["pairs"]:
             for store in spec["stores"]:
                 for mode in spec["seed_modes"]:
@@ -257,6 +259,8 @@ def build_plan(
                             spec["family"] == "must_fail"
                             and setting in config["must_fail_excludes"]
                         ):
+                            continue
+                        if speculative and setting in config["speculation_excludes"]:
                             continue
                         plan.append(
                             {
@@ -267,7 +271,7 @@ def build_plan(
                                 "seeded": mode == "seeded",
                                 "setting": setting,
                                 "family": spec["family"],
-                                "speculative": "speculative_algorithm" in spec["kwargs"],
+                                "speculative": speculative,
                             }
                         )
     return plan

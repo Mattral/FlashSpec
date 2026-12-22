@@ -1,4 +1,4 @@
-"""Modal app for the SGLang conformance check (benchmarks/configs/conformance_sglang_1.yaml).
+"""Modal app for the SGLang conformance check (benchmarks/configs/conformance_sglang_1b.yaml).
 
     # Start (detached, so the run survives the local machine going to sleep):
     modal run --detach gpu_runs/modal_conformance_sglang.py --label a10g-main
@@ -25,15 +25,15 @@ from typing import Any
 import modal
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = "benchmarks/configs/conformance_sglang_1.yaml"
+CONFIG = "benchmarks/configs/conformance_sglang_1b.yaml"
 VOLUME_NAME = "flashspec-conformance-sglang"
 VOLUME_PATH = Path("/results")
 CODE = ("flashspec", "scripts/conformance_sglang.py", "scripts/conformance_vllm.py")
 
 # label -> (Modal GPU, timeout seconds, extra driver arguments)
 RUNS: dict[str, tuple[str, int, list[str]]] = {
-    # Does every engine build and every counter work? One setting, few samples.
-    "a10g-smoke": ("A10G", 1800, ["--n", "1000", "--settings", "T1,topk6"]),
+    # Does every planned case run and every counter work? The full plan, few samples.
+    "a10g-smoke": ("A10G", 1800, ["--n", "300"]),
     # Timing at the full sample count for the slowest kind of case.
     "a10g-timing": ("A10G", 1200, ["--settings", "T1", "--methods", "plain,ngram-default"]),
     "a10g-main": ("A10G", 3 * 3600, []),

@@ -19,7 +19,7 @@ from flashspec.conformance import SamplingSettings, detectable_tv, exact_continu
 from scripts import conformance_sglang as drv
 
 CONFIG = (
-    Path(__file__).resolve().parents[2] / "benchmarks" / "configs" / "conformance_sglang_1.yaml"
+    Path(__file__).resolve().parents[2] / "benchmarks" / "configs" / "conformance_sglang_1b.yaml"
 )
 RULE = {
     "issue": "x#1",
@@ -44,6 +44,8 @@ def test_config_states_the_cases_and_deltas_it_builds() -> None:
     assert dict(Counter(c["family"] for c in plan)) == config["expected_cases"]
     names = [c["name"] for c in plan]
     assert len(set(names)) == len(names)
+    # SGLang refuses min_p on a speculative engine; without speculation it is a control.
+    assert {c["method"] for c in plan if c["setting"] == "minp0.12"} == {"plain"}
     rule = config["known_issue"]
     assert {rule["method"], rule["comparison_method"]} <= set(config["methods"])
     stats = config["statistics"]
@@ -189,6 +191,9 @@ class _FakeSglang(types.ModuleType):
                 module.live += 1
                 module.built.append({"seed": random_seed, "model_path": model_path, **kwargs})
                 self.kwargs = kwargs
+                self.server_args = types.SimpleNamespace(
+                    speculative_algorithm=kwargs.get("speculative_algorithm")
+                )
                 self.target = AutoModelForCausalLM.from_pretrained(model_path).float().eval()
                 # Offset by 1: at offset 0 one correct control lands below its 0.0025 cutoff. Over
                 # 400 other streams that happened in 0.5% of draws, so it is chance, not bias.
@@ -208,7 +213,9 @@ class _FakeSglang(types.ModuleType):
                 bug = bug and "speculative_num_draft_tokens" not in self.kwargs
                 lossy = "speculative_accept_threshold_acc" in self.kwargs
                 setting = SamplingSettings(
-                    temperature=p["temperature"], top_k=None if p["top_k"] == -1 else p["top_k"]
+                    temperature=p["temperature"],
+                    top_k=None if p["top_k"] == -1 else p["top_k"],
+                    min_p=p["min_p"] or None,
                 )
                 key = (ids, setting, bug, p["max_new_tokens"])
                 if key not in self.memo:
@@ -229,6 +236,10 @@ class _FakeSglang(types.ModuleType):
                     n_new = sampling_params[0]["max_new_tokens"]
                     path, _ = drv.shared.greedy_path(self.target, input_ids[0], n_new)
                     return [{"output_ids": path, "meta_info": {}}]
+                if sampling_params[0]["min_p"] and self.server_args.speculative_algorithm:
+                    raise ValueError(
+                        "min_p is not supported with speculative decoding"
+                    )  # as SGLang
                 conts, probs = self._dist(tuple(input_ids[0]), sampling_params[0])
                 picks = torch.multinomial(probs, len(input_ids), True, generator=self.gen)
                 spec = "speculative_algorithm" in self.kwargs
@@ -267,14 +278,14 @@ def test_the_whole_driver_tells_a_correct_engine_from_the_reported_bug(
     for key, value in _config()["engine"]["env"].items():
         monkeypatch.setenv(key, value)
     argv = ["x", "--config", str(CONFIG), "--out", str(tmp_path), "--n", "3000"]
-    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,topk6"])
+    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,topk6,minp0.12"])
     drv.main()
     report = json.loads((tmp_path / "report.json").read_text())
     decision = report["decision"]
     assert decision["verdict"] == verdict, decision
     assert decision["known_issue"]["outcome"] == outcome
     assert decision["frozen"] is False and report["meta"]["flashspec_commit"] == "abc123"
-    assert decision["cases_planned"] == 34 and len(report["greedy"]) == 7
+    assert decision["cases_planned"] == 36 and len(report["greedy"]) == 7
     assert {m: p["n"] for m, p in report["probes"].items()} == {
         "ngram-default": 2000,
         "ngram-2": 2000,

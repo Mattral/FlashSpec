@@ -372,6 +372,9 @@ class _SglangSampler:
             raise UnsupportedSettingError(
                 "SGLang applies top_p to the distribution before top_k, the reference after it"
             )
+        args = getattr(self.engine, "server_args", None)
+        if settings.min_p and getattr(args, "speculative_algorithm", None):
+            raise UnsupportedSettingError("SGLang refuses min_p with speculative decoding")
         return {
             "n": 1,
             "temperature": settings.temperature,
@@ -463,7 +466,8 @@ def sglang_engine(
         store. Small groups test a store that is nearly empty.
 
     Settings SGLang does not sample as the reference defines them are reported as
-    unsupported: temperature 0 (greedy) or below 1e-6, ``repetition_penalty`` (SGLang
+    unsupported: temperature 0 (greedy) or below 1e-6, ``min_p`` on a speculative engine
+    (SGLang refuses it), ``repetition_penalty`` (SGLang
     counts generated tokens only), and ``top_k`` together with ``top_p`` (applied in
     another order).
     """

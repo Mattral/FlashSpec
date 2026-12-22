@@ -50,6 +50,7 @@ class _FakeEngine:
         self.params: list[dict[str, Any]] = []
         self.prompts: list[list[int]] = []
         self.unseeded = torch.Generator().manual_seed(7)
+        self.server_args: Any = None
         self._exact: dict[Any, tuple[list[tuple[int, ...]], torch.Tensor]] = {}
 
     def flush_cache(self) -> types.SimpleNamespace:
@@ -174,6 +175,17 @@ def test_settings_sglang_samples_differently_are_unsupported(
     """Settings SGLang defines or orders differently are not scored."""
     with pytest.raises(UnsupportedSettingError, match=match):
         sglang_engine(_FakeEngine(pair[0]))(PROMPT, 2, settings)
+
+
+def test_min_p_is_unsupported_only_with_speculation(pair: Pair) -> None:
+    """SGLang refuses min_p on a speculative engine, so the adapter reports it as unsupported."""
+    engine = _FakeEngine(pair[0])
+    engine.server_args = types.SimpleNamespace(speculative_algorithm="NGRAM")
+    with pytest.raises(UnsupportedSettingError, match="min_p with speculative"):
+        sglang_engine(engine)(PROMPT, 2, SamplingSettings(min_p=0.1))
+    assert len(sglang_engine(engine)(PROMPT, 2, SamplingSettings(top_p=0.8))) == 2
+    engine.server_args.speculative_algorithm = None
+    assert len(sglang_engine(engine)(PROMPT, 2, SamplingSettings(min_p=0.1))) == 2
 
 
 def test_a_correct_engine_passes_and_a_wrong_one_fails(pair: Pair) -> None:
