@@ -16,6 +16,8 @@ engine:                    # keyword arguments every sglang.Engine gets, besides
   gpu: A10G
   kwargs:
     dtype: float32
+    attention_backend: triton   # SGLang's default here (FlashInfer attention) has no float32 kernels
+    page_size: 1                # required for draft trees with this backend
     skip_tokenizer_init: true
     context_length: 64
     mem_fraction_static: 0.3
@@ -164,5 +166,6 @@ decision_rule:
   NO_DEVIATION_DETECTED: No test case fails. Reported with each delta and the blind spots.
 blind_spots: >-
   Deviations below delta; mass inside the pooled bin; settings alone, not combined; penalties;
-  EAGLE and MTP drafts, which need trained heads; external n-gram corpora; other GPUs, dtypes,
-  batch shapes and SGLang versions; real vocabularies and longer outputs.
+  FlashInfer attention, the default on this GPU; EAGLE and MTP drafts, which need trained heads;
+  external n-gram corpora; other GPUs, dtypes, batch shapes and SGLang versions; real vocabularies
+  and longer outputs.

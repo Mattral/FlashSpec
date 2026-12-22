@@ -42,7 +42,8 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("build-essential")  # SGLang compiles its n-gram store and kernels at start-up
-    .pip_install("sglang==1.0.1", "pyyaml")
+    # The index holds the PyTorch build that SGLang 1.0.1 says it is tested with.
+    .pip_install("sglang==1.0.1", "pyyaml", extra_index_url="https://download.pytorch.org/whl/cu134")
     .add_local_dir(str(ROOT / "flashspec"), "/root/repo/flashspec", ignore=["**/__pycache__"])
     .add_local_file(str(ROOT / "scripts" / "__init__.py"), "/root/repo/scripts/__init__.py")
     .add_local_file(
