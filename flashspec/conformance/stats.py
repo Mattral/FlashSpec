@@ -15,7 +15,7 @@ outright and is reported separately.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import torch
@@ -25,6 +25,7 @@ __all__ = [
     "GoodnessOfFit",
     "chi_square_gof",
     "chi_square_sf",
+    "detectable_tv",
     "holm",
     "make_binning",
     "null_tv_quantile",
@@ -43,6 +44,45 @@ def chi_square_sf(statistic: float, df: int) -> float:
         torch.tensor(max(statistic, 0.0) / 2.0, dtype=torch.float64),
     )
     return float(value)
+
+
+def _noncentral_sf(critical: float, df: int, noncentrality: float) -> float:
+    """Upper tail of a noncentral chi-square: a Poisson mixture of central ones."""
+    half = noncentrality / 2.0
+    terms = int(half + 12.0 * math.sqrt(half + 1.0) + 20.0)
+    j = torch.arange(terms, dtype=torch.float64)
+    log_weight = j * math.log(half) - half - torch.lgamma(j + 1.0) if half > 0 else None
+    weight = torch.exp(log_weight) if log_weight is not None else (j == 0).double()
+    tail = torch.special.gammaincc(
+        df / 2.0 + j, torch.full_like(j, critical / 2.0, dtype=torch.float64)
+    )
+    return float((weight * tail).sum())
+
+
+def _bisect(is_low: Callable[[float], bool], high: float) -> float:
+    low = 0.0
+    while is_low(high):
+        low, high = high, 2.0 * high
+    for _ in range(60):
+        middle = (low + high) / 2.0
+        low, high = (middle, high) if is_low(middle) else (low, middle)
+    return high
+
+
+def detectable_tv(df: int, n: int, alpha: float, power: float = 0.9) -> float | None:
+    """Smallest binned TV distance the test rejects with probability ``power``.
+
+    Any deviation with a binned total variation of at least this value has
+    noncentrality of at least ``4 * n * TV**2``, whatever its shape, so it is
+    rejected at level ``alpha`` with about ``power`` probability or more (large-sample
+    approximation). Returns None with a single bin, where the test cannot
+    reject and only impossible samples are caught.
+    """
+    if df <= 0 or n <= 0:
+        return None
+    critical = _bisect(lambda x: chi_square_sf(x, df) > alpha, float(df + 10))
+    noncentrality = _bisect(lambda x: _noncentral_sf(critical, df, x) < power, 10.0)
+    return math.sqrt(noncentrality / n) / 2.0
 
 
 @dataclass(frozen=True)

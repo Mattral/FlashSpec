@@ -40,11 +40,14 @@ own bin and the rest share one. A sample the reference gives probability zero
 (for example a token that top-k removes) fails the case outright. Verdicts use
 Holm-Bonferroni at a family-wise alpha of 0.01.
 
-**Controls.** Every suite first runs plain `generate(do_sample=True)` under
-some of the same settings. If a control fails, the reference itself is in
+**Controls.** The built-in suites first run plain `generate(do_sample=True)`
+under some of the same settings; in your own suite, add one with
+`Case(..., control=True)`. If a control fails, the reference itself is in
 doubt and the suite reports `invalid` instead of blaming the implementation.
 A suite in which no test case ran (only controls, or every test unsupported)
-is also `invalid`: it has checked nothing.
+is also `invalid`: it has checked nothing. So is a suite whose test cases all
+have a single bin, which happens when `N` is too small: the chi-square test
+cannot reject there.
 
 **Must-fail controls.** A case marked `Case(..., must_fail=True)` runs an
 engine setting known to change the distribution, such as a lossy
@@ -57,6 +60,14 @@ optional; a suite that declares them but runs none of them is `invalid`.
 distance between the observed and exact bin frequencies, next to the 99th
 percentile of that distance under exact sampling at the same `N`. Values near
 the noise floor are noise.
+
+**Delta.** `delta` is the smallest binned total variation distance that the
+case's test rejects with about 90% probability, at the strictest threshold its
+family faces, whatever the shape of the deviation. It depends on `N`, the bins
+and the number of cases. Read a pass together with it: smaller deviations can
+go unnoticed, and so can changes among the continuations that share the pooled
+bin (`pooled_prob` is their total probability). A case with one bin has no
+delta and only checks for impossible samples.
 
 ## Suites
 
@@ -116,15 +127,18 @@ TV is the total variation distance between observed and exact bin frequencies; t
 
 These runs check vLLM's speculative decoding with a draft model: greedy and
 probabilistic drafts, each with standard and block verification, and plain
-sampling, each against the exact reference distribution. Each run was written as a config in
-`benchmarks/configs/` and committed before it ran; FLy verification, which is
-lossy by design, is the must-fail control. `conformance_vllm_1a` re-ran the
-setting with the smallest p-values of the first run with fresh seeds and more
+sampling, each against the exact reference distribution. Each run was written
+as a config in `benchmarks/configs/` and committed before it ran. The must-fail
+controls are FLy verification, which is lossy by design, and in the first run
+also a synthetic distortion. `conformance_vllm_1a` re-ran the oracle pair and
+setting with the smallest p-values of the first run, with fresh seeds and more
 samples. `conformance_vllm_1b` adds FlashInfer's fused top-k/top-p sampler,
-which the first image did not have, and counts the rows it draws.
+which the first image did not have, and counts the rows it draws. FLy changes
+the rejection sampler, so in that run it shows the test's power there, not on
+the fused sampler.
 
 <!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->
-**`conformance_vllm_1` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 1. Tests: 56 of 56 pass after Holm (smallest uncorrected p 0.0244). Controls: 28 of 28 pass. Must-fail controls: 24 of 24 fail (smallest TV 0.0411). Greedy checks: 10 of 10 match. [`benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json).
+**`conformance_vllm_1` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 1. Tests: 56 of 56 pass after Holm, 8 of them checked for impossible samples only (smallest uncorrected p 0.0244). Controls: 28 of 28 pass. Must-fail controls: 24 of 24 fail (smallest TV 0.0411). Greedy checks: 10 of 10 match. [`benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json).
 
 | setting | tests | smallest p | largest test TV | delta |
 |---|---|---|---|---|
@@ -142,7 +156,7 @@ which the first image did not have, and counts the rows it draws.
 |---|---|---|---|---|
 | T=1, repetition_penalty=1.3 | 4 of 4 pass | 0.0625 | 0.00938 | 0.0124 |
 
-**`conformance_vllm_1b` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 2000. Tests: 30 of 30 pass after Holm (smallest uncorrected p 0.0394). Controls: 6 of 6 pass. Must-fail controls: 4 of 4 fail (smallest TV 0.043). Greedy checks: 12 of 12 match. [`benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json).
+**`conformance_vllm_1b` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 2000. Tests: 30 of 30 pass after Holm, 10 of them checked for impossible samples only (smallest uncorrected p 0.0394). Controls: 6 of 6 pass. Must-fail controls: 4 of 4 fail (smallest TV 0.043). Greedy checks: 12 of 12 match. [`benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json).
 
 | setting | tests | smallest p | largest test TV | delta | fused rows: plain tests | fused rows: speculative tests |
 |---|---|---|---|---|---|---|
@@ -153,8 +167,9 @@ which the first image did not have, and counts the rows it draws.
 Each row pools the test cases run under that setting, over every oracle pair and method; p-values are before the Holm correction. delta is the binned TV the test detects with about 90% power at the strictest Holm step. Fused rows are the draws made by FlashInfer's fused top-k/top-p sampler, out of all tokens drawn.
 <!-- END GENERATED: conformance-vllm -->
 
-A pass here means no deviation larger than each setting's delta was detected.
-These runs do not cover: deviations smaller than delta, or probability mass
+A pass here means that a deviation with a binned TV of at least the setting's
+delta would have been rejected with a probability of about 90% or more, and
+none was. It does not rule such a deviation out. These runs do not cover: deviations smaller than delta, or probability mass
 inside the pooled bin; settings combined with each other; CUDA graphs and
 `torch.compile` (the engines ran with `enforce_eager`); other dtypes than
 float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
@@ -199,12 +214,21 @@ it when present, so batched engines are checked as they are normally used.
 
 `vllm_engine(llm)` adapts a ready `vllm.LLM`, plain or with a
 `speculative_config`, and draws each case in one `generate` call with token-id
-prompts:
+prompts. It is newer than the latest PyPI release: install it with
+`pip install git+https://github.com/Mattral/FlashSpec`. The reference must be
+the model vLLM serves, so load it from the saved directory:
 
 ```python
 from pathlib import Path
+
+import torch
+from transformers import AutoModelForCausalLM
 from vllm import LLM
-from flashspec.conformance import save_oracle_pair, vllm_engine
+
+from flashspec.conformance import (
+    Case, OracleSpec, SamplingSettings, run_suite, save_oracle_pair, vllm_engine,
+)
+from flashspec.conformance.suites import DEFAULT_PROMPT
 
 # save the target and draft (vLLM's CPU attention needs head_dim 64 or more)
 spec = OracleSpec(hidden_size=256, intermediate_size=512)
@@ -216,7 +240,13 @@ llm = LLM(
     speculative_config={"method": "draft_model", "model": "oracle/draft",
                         "num_speculative_tokens": 2},
 )
-case = Case("vllm-draft-T1", lambda: vllm_engine(llm), SamplingSettings())
+target = AutoModelForCausalLM.from_pretrained("oracle/target").float().eval()
+report = run_suite(
+    "vllm",
+    [Case("vllm-draft-T1", lambda: vllm_engine(llm), SamplingSettings())],
+    target, torch.tensor(DEFAULT_PROMPT), new_tokens=3, n=20000, seed=0,
+)
+print(report["verdict"], report["cases"][0]["delta"], report["cases"][0]["gof"])
 ```
 
 Each request gets its own seed from a block per case. `vllm_engine(llm,
@@ -238,11 +268,13 @@ runs it on a Modal GPU.
 
 `verdict` is `pass`, `fail` or `invalid`; `invalid_reasons` says why a suite
 is invalid, and `must_fail_not_run` lists must-fail controls that did not
-run. Each case records its settings, `p_value`, `statistic`, `df`,
-`tv_binned`, `tv_null_q99`, `impossible_samples` with examples, the time per
+run. Each case records its settings, `delta`, `pooled_prob`, `p_value`,
+`statistic`, `df`, `tv_binned`, `tv_null_q99`, `impossible_samples` with examples, the time per
 sample, and whether it was drawn as one batch (`batched`). `observed` and
 `bin_probs` hold the per-bin counts and probabilities, so a case can be
-re-scored without its samples; impossible samples are not in `observed`. The
+re-scored without its samples; impossible samples are not in `observed`.
+Reports written before these fields existed lack them, including the stored
+`transformers` and `flashspec` reports and the first vLLM run. The
 report gives `must_fail_alpha`, the bar for must-fail controls. The `plan`
 block records alpha, the correction, `N`, the seed, the prompt and the case
 list, all fixed before any sampling.
@@ -267,8 +299,8 @@ has a single cause.
   reach of this method.
 - On a CPU, `transformers` skips `torch.compile` for assisted generation, so the
   compiled path is not covered there.
-- A pass is evidence at the stated power, not proof: very small deviations can
-  hide under the noise floor at the chosen `N`.
+- A pass is evidence at each case's `delta`, not proof: smaller deviations can
+  go unnoticed at the chosen `N`.
 - The default continuation is 3 new tokens (`--new-tokens`), so a sequence
   spans only a few draft-and-verify rounds. Bugs that need many rounds, or a
   long rejected history, need a larger `--new-tokens` (the reference grows

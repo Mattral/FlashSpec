@@ -81,6 +81,9 @@ def _run(args: argparse.Namespace) -> int:
             verdict = "fail (expected)"
         p = record.get("gof", {}).get("p_value")
         p_text = f"p={p:.3g}" if p is not None else ""
+        if p is not None:
+            delta = record.get("delta")
+            p_text += f"  delta={delta:.3g}" if delta else "  one bin: impossible samples only"
         print(f"{verdict:>15}  {record['name']:<32} {p_text}", file=sys.stderr)
     for reason in report.get("invalid_reasons", []):
         print(f"invalid: {reason}", file=sys.stderr)

@@ -29,7 +29,7 @@ from transformers import PreTrainedModel
 
 from flashspec.conformance.engines import Sampler, UnsupportedSettingError
 from flashspec.conformance.reference import Continuation, SamplingSettings, exact_continuations
-from flashspec.conformance.stats import chi_square_gof, holm, make_binning
+from flashspec.conformance.stats import chi_square_gof, detectable_tv, holm, make_binning
 
 __all__ = ["Case", "run_case", "run_suite"]
 
@@ -95,6 +95,7 @@ def run_case(
         "options": dict(case.options),
         "n_planned": n,
         "bins": len(binning.probs),
+        "pooled_prob": binning.probs[-1] if binning.has_other else 0.0,
         "support": len(exact),
     }
     try:
@@ -169,7 +170,7 @@ def run_suite(
         versions, one record per case and the suite verdict.
     """
     report: dict[str, Any] = {
-        "schema": 2,  # 2: must-fail controls, invalid verdict, per-bin counts
+        "schema": 3,  # 2: must-fail controls, per-bin counts; 3: delta, pooled_prob
         "suite": name,
         "date": dt.date.today().isoformat(),
         "plan": {
@@ -237,8 +238,19 @@ def run_suite(
         for r in ran
         if family(r) == "must_fail" and r["verdict"] == "pass"
     ]
+    # The strictest Holm threshold of each family sets what its cases can detect.
+    controls_ran = sum(family(r) == "control" for r in ran)
+    strictest = {
+        "control": alpha / max(1, controls_ran),
+        "test": must_fail_alpha,
+        "must_fail": must_fail_alpha,
+    }
+    for record in ran:
+        record["delta"] = detectable_tv(record["gof"]["df"], n, strictest[family(record)])
     if tests_ran == 0:
         invalid.append("no test case ran")
+    elif all(r["gof"]["df"] <= 0 for r in ran if family(r) == "test"):
+        invalid.append(f"every test case has a single bin at n={n}: use more samples")
     declared = [r for r in report["cases"] if r["must_fail"]]
     if declared and not any(family(r) == "must_fail" for r in ran):
         invalid.append("must-fail controls were declared but none ran")

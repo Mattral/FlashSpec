@@ -27,6 +27,7 @@ from flashspec.conformance import (
     holm,
     make_binning,
     run_case,
+    run_suite,
     transformers_assisted,
     transformers_plain,
 )
@@ -318,3 +319,41 @@ def test_vllm_block_lists_a_frozen_run_without_decision(
     monkeypatch.setattr(report_mod, "VLLM_RESULTS", tmp_path)
     monkeypatch.setattr(report_mod, "ROOT", tmp_path)
     assert "Incomplete frozen run (no decision, so INVALID)" in report_mod.render_vllm()
+
+
+@pytest.mark.parametrize(
+    "name", ["conformance_vllm_1.yaml", "conformance_vllm_1a.yaml", "conformance_vllm_1b.yaml"]
+)
+def test_detectable_tv_matches_the_pre_registered_deltas(name: str) -> None:
+    """The deltas frozen in the vLLM configs, computed there by simulation, are reproduced."""
+    import yaml
+
+    from flashspec.conformance import detectable_tv
+
+    root = Path(__file__).resolve().parents[2]
+    config = yaml.safe_load((root / "benchmarks" / "configs" / name).read_text())
+    n, tests = config["statistics"]["n_per_case"], config["expected_cases"]["test"]
+    for setting in config["statistics"]["delta_per_setting"].values():
+        got = detectable_tv(setting["bins"] - 1, n, 0.01 / tests)
+        if setting["delta"] is None:
+            assert got is None
+        else:
+            assert got == pytest.approx(setting["delta"], abs=2e-4)
+
+
+def test_a_suite_whose_tests_cannot_reject_is_invalid(pair: Pair) -> None:
+    """An engine that always returns the same tokens must not pass for lack of samples."""
+    target, _ = pair
+
+    def always_zero(_: torch.Tensor, new_tokens: int, __: SamplingSettings) -> tuple[int, ...]:
+        return (0,) * new_tokens
+
+    cases = [Case("zero", lambda: always_zero, SamplingSettings())]
+    report = run_suite("x", cases, target, PROMPT, new_tokens=3, n=4, seed=0)
+    assert report["verdict"] == "invalid"
+    assert report["invalid_reasons"] == [
+        "every test case has a single bin at n=4: use more samples"
+    ]
+    assert report["cases"][0]["delta"] is None
+    more = run_suite("x", cases, target, PROMPT, new_tokens=3, n=400, seed=0)
+    assert more["verdict"] == "fail" and 0 < more["cases"][0]["delta"] < 1

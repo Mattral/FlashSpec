@@ -27,7 +27,13 @@ from flashspec.conformance.engines import (
 )
 from flashspec.conformance.oracle import OracleSpec, build_oracle_pair, save_oracle_pair
 from flashspec.conformance.reference import SamplingSettings, exact_continuations
-from flashspec.conformance.stats import GoodnessOfFit, chi_square_gof, holm, make_binning
+from flashspec.conformance.stats import (
+    GoodnessOfFit,
+    chi_square_gof,
+    detectable_tv,
+    holm,
+    make_binning,
+)
 
 __all__ = [
     "VLLM_SEED_STRIDE",
@@ -39,6 +45,7 @@ __all__ = [
     "UnsupportedSettingError",
     "build_oracle_pair",
     "chi_square_gof",
+    "detectable_tv",
     "exact_continuations",
     "flashspec_engine",
     "holm",

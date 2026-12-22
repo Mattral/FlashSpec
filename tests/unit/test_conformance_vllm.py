@@ -8,10 +8,12 @@ to end. The adapter's mapping is checked on the recorded ``SamplingParams``.
 
 from __future__ import annotations
 
+import re
 import sys
 import types
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -445,3 +447,22 @@ def test_suite_computes_each_reference_once_per_setting(
     report = run_suite("fake", cases, target, PROMPT, new_tokens=2, n=100, seed=0)
     assert calls == [t1, k4]
     assert report["verdict"] == "pass"
+
+
+def test_docs_vllm_example_runs_and_passes(
+    fake_vllm: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The vLLM example in docs/conformance.md scores a correct engine as a pass."""
+    text = (Path(__file__).resolve().parents[2] / "docs" / "conformance.md").read_text()
+    code = next(b for b in re.findall(r"```python\n(.*?)```", text, re.S) if "vllm import LLM" in b)
+    assert "n=20000" in code
+
+    def fake_llm(model: str, **_: object) -> _FakeLLM:
+        return _FakeLLM(LlamaForCausalLM.from_pretrained(model).float().eval())
+
+    sys.modules["vllm"].LLM = fake_llm  # type: ignore[attr-defined]
+    monkeypatch.chdir(tmp_path)
+    scope: dict[str, Any] = {}
+    exec(code.replace("n=20000", "n=600"), scope)  # noqa: S102
+    assert scope["report"]["verdict"] == "pass"
+    assert scope["report"]["cases"][0]["gof"]["df"] > 0
