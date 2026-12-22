@@ -52,12 +52,19 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   FlashInfer top-k/top-p sampler. The driver can require that sampler, runs the
   engine in-process to count the rows it draws, and marks a run invalid unless
   each unseeded plain test drew every token with it.
+- Conformance kit: each case reports `delta`, the smallest binned total
+  variation distance its test rejects with about 90% probability
+  (`detectable_tv`), and `pooled_prob`, the probability in the shared bin. The
+  CLI prints delta next to the p-value.
 
 ### Changed
 - Conformance kit: a suite in which no test case ran (only controls, or every
   test unsupported) is now `invalid` instead of `pass`, so
   `python -m flashspec.conformance run` exits 1 for it. Such a suite checked
-  nothing. Reports carry `"schema": 2`.
+  nothing. Reports carry `"schema": 3`.
+- Conformance kit: a suite whose test cases all have a single bin is now
+  `invalid`. With very few samples (for example `--samples 4`) every
+  continuation shared one bin, the test could not reject, and any engine passed.
 
 ### Fixed
 - Conformance kit: `build_oracle_pair` gave a different draft model at

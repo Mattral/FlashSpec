@@ -169,7 +169,7 @@ python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct \
     --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat
 ```
 
-**Conformance kit: is your speculative decoder lossless?** A statistical test that a sampler draws from the same distribution as its target model: tiny oracle models, an exact reference, chi-square tests with bins fixed in advance, and controls that check the test itself ([docs/conformance.md](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md)). It checks `transformers` assisted generation, FlashSpec, vLLM (through `vllm_engine`), or any callable you pass it.
+**Conformance kit: is your speculative decoder lossless?** A statistical test that a sampler draws from the same distribution as its target model: tiny oracle models, an exact reference, chi-square tests with bins fixed in advance, and controls that check the test itself ([docs/conformance.md](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md)). It checks `transformers` assisted generation, FlashSpec, vLLM (through `vllm_engine`, on `main` but not yet in a PyPI release), or any callable you pass it.
 
 ```bash
 python -m flashspec.conformance run --suite transformers --out report.json
