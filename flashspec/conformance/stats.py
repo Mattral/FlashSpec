@@ -73,11 +73,15 @@ def detectable_tv(df: int, n: int, alpha: float, power: float = 0.9) -> float | 
     """Smallest binned TV distance the test rejects with probability ``power``.
 
     Any deviation with a binned total variation of at least this value has
-    noncentrality of at least ``4 * n * TV**2``, whatever its shape, so it is
-    rejected at level ``alpha`` with about ``power`` probability or more (large-sample
-    approximation). Returns None with a single bin, where the test cannot
-    reject and only impossible samples are caught.
+    noncentrality of at least ``4 * n * TV**2``, whatever its shape. The power
+    comes from the large-sample (noncentral chi-square) approximation. With
+    hundreds of bins near the minimum expected count, the true power at this
+    value is lower for deviations that move mass from rare to common bins.
+    Returns None with a single bin, where the test cannot reject and only
+    impossible samples are caught.
     """
+    if not (0 < alpha < 1 and 0 < power < 1):
+        raise ValueError(f"alpha and power must be between 0 and 1, got {alpha} and {power}")
     if df <= 0 or n <= 0:
         return None
     critical = _bisect(lambda x: chi_square_sf(x, df) > alpha, float(df + 10))

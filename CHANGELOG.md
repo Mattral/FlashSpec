@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-22 — Conformance kit: vLLM
+
 ### Added
 - Conformance kit: `vllm_engine(llm, seeded=True)`, an adapter that samples
   from a ready `vllm.LLM` (plain or with a `speculative_config`) with
@@ -53,8 +55,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   engine in-process to count the rows it draws, and marks a run invalid unless
   each unseeded plain test drew every token with it.
 - Conformance kit: each case reports `delta`, the smallest binned total
-  variation distance its test rejects with about 90% probability
-  (`detectable_tv`), and `pooled_prob`, the probability in the shared bin. The
+  variation distance its test rejects with about 90% probability by a
+  large-sample approximation (`detectable_tv`), and `pooled_prob`, the probability in the shared bin. The
   CLI prints delta next to the p-value.
 
 ### Changed
@@ -62,9 +64,11 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   test unsupported) is now `invalid` instead of `pass`, so
   `python -m flashspec.conformance run` exits 1 for it. Such a suite checked
   nothing. Reports carry `"schema": 3`.
-- Conformance kit: a suite whose test cases all have a single bin is now
-  `invalid`. With very few samples (for example `--samples 4`) every
-  continuation shared one bin, the test could not reject, and any engine passed.
+- Conformance kit: a case whose possible continuations all share one bin gets
+  the verdict `untested` instead of `pass`, and a suite with an untested test
+  case and no failure is `invalid`. With very few samples (for example
+  `--samples 4`) the test could not reject, and any engine passed.
+- Conformance kit: `run_suite` raises `ValueError` for an alpha outside (0, 1).
 
 ### Fixed
 - Conformance kit: `build_oracle_pair` gave a different draft model at
