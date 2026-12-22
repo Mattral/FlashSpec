@@ -45,9 +45,10 @@ under some of the same settings; in your own suite, add one with
 `Case(..., control=True)`. If a control fails, the reference itself is in
 doubt and the suite reports `invalid` instead of blaming the implementation.
 A suite in which no test case ran (only controls, or every test unsupported)
-is also `invalid`: it has checked nothing. So is a suite whose test cases all
-have a single bin, which happens when `N` is too small: the chi-square test
-cannot reject there.
+is also `invalid`: it has checked nothing. When
+`N` is too small for a case, all its possible continuations share one bin and
+the chi-square test cannot reject; the case gets the verdict `untested`, and a
+suite with an untested test case and no failure is `invalid`.
 
 **Must-fail controls.** A case marked `Case(..., must_fail=True)` runs an
 engine setting known to change the distribution, such as a lossy
@@ -63,8 +64,10 @@ the noise floor are noise.
 
 **Delta.** `delta` is the smallest binned total variation distance that the
 case's test rejects with about 90% probability, at the strictest threshold its
-family faces, whatever the shape of the deviation. It depends on `N`, the bins
-and the number of cases. Read a pass together with it: smaller deviations can
+family faces. This uses a large-sample approximation. With hundreds of bins the
+probability is lower for some shapes, namely deviations that move mass from
+rare continuations to common ones. Delta depends on `N`, the bins and the
+number of cases. Read a pass together with it: smaller deviations can
 go unnoticed, and so can changes among the continuations that share the pooled
 bin (`pooled_prob` is their total probability). A case with one bin has no
 delta and only checks for impossible samples.
@@ -168,8 +171,8 @@ Each row pools the test cases run under that setting, over every oracle pair and
 <!-- END GENERATED: conformance-vllm -->
 
 A pass here means that a deviation with a binned TV of at least the setting's
-delta would have been rejected with a probability of about 90% or more, and
-none was. It does not rule such a deviation out. These runs do not cover: deviations smaller than delta, or probability mass
+delta would have been rejected with a probability of about 90% (lower for some
+shapes, see Delta above), and none was. It does not rule such a deviation out. These runs do not cover: deviations smaller than delta, or probability mass
 inside the pooled bin; settings combined with each other; CUDA graphs and
 `torch.compile` (the engines ran with `enforce_eager`); other dtypes than
 float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
@@ -214,9 +217,8 @@ it when present, so batched engines are checked as they are normally used.
 
 `vllm_engine(llm)` adapts a ready `vllm.LLM`, plain or with a
 `speculative_config`, and draws each case in one `generate` call with token-id
-prompts. It is newer than the latest PyPI release: install it with
-`pip install git+https://github.com/Mattral/FlashSpec`. The reference must be
-the model vLLM serves, so load it from the saved directory:
+prompts. It needs flashspec 0.5.0 or later. The reference must be the model
+vLLM serves, so load it from the saved directory:
 
 ```python
 from pathlib import Path
@@ -266,15 +268,16 @@ runs it on a Modal GPU.
 
 ## Reading a report
 
-`verdict` is `pass`, `fail` or `invalid`; `invalid_reasons` says why a suite
-is invalid, and `must_fail_not_run` lists must-fail controls that did not
+A suite's `verdict` is `pass`, `fail` or `invalid`, and a case's is `pass`,
+`fail` or `untested`; `untested` also lists the untested test cases.
+`invalid_reasons` says why a suite is invalid, and `must_fail_not_run` lists must-fail controls that did not
 run. Each case records its settings, `delta`, `pooled_prob`, `p_value`,
 `statistic`, `df`, `tv_binned`, `tv_null_q99`, `impossible_samples` with examples, the time per
 sample, and whether it was drawn as one batch (`batched`). `observed` and
 `bin_probs` hold the per-bin counts and probabilities, so a case can be
 re-scored without its samples; impossible samples are not in `observed`.
-Reports written before these fields existed lack them, including the stored
-`transformers` and `flashspec` reports and the first vLLM run. The
+Reports written before a field existed lack it: no stored report has `delta`,
+and the `transformers`, `flashspec` and first vLLM reports have no bin counts. The
 report gives `must_fail_alpha`, the bar for must-fail controls. The `plan`
 block records alpha, the correction, `N`, the seed, the prompt and the case
 list, all fixed before any sampling.

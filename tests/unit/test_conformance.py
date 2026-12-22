@@ -225,6 +225,14 @@ def test_cli_prints_must_fail_and_invalid_lines(
                 "must_fail": True,
                 "gof": {"p_value": 0.0},
             },
+            {
+                "name": "a",
+                "status": "ran",
+                "verdict": "pass",
+                "delta": 0.04,
+                "gof": {"p_value": 0.5},
+            },
+            {"name": "b", "status": "ran", "verdict": "untested", "gof": {"p_value": 1.0}},
         ],
         "invalid_reasons": ["no test case ran"],
         "must_fail_not_run": ["mf-2"],
@@ -234,6 +242,8 @@ def test_cli_prints_must_fail_and_invalid_lines(
     err = capsys.readouterr().err
     assert code == 1
     assert "fail (expected)" in err
+    assert "p=0.5  delta=0.04" in err
+    assert "untested" in err and "one bin: only an impossible sample can fail it" in err
     assert "invalid: no test case ran" in err
     assert "must-fail control not run: mf-2" in err
     assert "suite verdict: invalid" in err
@@ -341,19 +351,96 @@ def test_detectable_tv_matches_the_pre_registered_deltas(name: str) -> None:
             assert got == pytest.approx(setting["delta"], abs=2e-4)
 
 
+def _always_zero(_: torch.Tensor, new_tokens: int, __: SamplingSettings) -> tuple[int, ...]:
+    return (0,) * new_tokens
+
+
+class _Exact:
+    """Draws from the exact distribution, so it is a correct engine for any setting."""
+
+    def __init__(self, target: LlamaForCausalLM) -> None:
+        self.target = target
+
+    def sample_many(
+        self, prompt: torch.Tensor, new_tokens: int, settings: SamplingSettings, n: int, seed: int
+    ) -> list[tuple[int, ...]]:
+        exact = exact_continuations(self.target, prompt, new_tokens, settings, None)
+        keys = list(exact)
+        weights = torch.tensor([exact[k] for k in keys], dtype=torch.float64)
+        gen = torch.Generator().manual_seed(seed)
+        return [keys[i] for i in torch.multinomial(weights, n, True, generator=gen).tolist()]
+
+
 def test_a_suite_whose_tests_cannot_reject_is_invalid(pair: Pair) -> None:
     """An engine that always returns the same tokens must not pass for lack of samples."""
     target, _ = pair
-
-    def always_zero(_: torch.Tensor, new_tokens: int, __: SamplingSettings) -> tuple[int, ...]:
-        return (0,) * new_tokens
-
-    cases = [Case("zero", lambda: always_zero, SamplingSettings())]
+    cases = [Case("zero", lambda: _always_zero, SamplingSettings())]
     report = run_suite("x", cases, target, PROMPT, new_tokens=3, n=4, seed=0)
     assert report["verdict"] == "invalid"
-    assert report["invalid_reasons"] == [
-        "every test case has a single bin at n=4: use more samples"
-    ]
-    assert report["cases"][0]["delta"] is None
+    assert "1 of 1 test cases cannot reject at n=4" in report["invalid_reasons"][0]
+    assert report["cases"][0]["verdict"] == "untested" and report["untested"] == ["zero"]
+    assert report["cases"][0]["delta"] is None and report["cases"][0][
+        "pooled_prob"
+    ] == pytest.approx(1)
     more = run_suite("x", cases, target, PROMPT, new_tokens=3, n=400, seed=0)
-    assert more["verdict"] == "fail" and 0 < more["cases"][0]["delta"] < 1
+    assert more["verdict"] == "fail" and more["untested"] == []
+
+
+def test_one_untested_case_makes_a_passing_suite_invalid(pair: Pair) -> None:
+    """A case with power must not hide another that could not reject."""
+    target, _ = pair
+    cases = [
+        Case("zero", lambda: _always_zero, SamplingSettings()),
+        Case("good", lambda: _Exact(target), SamplingSettings(temperature=0.5)),  # type: ignore[arg-type,return-value]
+    ]
+    report = run_suite("x", cases, target, PROMPT, new_tokens=3, n=30, seed=0)
+    assert [c["verdict"] for c in report["cases"]] == ["untested", "pass"]
+    assert report["verdict"] == "invalid"
+
+
+def test_impossible_samples_fail_a_one_bin_suite(pair: Pair) -> None:
+    """A proven failure is reported as a failure, whatever the number of samples."""
+    target, _ = pair
+    cases = [Case("ignores-topk", lambda: _always_zero, SamplingSettings(top_k=4))]
+    report = run_suite("x", cases, target, PROMPT, new_tokens=3, n=20, seed=0)
+    assert report["cases"][0]["gof"]["df"] == 0
+    assert report["verdict"] == "fail" and report["invalid_reasons"] == []
+    cases.append(Case("zero", lambda: _always_zero, SamplingSettings()))
+    both = run_suite("x", cases, target, PROMPT, new_tokens=3, n=4, seed=0)
+    assert [c["verdict"] for c in both["cases"]] == ["fail", "untested"]
+    assert both["verdict"] == "fail" and both["untested"] == ["zero"]
+
+
+def test_a_single_possible_continuation_can_pass(pair: Pair) -> None:
+    """With top_k=1 any wrong token is impossible, so one bin is a complete check."""
+    target, _ = pair
+    cases = [Case("topk1", lambda: _Exact(target), SamplingSettings(top_k=1))]  # type: ignore[arg-type,return-value]
+    report = run_suite("x", cases, target, PROMPT, new_tokens=3, n=20, seed=0)
+    assert report["verdict"] == "pass" and report["cases"][0]["delta"] is None
+
+
+def test_delta_uses_the_strictest_threshold_of_each_family(pair: Pair) -> None:
+    """Delta is computed at alpha over the family size, and pooled_prob is the last bin."""
+    from flashspec.conformance import detectable_tv
+
+    target, _ = pair
+    plain = SamplingSettings()
+    cases = [
+        Case("control", lambda: _Exact(target), plain, control=True),  # type: ignore[arg-type,return-value]
+        Case("test-1", lambda: _Exact(target), plain),  # type: ignore[arg-type,return-value]
+        Case("test-2", lambda: _Exact(target), plain),  # type: ignore[arg-type,return-value]
+        Case("test-3", lambda: _Exact(target), plain),  # type: ignore[arg-type,return-value]
+        Case("must-fail", lambda: _always_zero, plain, must_fail=True),
+    ]
+    report = run_suite("x", cases, target, PROMPT, new_tokens=2, n=2000, seed=0, alpha=0.01)
+    assert report["verdict"] == "pass"
+    for record, tests in zip(report["cases"], (1, 3, 3, 3, 3), strict=True):
+        assert record["delta"] == detectable_tv(record["gof"]["df"], 2000, 0.01 / tests)
+        assert record["pooled_prob"] == record["gof"]["bin_probs"][-1] > 0
+
+
+@pytest.mark.parametrize("alpha", [-0.1, 0.0, 1.0])
+def test_alpha_outside_the_unit_interval_is_refused(pair: Pair, alpha: float) -> None:
+    """A bad alpha raises instead of searching for a threshold that does not exist."""
+    with pytest.raises(ValueError, match="alpha"):
+        run_suite("x", [], pair[0], PROMPT, new_tokens=1, n=10, seed=0, alpha=alpha)

@@ -169,8 +169,10 @@ def run_suite(
         The report: the pre-registered plan (alpha, n, seed, prompt, cases),
         versions, one record per case and the suite verdict.
     """
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
     report: dict[str, Any] = {
-        "schema": 3,  # 2: must-fail controls, per-bin counts; 3: delta, pooled_prob
+        "schema": 3,  # 2: must-fail controls, per-bin counts; 3: delta, untested
         "suite": name,
         "date": dt.date.today().isoformat(),
         "plan": {
@@ -249,12 +251,23 @@ def run_suite(
         record["delta"] = detectable_tv(record["gof"]["df"], n, strictest[family(record)])
     if tests_ran == 0:
         invalid.append("no test case ran")
-    elif all(r["gof"]["df"] <= 0 for r in ran if family(r) == "test"):
-        invalid.append(f"every test case has a single bin at n={n}: use more samples")
     declared = [r for r in report["cases"] if r["must_fail"]]
     if declared and not any(family(r) == "must_fail" for r in ran):
         invalid.append("must-fail controls were declared but none ran")
     failures = [r["name"] for r in ran if family(r) == "test" and r["verdict"] == "fail"]
+    # One bin over several possible continuations: the chi-square test cannot reject,
+    # so a case without impossible samples was not tested. With a single possible
+    # continuation the impossible-sample rule is a complete check.
+    for record in ran:
+        one_bin = record["gof"]["df"] <= 0 and record["support"] > 1
+        if one_bin and family(record) != "must_fail" and record["verdict"] == "pass":
+            record["verdict"] = "untested"
+    untested = [r["name"] for r in ran if family(r) == "test" and r["verdict"] == "untested"]
+    if untested and not failures:  # a failure stands on its own evidence
+        invalid.append(
+            f"{len(untested)} of {tests_ran} test cases cannot reject at n={n} "
+            f"(one bin; use more samples): {', '.join(untested)}"
+        )
     report["verdict"] = "invalid" if invalid else ("fail" if failures else "pass")
     report["invalid_reasons"] = invalid
     report["must_fail_alpha"] = must_fail_alpha
@@ -262,4 +275,5 @@ def run_suite(
         r["name"] for r in report["cases"] if r["must_fail"] and r["status"] != "ran"
     ]
     report["failures"] = failures
+    report["untested"] = untested
     return report
