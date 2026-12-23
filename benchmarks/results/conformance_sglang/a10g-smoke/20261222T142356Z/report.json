@@ -1,0 +1,9013 @@
+{
+ "meta": {
+  "config": "benchmarks/configs/conformance_sglang_1b.yaml",
+  "config_text": "# Pre-registered conformance run: SGLang speculative decoding vs the exact reference.\n# Replaces conformance_sglang_1. Written on 2026-12-22 before this run; never edited after it.\n#\n# Why: conformance_sglang_1 stopped at case 17 of 101, because SGLang refuses min_p with any kind\n# of speculation. That run has no verdict. This file differs from it in three places: min_p is\n# tested without speculation only, the seeds are new, and case counts and deltas follow from\n# that. The decision rule, the oracle and the probe are unchanged. Nothing is pooled\n# across the two runs.\n#\n# Seen before writing this file: the unscored smoke run 20261222T135127Z, and from\n# conformance_sglang_1 the ngram-default probe (it fitted the padding prediction), the greedy\n# checks and the timings. The chi-square results of its finished cases had not been looked at.\n#\n# Driver: scripts/conformance_sglang.py. GPU app: gpu_runs/modal_conformance_sglang.py.\n#\n# Questions:\n#   1. Does SGLang 1.0.1 sample from the target model's exact distribution with n-gram and\n#      draft-model speculation under common sampling settings?\n#   2. Does sgl-project/sglang#43725 (n-gram speculation over-samples token 0 because the draft\n#      tree is padded with duplicate token-0 nodes; reported by another user on 0.5.21) also\n#      occur in 1.0.1?\n# A pass means \"no deviation detected at the stated power\", never \"lossless\".\n\nname: conformance_sglang_1b\nengine:                    # keyword arguments every sglang.Engine gets, besides model, seed and method\n  sglang: \"1.0.1\"\n  image: lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc   # official v1.0.1, amd64\n  gpu: A10G\n  kwargs:\n    dtype: float16         # SGLang's CUDA kernels have no float32 version\n    skip_tokenizer_init: true\n    context_length: 64\n    mem_fraction_static: 0.3\n    max_running_requests: 128\n    cuda_graph_max_bs_decode: 128   # CUDA graphs stay on, as in SGLang's defaults\n    log_level: warning\n  env:                     # the scheduler waits until a whole generate call has arrived, so that a\n    SGLANG_ENABLE_COLOCATED_BATCH_GEN: \"1\"   # cold group is prefilled before any of it is decoded\n\noracle:                    # hashes are of the float32 weights and hold under AVX2 dispatch\n  hidden_size: 256\n  intermediate_size: 512\n  seed: 3                  # not the seed of the vLLM runs: see precision\n  pairs:\n    wide:                  # mostly rejected drafts\n      draft_noise: 0.5\n      sha256:\n        target: 6d83a88d21ffbc24e722cc58ebaa7a511f2ece383413fecd5688d871d78d371c\n        draft: 7926b4d7af3f27d76c5c000b976ba8bbba9adc25ccb6f64ff2f1737cdce7415f\n    close:                 # mostly accepted drafts\n      draft_noise: 0.1\n      sha256:\n        target: 6d83a88d21ffbc24e722cc58ebaa7a511f2ece383413fecd5688d871d78d371c\n        draft: 1e06f232a7c8f0ce8f718a770369560b2cd1048fd30376c1c8ad69f44da8613b\n  precision: >-\n    The weights are rounded to float16 before they are saved, and the reference uses the same\n    rounded weights with float32 arithmetic, so only arithmetic rounding separates the two. On a\n    CPU, float16 arithmetic moves the exact distribution by a TV of at most 0.0027 in every\n    setting (chi-square shift at most 2.9 at n=50000) and gives no mass to impossible samples.\n    The oracle seed and the top_k, top_p and min_p values were chosen on a CPU, before any\n    scored run, so that no cutoff on a reachable prefix lies within rounding error of a token:\n    with the vLLM runs' oracle, top_p 0.8 moved the distribution by 0.14.\nprompt: default            # flashspec.conformance.suites.DEFAULT_PROMPT\nnew_tokens: 4\n\nsettings:                  # each alone. repetition_penalty is out: SGLang counts generated tokens only\n  T1: {}\n  T0.7: {temperature: 0.7}\n  topk6: {top_k: 6}\n  topp0.86: {top_p: 0.86}\n  minp0.12: {min_p: 0.12}\n  topp0.01: {top_p: 0.01}  # one possible continuation; tested by the impossible-sample rule only\n\n# family: control | test | must_fail. pairs: which drafts to use (n-gram and plain need none).\n# seed_modes: \"seeded\" gives every request its own sampling_seed; \"unseeded\" sets none (the\n# default). They use different random number code for sampling and for verification.\n# store: \"warm\" sends the whole case in one call, so the n-gram store fills up; \"cold\" flushes the\n# engine's caches before every group of cold_group requests, so each group starts with an empty\n# store. The store is shared by all requests, so the two modes test different draft trees.\ncold_group: 128\nspeculation_excludes: [minp0.12]   # SGLang refuses these requests on a speculative engine\nmethods:\n  plain:\n    family: control\n    pairs: [close]\n    kwargs: {}\n    seed_modes: [seeded, unseeded]\n    stores: [warm]\n  ngram-default:           # 12 draft tokens; padded with token 0 when the store has fewer candidates\n    family: test\n    pairs: [close]\n    kwargs: {speculative_algorithm: NGRAM}\n    seed_modes: [seeded, unseeded]\n    stores: [cold, warm]\n  ngram-2:                 # one draft node, so a pad can have no duplicate siblings\n    family: test\n    pairs: [close]\n    kwargs: {speculative_algorithm: NGRAM, speculative_num_draft_tokens: 2, speculative_num_steps: 1}\n    seed_modes: [seeded, unseeded]\n    stores: [cold]\n  draft-chain:             # SGLang's defaults for STANDALONE\n    family: test\n    pairs: [wide, close]\n    kwargs: {speculative_algorithm: STANDALONE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4}\n    seed_modes: [seeded, unseeded]\n    stores: [warm]\n  draft-tree:              # several distinct siblings per level\n    family: test\n    pairs: [wide, close]\n    kwargs: {speculative_algorithm: STANDALONE, speculative_num_steps: 2, speculative_eagle_topk: 4, speculative_num_draft_tokens: 8}\n    seed_modes: [seeded, unseeded]\n    stores: [warm]\n  draft-lossy:             # SGLang's documented lossy option: accept with min(1, p / 0.5)\n    family: must_fail\n    pairs: [wide]\n    kwargs: {speculative_algorithm: STANDALONE, speculative_num_steps: 3, speculative_eagle_topk: 1, speculative_num_draft_tokens: 4, speculative_accept_threshold_acc: 0.5}\n    seed_modes: [unseeded]\n    stores: [warm]\nmust_fail_excludes: [topp0.01]   # one bin: chi-square cannot reject there by construction\n\n# controls 6 settings x 2 modes = 12; tests 5 x (2x2 + 2 + 2x2 + 2x2) = 70; must-fail 4.\nexpected_cases: {control: 12, test: 70, must_fail: 4}   # a frozen run refuses any other count\n\nstatistics:\n  n_per_case: 50000\n  seed: 4000              # case i uses seed + i; disjoint from every earlier run\n  alpha_familywise: 0.01\n  test: >-\n    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling\n    (expected count >= 5 per bin, the rest pooled into one bin).\n  correction: >-\n    Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged\n    at alpha divided by the number of tests that ran.\n  impossible_sample: Any sample with exact probability 0 fails its case outright.\n  power: >-\n    delta is detectable_tv(bins - 1, n, 0.01/70): the binned TV rejected with about 90%\n    probability by a large-sample approximation, lower for some shapes with hundreds of bins.\n  delta_per_setting:\n    T1: {bins: 323, delta: 0.0269, pooled: 0.01932}\n    T0.7: {bins: 154, delta: 0.0230, pooled: 0.00649}\n    topk6: {bins: 289, delta: 0.0262, pooled: 0.01114}\n    topp0.86: {bins: 60, delta: 0.0191, pooled: 0.0}\n    minp0.12: {bins: 34, delta: 0.0172, pooled: 0.0}   # controls only\n    topp0.01: {bins: 1, delta: null, pooled: 0.0}   # impossible-sample rule only\n  independence: >-\n    Requests in a case share the n-gram store, so earlier outputs choose later drafts. For a\n    correct engine the drafts do not change the output distribution, so samples stay independent\n    and the test level holds. For an incorrect engine the p-value only says \"rejected\".\n\ngreedy_check:\n  description: >-\n    Per engine, one temperature-0 continuation; it must equal the reference argmax path.\n  near_tie_gap: 1.0e-4\n\nspeculation_check: >-\n  A speculative case that proposed no draft tokens makes the run INVALID. For n-gram drafts SGLang's\n  counter includes the pads, so it shows that verification ran, not that the store had candidates;\n  accepted tokens are reported per case.\n\nknown_issue:               # question 2, decided by the driver from this rule\n  issue: sgl-project/sglang#43725\n  probe: >-\n    Outside the suite, on the ngram-default and ngram-2 engines: n requests at T=1, unseeded, two new\n    tokens, one request at a time with a cache flush before each, so the store holds only the\n    prompt. The pair (token 1, token 2) is compared by chi-square with the reference and with the\n    distribution that the padding mechanism predicts.\n  n: 2000\n  method: ngram-default\n  comparison_method: ngram-2\n  # Draft trees of ngram-default when the store holds only the prompt, printed by SGLang 1.0.1's own\n  # n-gram code (kernels/jit/csrc/ngram_corpus, commit 48602b7, compiled on a CPU). For each first\n  # token: the one real child of the root, if any, and the number of token-0 pads under the root.\n  trees:\n    0: {child: 3, pads: 4}\n    3: {child: 7, pads: 5}\n    7: {child: 11, pads: 6}\n    11: {child: 3, pads: 7}\n    default: {child: null, pads: 11}\n  prediction: >-\n    The kernel tries the root's children in order with one coin, adding p(token) each time, so m pads\n    accept token 0 with probability min(m p(0), 1 - p(child)); a rejection samples from the target\n    without the tried tokens. P(token 0 at position 2) rises from 0.337 to 0.867.\n  p_min: 0.001             # \"fits\" means p >= p_min, \"rejects\" means p < p_min\n  reproduced: >-\n    The ngram-default probe rejects the reference and fits the prediction, and the ngram-2 probe fits\n    the reference.\n  not_reproduced: >-\n    The ngram-default probe fits the reference and rejects the prediction, and the ngram-2 probe fits\n    the reference.\n  unclear: Anything else.\n  attribution: >-\n    If the issue is reproduced, a failing ngram-default case in which token 0 at position 2 is more\n    frequent than the reference by min_z standard errors is attributed to it. This is provisional: a\n    second defect in the same case would not be separated. A follow-up run with the padding removed\n    settles it. Every other failing test is a new finding.\n  min_z: 5.0\n\ndecision_rule:\n  INVALID: >-\n    The report has no decision block; any control fails (chi-square or greedy); any must-fail\n    control passes; any planned case is missing or did not run; any test case is untested; a\n    speculative case proposed no draft tokens.\n  FINDING: >-\n    Any failing test case that is not attributed to the known issue, or a greedy mismatch at a\n    gap of at least near_tie_gap. Before anything is made public: reproduce at a second seed base,\n    reduce to a minimal script, find the cause in SGLang's code, and rule out an adapter or\n    reference mismatch.\n  KNOWN_BUG_REPRODUCTION: Every failing test case is attributed to the known issue, and it is reproduced.\n  NO_DEVIATION_DETECTED: No test case fails. Reported with each delta and the blind spots.\nblind_spots: >-\n  Deviations below delta; mass inside the pooled bin; settings alone, not combined; penalties;\n  min_p with speculation, which SGLang refuses;\n  EAGLE and MTP drafts, which need trained heads; external n-gram corpora; other GPUs, dtypes, batch\n  shapes and SGLang versions; real vocabularies and longer outputs.\n",
+  "frozen": false,
+  "n": 300,
+  "flashspec_commit": "50887e4de8b00319dbadcc8bbc8494efd9407f8f",
+  "sglang": "1.0.1",
+  "sglang_patch": null,
+  "cuda_device": "NVIDIA A10",
+  "torch": "2.15.0+cu134",
+  "flashinfer": "0.7.7",
+  "transformers": "5.19.0",
+  "cpu_capability": "AVX2",
+  "engine_seeds": {
+   "close/plain": 4000000,
+   "close/ngram-default": 4000001,
+   "close/ngram-2": 4000002,
+   "wide/draft-chain": 4000003,
+   "close/draft-chain": 4000004,
+   "wide/draft-tree": 4000005,
+   "close/draft-tree": 4000006,
+   "wide/draft-lossy": 4000007
+  },
+  "started_utc": "2026-12-22T14:24:22Z",
+  "finished_utc": "2026-12-22T14:30:11Z"
+ },
+ "greedy": [
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "close/plain/greedy",
+   "family": "control"
+  },
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "close/ngram-default/greedy",
+   "family": "test"
+  },
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "close/ngram-2/greedy",
+   "family": "test"
+  },
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "wide/draft-chain/greedy",
+   "family": "test"
+  },
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "close/draft-chain/greedy",
+   "family": "test"
+  },
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "wide/draft-tree/greedy",
+   "family": "test"
+  },
+  {
+   "expected": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "got": [
+    0,
+    11,
+    12,
+    5
+   ],
+   "gaps": [
+    0.5699925093471974,
+    0.15696250885511387,
+    0.04985770123696348,
+    0.5700939900548733
+   ],
+   "status": "match",
+   "name": "close/draft-tree/greedy",
+   "family": "test"
+  }
+ ],
+ "probes": {
+  "ngram-default": {
+   "n": 300,
+   "p_reference": 1.974475169950978e-86,
+   "p_predicted": 0.571764057034509,
+   "pair_counts": {
+    "0,0": 220,
+    "1,0": 25,
+    "4,0": 2,
+    "4,4": 8,
+    "4,5": 1,
+    "4,12": 1,
+    "4,15": 23,
+    "5,0": 1,
+    "11,0": 1,
+    "12,0": 9,
+    "15,0": 9
+   }
+  },
+  "ngram-2": {
+   "n": 300,
+   "p_reference": 0.49197573899519276,
+   "p_predicted": 0.0,
+   "pair_counts": {
+    "0,0": 72,
+    "0,5": 5,
+    "0,11": 133,
+    "0,15": 7,
+    "1,0": 10,
+    "1,1": 3,
+    "1,4": 7,
+    "1,11": 1,
+    "1,15": 1,
+    "4,0": 1,
+    "4,4": 3,
+    "4,5": 2,
+    "4,12": 2,
+    "4,15": 31,
+    "5,12": 1,
+    "10,12": 1,
+    "11,1": 4,
+    "11,4": 1,
+    "11,10": 1,
+    "11,11": 1,
+    "12,0": 8,
+    "12,5": 2,
+    "15,0": 2,
+    "15,5": 1
+   }
+  }
+ },
+ "counters": {
+  "close/plain/warm/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 210,
+     "1": 26,
+     "4": 44,
+     "10": 1,
+     "11": 3,
+     "12": 8,
+     "15": 8
+    },
+    {
+     "0": 103,
+     "1": 5,
+     "4": 17,
+     "5": 12,
+     "11": 104,
+     "12": 10,
+     "15": 49
+    },
+    {
+     "0": 54,
+     "1": 41,
+     "2": 2,
+     "4": 13,
+     "5": 24,
+     "10": 2,
+     "11": 66,
+     "12": 62,
+     "15": 36
+    },
+    {
+     "0": 48,
+     "1": 37,
+     "2": 5,
+     "4": 6,
+     "5": 61,
+     "10": 1,
+     "11": 34,
+     "12": 88,
+     "15": 20
+    }
+   ]
+  },
+  "close/plain/warm/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 255,
+     "1": 15,
+     "4": 24,
+     "12": 3,
+     "15": 3
+    },
+    {
+     "0": 91,
+     "1": 4,
+     "4": 6,
+     "5": 3,
+     "11": 165,
+     "12": 3,
+     "15": 28
+    },
+    {
+     "0": 24,
+     "1": 63,
+     "2": 4,
+     "4": 7,
+     "5": 25,
+     "11": 84,
+     "12": 72,
+     "15": 21
+    },
+    {
+     "0": 41,
+     "1": 34,
+     "2": 2,
+     "4": 7,
+     "5": 80,
+     "11": 12,
+     "12": 112,
+     "15": 12
+    }
+   ]
+  },
+  "close/plain/warm/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 217,
+     "1": 33,
+     "4": 34,
+     "11": 5,
+     "12": 6,
+     "15": 5
+    },
+    {
+     "0": 102,
+     "1": 6,
+     "4": 17,
+     "5": 8,
+     "11": 115,
+     "12": 12,
+     "15": 40
+    },
+    {
+     "0": 53,
+     "1": 36,
+     "2": 1,
+     "4": 13,
+     "5": 21,
+     "11": 76,
+     "12": 59,
+     "15": 41
+    },
+    {
+     "0": 55,
+     "1": 26,
+     "2": 4,
+     "4": 10,
+     "5": 58,
+     "11": 32,
+     "12": 100,
+     "15": 15
+    }
+   ]
+  },
+  "close/plain/warm/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 243,
+     "1": 18,
+     "4": 39
+    },
+    {
+     "0": 109,
+     "1": 1,
+     "4": 13,
+     "11": 143,
+     "12": 2,
+     "15": 32
+    },
+    {
+     "0": 37,
+     "1": 61,
+     "2": 1,
+     "4": 7,
+     "5": 16,
+     "11": 86,
+     "12": 56,
+     "15": 36
+    },
+    {
+     "0": 59,
+     "1": 37,
+     "2": 2,
+     "4": 4,
+     "5": 58,
+     "11": 25,
+     "12": 96,
+     "15": 19
+    }
+   ]
+  },
+  "close/plain/warm/seeded/minp0.12": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 249,
+     "4": 51
+    },
+    {
+     "0": 110,
+     "4": 5,
+     "11": 139,
+     "15": 46
+    },
+    {
+     "0": 44,
+     "1": 47,
+     "2": 3,
+     "5": 25,
+     "11": 95,
+     "12": 57,
+     "15": 29
+    },
+    {
+     "0": 58,
+     "1": 42,
+     "2": 2,
+     "4": 1,
+     "5": 67,
+     "11": 22,
+     "12": 98,
+     "15": 10
+    }
+   ]
+  },
+  "close/plain/warm/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/plain/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 228,
+     "1": 22,
+     "4": 37,
+     "11": 1,
+     "12": 5,
+     "15": 7
+    },
+    {
+     "0": 111,
+     "1": 4,
+     "2": 1,
+     "4": 12,
+     "5": 7,
+     "11": 108,
+     "12": 9,
+     "15": 48
+    },
+    {
+     "0": 45,
+     "1": 37,
+     "2": 6,
+     "4": 8,
+     "5": 23,
+     "10": 1,
+     "11": 86,
+     "12": 65,
+     "15": 29
+    },
+    {
+     "0": 52,
+     "1": 36,
+     "2": 4,
+     "4": 6,
+     "5": 60,
+     "10": 1,
+     "11": 27,
+     "12": 91,
+     "15": 23
+    }
+   ]
+  },
+  "close/plain/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 261,
+     "1": 10,
+     "4": 23,
+     "12": 6
+    },
+    {
+     "0": 109,
+     "1": 4,
+     "4": 2,
+     "5": 5,
+     "11": 150,
+     "12": 1,
+     "15": 29
+    },
+    {
+     "0": 30,
+     "1": 52,
+     "2": 2,
+     "4": 7,
+     "5": 22,
+     "11": 87,
+     "12": 79,
+     "15": 21
+    },
+    {
+     "0": 36,
+     "1": 44,
+     "2": 2,
+     "4": 3,
+     "5": 77,
+     "11": 23,
+     "12": 103,
+     "15": 12
+    }
+   ]
+  },
+  "close/plain/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 220,
+     "1": 22,
+     "4": 32,
+     "11": 4,
+     "12": 9,
+     "15": 13
+    },
+    {
+     "0": 102,
+     "1": 2,
+     "4": 13,
+     "5": 11,
+     "11": 122,
+     "12": 10,
+     "15": 40
+    },
+    {
+     "0": 63,
+     "1": 38,
+     "2": 2,
+     "4": 6,
+     "5": 33,
+     "11": 70,
+     "12": 53,
+     "15": 35
+    },
+    {
+     "0": 58,
+     "1": 28,
+     "2": 5,
+     "4": 4,
+     "5": 54,
+     "11": 32,
+     "12": 103,
+     "15": 16
+    }
+   ]
+  },
+  "close/plain/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 228,
+     "1": 30,
+     "4": 42
+    },
+    {
+     "0": 108,
+     "1": 2,
+     "4": 20,
+     "11": 132,
+     "12": 1,
+     "15": 37
+    },
+    {
+     "0": 43,
+     "1": 39,
+     "4": 12,
+     "5": 26,
+     "11": 84,
+     "12": 61,
+     "15": 35
+    },
+    {
+     "0": 57,
+     "1": 34,
+     "4": 8,
+     "5": 66,
+     "11": 27,
+     "12": 92,
+     "15": 16
+    }
+   ]
+  },
+  "close/plain/warm/unseeded/minp0.12": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 252,
+     "4": 48
+    },
+    {
+     "0": 91,
+     "4": 8,
+     "11": 161,
+     "15": 40
+    },
+    {
+     "0": 40,
+     "1": 56,
+     "2": 4,
+     "4": 1,
+     "5": 25,
+     "11": 73,
+     "12": 57,
+     "15": 44
+    },
+    {
+     "0": 56,
+     "1": 24,
+     "2": 3,
+     "4": 2,
+     "5": 65,
+     "11": 28,
+     "12": 100,
+     "15": 22
+    }
+   ]
+  },
+  "close/plain/warm/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 0,
+   "accepted_tokens": 0,
+   "verify_steps": 0,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/ngram-default/cold/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 6699,
+   "accepted_tokens": 314,
+   "verify_steps": 609,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 224,
+     "1": 23,
+     "4": 35,
+     "10": 1,
+     "11": 1,
+     "12": 10,
+     "15": 6
+    },
+    {
+     "0": 266,
+     "4": 7,
+     "5": 2,
+     "15": 25
+    },
+    {
+     "0": 86,
+     "1": 1,
+     "2": 1,
+     "4": 3,
+     "5": 5,
+     "10": 1,
+     "11": 178,
+     "12": 10,
+     "15": 15
+    },
+    {
+     "0": 50,
+     "1": 58,
+     "2": 3,
+     "4": 4,
+     "5": 31,
+     "11": 53,
+     "12": 80,
+     "15": 21
+    }
+   ]
+  },
+  "close/ngram-default/cold/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 6622,
+   "accepted_tokens": 301,
+   "verify_steps": 602,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 254,
+     "1": 9,
+     "4": 35,
+     "11": 1,
+     "12": 1
+    },
+    {
+     "0": 266,
+     "4": 2,
+     "12": 1,
+     "15": 31
+    },
+    {
+     "0": 65,
+     "5": 4,
+     "11": 225,
+     "12": 3,
+     "15": 3
+    },
+    {
+     "0": 37,
+     "1": 98,
+     "2": 1,
+     "5": 26,
+     "11": 30,
+     "12": 104,
+     "15": 4
+    }
+   ]
+  },
+  "close/ngram-default/cold/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 6666,
+   "accepted_tokens": 309,
+   "verify_steps": 606,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 218,
+     "1": 22,
+     "4": 42,
+     "11": 5,
+     "12": 5,
+     "15": 8
+    },
+    {
+     "0": 258,
+     "4": 5,
+     "5": 1,
+     "12": 2,
+     "15": 34
+    },
+    {
+     "0": 93,
+     "2": 1,
+     "5": 7,
+     "11": 180,
+     "12": 9,
+     "15": 10
+    },
+    {
+     "0": 62,
+     "1": 53,
+     "4": 1,
+     "5": 36,
+     "11": 48,
+     "12": 84,
+     "15": 16
+    }
+   ]
+  },
+  "close/ngram-default/cold/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 6655,
+   "accepted_tokens": 311,
+   "verify_steps": 605,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 234,
+     "1": 23,
+     "4": 43
+    },
+    {
+     "0": 257,
+     "4": 5,
+     "15": 38
+    },
+    {
+     "0": 104,
+     "4": 1,
+     "11": 191,
+     "15": 4
+    },
+    {
+     "0": 48,
+     "1": 82,
+     "5": 30,
+     "11": 60,
+     "12": 79,
+     "15": 1
+    }
+   ]
+  },
+  "close/ngram-default/cold/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 9900,
+   "accepted_tokens": 0,
+   "verify_steps": 900,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/ngram-default/cold/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 6677,
+   "accepted_tokens": 314,
+   "verify_steps": 607,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 198,
+     "1": 34,
+     "4": 45,
+     "5": 3,
+     "11": 4,
+     "12": 13,
+     "15": 3
+    },
+    {
+     "0": 258,
+     "4": 7,
+     "12": 4,
+     "15": 31
+    },
+    {
+     "0": 98,
+     "2": 1,
+     "4": 3,
+     "5": 6,
+     "11": 172,
+     "12": 7,
+     "15": 13
+    },
+    {
+     "0": 58,
+     "1": 50,
+     "2": 1,
+     "4": 7,
+     "5": 29,
+     "11": 60,
+     "12": 88,
+     "15": 7
+    }
+   ]
+  },
+  "close/ngram-default/cold/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 6633,
+   "accepted_tokens": 302,
+   "verify_steps": 603,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 250,
+     "1": 12,
+     "4": 29,
+     "12": 3,
+     "15": 6
+    },
+    {
+     "0": 271,
+     "4": 3,
+     "12": 1,
+     "15": 25
+    },
+    {
+     "0": 73,
+     "2": 1,
+     "11": 219,
+     "12": 1,
+     "15": 6
+    },
+    {
+     "0": 40,
+     "1": 94,
+     "4": 1,
+     "5": 26,
+     "11": 43,
+     "12": 90,
+     "15": 6
+    }
+   ]
+  },
+  "close/ngram-default/cold/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 6600,
+   "accepted_tokens": 309,
+   "verify_steps": 600,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 222,
+     "1": 21,
+     "4": 28,
+     "11": 7,
+     "12": 13,
+     "15": 9
+    },
+    {
+     "0": 273,
+     "15": 27
+    },
+    {
+     "0": 106,
+     "2": 1,
+     "5": 11,
+     "11": 170,
+     "12": 4,
+     "15": 8
+    },
+    {
+     "0": 46,
+     "1": 53,
+     "2": 1,
+     "4": 1,
+     "5": 27,
+     "11": 78,
+     "12": 85,
+     "15": 9
+    }
+   ]
+  },
+  "close/ngram-default/cold/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 6666,
+   "accepted_tokens": 307,
+   "verify_steps": 606,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 232,
+     "1": 21,
+     "4": 47
+    },
+    {
+     "0": 253,
+     "4": 6,
+     "15": 41
+    },
+    {
+     "0": 103,
+     "11": 191,
+     "15": 6
+    },
+    {
+     "0": 48,
+     "1": 79,
+     "5": 28,
+     "11": 61,
+     "12": 84
+    }
+   ]
+  },
+  "close/ngram-default/cold/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 9900,
+   "accepted_tokens": 0,
+   "verify_steps": 900,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/ngram-default/warm/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 5654,
+   "accepted_tokens": 568,
+   "verify_steps": 514,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 215,
+     "1": 24,
+     "4": 42,
+     "5": 1,
+     "11": 8,
+     "12": 6,
+     "15": 4
+    },
+    {
+     "0": 110,
+     "1": 3,
+     "2": 1,
+     "4": 4,
+     "5": 6,
+     "11": 123,
+     "12": 5,
+     "13": 1,
+     "15": 47
+    },
+    {
+     "0": 66,
+     "1": 38,
+     "2": 3,
+     "4": 5,
+     "5": 31,
+     "11": 75,
+     "12": 61,
+     "15": 21
+    },
+    {
+     "0": 103,
+     "1": 27,
+     "4": 4,
+     "5": 53,
+     "11": 35,
+     "12": 68,
+     "15": 10
+    }
+   ]
+  },
+  "close/ngram-default/warm/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 5005,
+   "accepted_tokens": 680,
+   "verify_steps": 455,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 257,
+     "1": 13,
+     "4": 25,
+     "11": 1,
+     "12": 3,
+     "15": 1
+    },
+    {
+     "0": 102,
+     "4": 14,
+     "5": 5,
+     "11": 154,
+     "15": 25
+    },
+    {
+     "0": 29,
+     "1": 58,
+     "4": 10,
+     "5": 24,
+     "11": 83,
+     "12": 70,
+     "15": 26
+    },
+    {
+     "0": 43,
+     "1": 35,
+     "2": 2,
+     "4": 10,
+     "5": 71,
+     "11": 15,
+     "12": 112,
+     "15": 12
+    }
+   ]
+  },
+  "close/ngram-default/warm/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 4158,
+   "accepted_tokens": 680,
+   "verify_steps": 378,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 215,
+     "1": 17,
+     "4": 44,
+     "11": 4,
+     "12": 11,
+     "15": 9
+    },
+    {
+     "0": 88,
+     "1": 1,
+     "4": 13,
+     "5": 10,
+     "11": 124,
+     "12": 11,
+     "15": 53
+    },
+    {
+     "0": 60,
+     "1": 32,
+     "2": 5,
+     "4": 4,
+     "5": 29,
+     "11": 55,
+     "12": 77,
+     "15": 38
+    },
+    {
+     "0": 75,
+     "1": 24,
+     "2": 4,
+     "4": 3,
+     "5": 75,
+     "11": 28,
+     "12": 69,
+     "15": 22
+    }
+   ]
+  },
+  "close/ngram-default/warm/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 3894,
+   "accepted_tokens": 613,
+   "verify_steps": 354,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 233,
+     "1": 24,
+     "4": 43
+    },
+    {
+     "0": 108,
+     "1": 5,
+     "4": 18,
+     "11": 137,
+     "12": 1,
+     "15": 31
+    },
+    {
+     "0": 32,
+     "1": 45,
+     "2": 7,
+     "4": 9,
+     "5": 24,
+     "11": 87,
+     "12": 55,
+     "15": 41
+    },
+    {
+     "0": 49,
+     "1": 44,
+     "2": 3,
+     "4": 5,
+     "5": 57,
+     "11": 22,
+     "12": 106,
+     "15": 14
+    }
+   ]
+  },
+  "close/ngram-default/warm/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 3300,
+   "accepted_tokens": 600,
+   "verify_steps": 300,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/ngram-default/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 4015,
+   "accepted_tokens": 635,
+   "verify_steps": 365,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 226,
+     "1": 26,
+     "4": 34,
+     "5": 2,
+     "11": 1,
+     "12": 4,
+     "15": 7
+    },
+    {
+     "0": 108,
+     "1": 1,
+     "2": 1,
+     "4": 19,
+     "5": 6,
+     "10": 1,
+     "11": 116,
+     "12": 11,
+     "15": 37
+    },
+    {
+     "0": 56,
+     "1": 36,
+     "2": 2,
+     "4": 14,
+     "5": 33,
+     "11": 77,
+     "12": 44,
+     "15": 38
+    },
+    {
+     "0": 46,
+     "1": 36,
+     "2": 7,
+     "4": 11,
+     "5": 48,
+     "11": 31,
+     "12": 91,
+     "15": 30
+    }
+   ]
+  },
+  "close/ngram-default/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 3960,
+   "accepted_tokens": 651,
+   "verify_steps": 360,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 259,
+     "1": 11,
+     "4": 18,
+     "12": 7,
+     "15": 5
+    },
+    {
+     "0": 104,
+     "4": 4,
+     "5": 4,
+     "11": 164,
+     "12": 2,
+     "15": 22
+    },
+    {
+     "0": 35,
+     "1": 48,
+     "4": 4,
+     "5": 35,
+     "11": 85,
+     "12": 75,
+     "15": 18
+    },
+    {
+     "0": 42,
+     "1": 44,
+     "4": 3,
+     "5": 80,
+     "10": 1,
+     "11": 19,
+     "12": 102,
+     "15": 9
+    }
+   ]
+  },
+  "close/ngram-default/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 3938,
+   "accepted_tokens": 636,
+   "verify_steps": 358,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 208,
+     "1": 29,
+     "4": 43,
+     "11": 3,
+     "12": 8,
+     "15": 9
+    },
+    {
+     "0": 94,
+     "1": 4,
+     "4": 14,
+     "5": 9,
+     "10": 1,
+     "11": 119,
+     "12": 8,
+     "15": 51
+    },
+    {
+     "0": 55,
+     "1": 38,
+     "2": 3,
+     "4": 10,
+     "5": 28,
+     "10": 2,
+     "11": 66,
+     "12": 67,
+     "15": 31
+    },
+    {
+     "0": 61,
+     "1": 15,
+     "2": 5,
+     "4": 7,
+     "5": 76,
+     "10": 1,
+     "11": 34,
+     "12": 81,
+     "15": 20
+    }
+   ]
+  },
+  "close/ngram-default/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 3773,
+   "accepted_tokens": 637,
+   "verify_steps": 343,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 236,
+     "1": 26,
+     "4": 38
+    },
+    {
+     "0": 127,
+     "1": 2,
+     "4": 13,
+     "11": 123,
+     "12": 2,
+     "15": 33
+    },
+    {
+     "0": 37,
+     "1": 41,
+     "2": 3,
+     "4": 7,
+     "5": 20,
+     "11": 102,
+     "12": 60,
+     "15": 30
+    },
+    {
+     "0": 50,
+     "1": 47,
+     "2": 1,
+     "4": 6,
+     "5": 62,
+     "11": 25,
+     "12": 92,
+     "15": 17
+    }
+   ]
+  },
+  "close/ngram-default/warm/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 3300,
+   "accepted_tokens": 600,
+   "verify_steps": 300,
+   "flushes": 0,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/ngram-2/cold/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 854,
+   "accepted_tokens": 102,
+   "verify_steps": 854,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 209,
+     "1": 32,
+     "4": 33,
+     "5": 1,
+     "11": 7,
+     "12": 11,
+     "15": 7
+    },
+    {
+     "0": 118,
+     "1": 5,
+     "4": 13,
+     "5": 10,
+     "11": 101,
+     "12": 12,
+     "15": 41
+    },
+    {
+     "0": 56,
+     "1": 39,
+     "2": 6,
+     "4": 16,
+     "5": 22,
+     "11": 81,
+     "12": 45,
+     "15": 35
+    },
+    {
+     "0": 63,
+     "1": 30,
+     "2": 5,
+     "4": 8,
+     "5": 41,
+     "11": 37,
+     "12": 87,
+     "15": 29
+    }
+   ]
+  },
+  "close/ngram-2/cold/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 876,
+   "accepted_tokens": 65,
+   "verify_steps": 876,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 254,
+     "1": 5,
+     "4": 35,
+     "11": 1,
+     "12": 4,
+     "15": 1
+    },
+    {
+     "0": 97,
+     "4": 2,
+     "5": 2,
+     "11": 156,
+     "12": 2,
+     "15": 41
+    },
+    {
+     "0": 37,
+     "1": 60,
+     "2": 2,
+     "4": 1,
+     "5": 24,
+     "11": 79,
+     "12": 72,
+     "15": 25
+    },
+    {
+     "0": 44,
+     "1": 36,
+     "4": 3,
+     "5": 69,
+     "11": 25,
+     "12": 105,
+     "15": 18
+    }
+   ]
+  },
+  "close/ngram-2/cold/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 853,
+   "accepted_tokens": 94,
+   "verify_steps": 853,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 214,
+     "1": 22,
+     "4": 49,
+     "11": 2,
+     "12": 10,
+     "15": 3
+    },
+    {
+     "0": 89,
+     "4": 11,
+     "5": 7,
+     "11": 129,
+     "12": 8,
+     "15": 56
+    },
+    {
+     "0": 58,
+     "1": 42,
+     "2": 9,
+     "4": 7,
+     "5": 26,
+     "11": 59,
+     "12": 57,
+     "15": 42
+    },
+    {
+     "0": 70,
+     "1": 30,
+     "2": 5,
+     "4": 7,
+     "5": 63,
+     "11": 27,
+     "12": 73,
+     "15": 25
+    }
+   ]
+  },
+  "close/ngram-2/cold/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 854,
+   "accepted_tokens": 88,
+   "verify_steps": 854,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 219,
+     "1": 26,
+     "4": 55
+    },
+    {
+     "0": 95,
+     "1": 1,
+     "4": 13,
+     "11": 138,
+     "12": 3,
+     "15": 50
+    },
+    {
+     "0": 55,
+     "1": 50,
+     "2": 4,
+     "4": 6,
+     "5": 22,
+     "11": 72,
+     "12": 55,
+     "15": 36
+    },
+    {
+     "0": 60,
+     "1": 39,
+     "4": 5,
+     "5": 59,
+     "11": 24,
+     "12": 95,
+     "15": 18
+    }
+   ]
+  },
+  "close/ngram-2/cold/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 900,
+   "accepted_tokens": 0,
+   "verify_steps": 900,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/ngram-2/cold/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 848,
+   "accepted_tokens": 118,
+   "verify_steps": 848,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 216,
+     "1": 25,
+     "4": 35,
+     "5": 2,
+     "11": 4,
+     "12": 9,
+     "15": 9
+    },
+    {
+     "0": 111,
+     "1": 4,
+     "4": 14,
+     "5": 11,
+     "11": 110,
+     "12": 8,
+     "15": 42
+    },
+    {
+     "0": 72,
+     "1": 37,
+     "2": 1,
+     "4": 12,
+     "5": 21,
+     "10": 1,
+     "11": 67,
+     "12": 55,
+     "15": 34
+    },
+    {
+     "0": 75,
+     "1": 22,
+     "2": 4,
+     "4": 4,
+     "5": 53,
+     "11": 37,
+     "12": 82,
+     "15": 23
+    }
+   ]
+  },
+  "close/ngram-2/cold/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 873,
+   "accepted_tokens": 61,
+   "verify_steps": 873,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 252,
+     "1": 17,
+     "4": 25,
+     "12": 2,
+     "15": 4
+    },
+    {
+     "0": 87,
+     "1": 2,
+     "4": 5,
+     "5": 3,
+     "11": 168,
+     "12": 6,
+     "15": 29
+    },
+    {
+     "0": 35,
+     "1": 62,
+     "2": 2,
+     "4": 5,
+     "5": 32,
+     "11": 72,
+     "12": 72,
+     "15": 20
+    },
+    {
+     "0": 41,
+     "1": 26,
+     "2": 2,
+     "4": 3,
+     "5": 75,
+     "11": 21,
+     "12": 123,
+     "15": 9
+    }
+   ]
+  },
+  "close/ngram-2/cold/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 853,
+   "accepted_tokens": 87,
+   "verify_steps": 853,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 214,
+     "1": 26,
+     "4": 40,
+     "11": 2,
+     "12": 11,
+     "15": 7
+    },
+    {
+     "0": 99,
+     "4": 17,
+     "5": 11,
+     "11": 118,
+     "12": 5,
+     "15": 50
+    },
+    {
+     "0": 52,
+     "1": 40,
+     "4": 10,
+     "5": 27,
+     "11": 74,
+     "12": 58,
+     "15": 39
+    },
+    {
+     "0": 65,
+     "1": 38,
+     "2": 3,
+     "4": 8,
+     "5": 59,
+     "11": 29,
+     "12": 82,
+     "15": 16
+    }
+   ]
+  },
+  "close/ngram-2/cold/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 861,
+   "accepted_tokens": 100,
+   "verify_steps": 861,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 232,
+     "1": 30,
+     "4": 38
+    },
+    {
+     "0": 114,
+     "1": 3,
+     "4": 7,
+     "11": 137,
+     "12": 3,
+     "15": 36
+    },
+    {
+     "0": 51,
+     "1": 41,
+     "2": 1,
+     "4": 7,
+     "5": 34,
+     "11": 83,
+     "12": 53,
+     "15": 30
+    },
+    {
+     "0": 50,
+     "1": 31,
+     "2": 1,
+     "4": 5,
+     "5": 65,
+     "10": 1,
+     "11": 32,
+     "12": 103,
+     "15": 12
+    }
+   ]
+  },
+  "close/ngram-2/cold/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 900,
+   "accepted_tokens": 0,
+   "verify_steps": 900,
+   "flushes": 3,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "wide/draft-chain/warm/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 2589,
+   "accepted_tokens": 82,
+   "verify_steps": 863,
+   "token_counts": [
+    {
+     "0": 219,
+     "1": 23,
+     "4": 39,
+     "5": 1,
+     "11": 4,
+     "12": 8,
+     "15": 6
+    },
+    {
+     "0": 103,
+     "1": 3,
+     "4": 14,
+     "5": 8,
+     "11": 123,
+     "12": 11,
+     "15": 38
+    },
+    {
+     "0": 43,
+     "1": 35,
+     "2": 8,
+     "4": 9,
+     "5": 33,
+     "10": 1,
+     "11": 68,
+     "12": 60,
+     "15": 43
+    },
+    {
+     "0": 53,
+     "1": 27,
+     "2": 9,
+     "4": 10,
+     "5": 55,
+     "10": 2,
+     "11": 26,
+     "12": 99,
+     "15": 19
+    }
+   ]
+  },
+  "wide/draft-chain/warm/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 2658,
+   "accepted_tokens": 94,
+   "verify_steps": 886,
+   "token_counts": [
+    {
+     "0": 270,
+     "1": 11,
+     "4": 18,
+     "12": 1
+    },
+    {
+     "0": 107,
+     "1": 1,
+     "4": 6,
+     "5": 2,
+     "11": 163,
+     "12": 1,
+     "15": 20
+    },
+    {
+     "0": 25,
+     "1": 56,
+     "2": 1,
+     "4": 7,
+     "5": 27,
+     "11": 86,
+     "12": 82,
+     "15": 16
+    },
+    {
+     "0": 32,
+     "1": 41,
+     "4": 6,
+     "5": 94,
+     "11": 16,
+     "12": 103,
+     "15": 8
+    }
+   ]
+  },
+  "wide/draft-chain/warm/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 2634,
+   "accepted_tokens": 72,
+   "verify_steps": 878,
+   "token_counts": [
+    {
+     "0": 218,
+     "1": 23,
+     "4": 44,
+     "11": 3,
+     "12": 8,
+     "15": 4
+    },
+    {
+     "0": 100,
+     "1": 3,
+     "4": 11,
+     "5": 7,
+     "11": 122,
+     "12": 7,
+     "15": 50
+    },
+    {
+     "0": 60,
+     "1": 40,
+     "2": 6,
+     "4": 4,
+     "5": 31,
+     "11": 60,
+     "12": 60,
+     "15": 39
+    },
+    {
+     "0": 68,
+     "1": 26,
+     "2": 6,
+     "4": 8,
+     "5": 61,
+     "11": 29,
+     "12": 85,
+     "15": 17
+    }
+   ]
+  },
+  "wide/draft-chain/warm/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 2604,
+   "accepted_tokens": 84,
+   "verify_steps": 868,
+   "token_counts": [
+    {
+     "0": 225,
+     "1": 28,
+     "4": 47
+    },
+    {
+     "0": 98,
+     "1": 5,
+     "4": 19,
+     "11": 134,
+     "12": 3,
+     "15": 41
+    },
+    {
+     "0": 38,
+     "1": 50,
+     "2": 4,
+     "4": 13,
+     "5": 28,
+     "11": 82,
+     "12": 51,
+     "15": 34
+    },
+    {
+     "0": 44,
+     "1": 49,
+     "2": 1,
+     "4": 10,
+     "5": 59,
+     "11": 19,
+     "12": 103,
+     "15": 15
+    }
+   ]
+  },
+  "wide/draft-chain/warm/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 2700,
+   "accepted_tokens": 300,
+   "verify_steps": 900,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "wide/draft-chain/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 2598,
+   "accepted_tokens": 82,
+   "verify_steps": 866,
+   "token_counts": [
+    {
+     "0": 209,
+     "1": 23,
+     "4": 47,
+     "11": 1,
+     "12": 11,
+     "15": 9
+    },
+    {
+     "0": 96,
+     "1": 7,
+     "4": 15,
+     "5": 9,
+     "11": 118,
+     "12": 7,
+     "15": 48
+    },
+    {
+     "0": 56,
+     "1": 42,
+     "2": 5,
+     "4": 13,
+     "5": 26,
+     "10": 2,
+     "11": 65,
+     "12": 57,
+     "15": 34
+    },
+    {
+     "0": 74,
+     "1": 31,
+     "2": 5,
+     "4": 9,
+     "5": 47,
+     "10": 1,
+     "11": 31,
+     "12": 85,
+     "15": 17
+    }
+   ]
+  },
+  "wide/draft-chain/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 2649,
+   "accepted_tokens": 73,
+   "verify_steps": 883,
+   "token_counts": [
+    {
+     "0": 248,
+     "1": 14,
+     "4": 30,
+     "5": 1,
+     "12": 4,
+     "15": 3
+    },
+    {
+     "0": 117,
+     "4": 6,
+     "5": 1,
+     "11": 140,
+     "12": 4,
+     "15": 32
+    },
+    {
+     "0": 44,
+     "1": 48,
+     "2": 4,
+     "4": 7,
+     "5": 17,
+     "11": 91,
+     "12": 66,
+     "15": 23
+    },
+    {
+     "0": 38,
+     "1": 39,
+     "2": 1,
+     "4": 4,
+     "5": 72,
+     "11": 25,
+     "12": 103,
+     "15": 18
+    }
+   ]
+  },
+  "wide/draft-chain/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 2625,
+   "accepted_tokens": 72,
+   "verify_steps": 875,
+   "token_counts": [
+    {
+     "0": 226,
+     "1": 11,
+     "4": 44,
+     "11": 9,
+     "12": 8,
+     "15": 2
+    },
+    {
+     "0": 94,
+     "1": 1,
+     "4": 9,
+     "5": 12,
+     "11": 120,
+     "12": 15,
+     "15": 49
+    },
+    {
+     "0": 49,
+     "1": 36,
+     "2": 5,
+     "4": 6,
+     "5": 33,
+     "11": 72,
+     "12": 64,
+     "15": 35
+    },
+    {
+     "0": 65,
+     "1": 26,
+     "2": 3,
+     "4": 5,
+     "5": 66,
+     "11": 22,
+     "12": 97,
+     "15": 16
+    }
+   ]
+  },
+  "wide/draft-chain/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 2637,
+   "accepted_tokens": 68,
+   "verify_steps": 879,
+   "token_counts": [
+    {
+     "0": 231,
+     "1": 17,
+     "4": 52
+    },
+    {
+     "0": 105,
+     "4": 13,
+     "11": 134,
+     "15": 48
+    },
+    {
+     "0": 40,
+     "1": 36,
+     "2": 2,
+     "4": 8,
+     "5": 26,
+     "11": 82,
+     "12": 61,
+     "15": 45
+    },
+    {
+     "0": 63,
+     "1": 40,
+     "4": 5,
+     "5": 61,
+     "11": 23,
+     "12": 91,
+     "15": 17
+    }
+   ]
+  },
+  "wide/draft-chain/warm/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 2700,
+   "accepted_tokens": 300,
+   "verify_steps": 900,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/draft-chain/warm/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 2214,
+   "accepted_tokens": 256,
+   "verify_steps": 738,
+   "token_counts": [
+    {
+     "0": 220,
+     "1": 24,
+     "4": 34,
+     "5": 3,
+     "10": 1,
+     "11": 3,
+     "12": 8,
+     "15": 7
+    },
+    {
+     "0": 103,
+     "1": 4,
+     "2": 1,
+     "4": 15,
+     "5": 9,
+     "11": 115,
+     "12": 11,
+     "15": 42
+    },
+    {
+     "0": 59,
+     "1": 43,
+     "2": 2,
+     "4": 12,
+     "5": 28,
+     "11": 62,
+     "12": 54,
+     "15": 40
+    },
+    {
+     "0": 55,
+     "1": 21,
+     "2": 5,
+     "4": 12,
+     "5": 61,
+     "11": 35,
+     "12": 91,
+     "15": 20
+    }
+   ]
+  },
+  "close/draft-chain/warm/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 2319,
+   "accepted_tokens": 200,
+   "verify_steps": 773,
+   "token_counts": [
+    {
+     "0": 259,
+     "1": 13,
+     "4": 24,
+     "12": 2,
+     "15": 2
+    },
+    {
+     "0": 98,
+     "1": 3,
+     "4": 7,
+     "11": 167,
+     "12": 2,
+     "15": 23
+    },
+    {
+     "0": 29,
+     "1": 64,
+     "2": 1,
+     "4": 3,
+     "5": 22,
+     "11": 81,
+     "12": 79,
+     "15": 21
+    },
+    {
+     "0": 41,
+     "1": 38,
+     "2": 2,
+     "4": 3,
+     "5": 84,
+     "11": 20,
+     "12": 100,
+     "15": 12
+    }
+   ]
+  },
+  "close/draft-chain/warm/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 2178,
+   "accepted_tokens": 304,
+   "verify_steps": 726,
+   "token_counts": [
+    {
+     "0": 211,
+     "1": 21,
+     "4": 43,
+     "11": 2,
+     "12": 15,
+     "15": 8
+    },
+    {
+     "0": 113,
+     "1": 3,
+     "4": 9,
+     "5": 9,
+     "11": 113,
+     "12": 7,
+     "15": 46
+    },
+    {
+     "0": 61,
+     "1": 38,
+     "2": 1,
+     "4": 8,
+     "5": 21,
+     "11": 79,
+     "12": 62,
+     "15": 30
+    },
+    {
+     "0": 71,
+     "1": 42,
+     "2": 2,
+     "4": 3,
+     "5": 46,
+     "11": 32,
+     "12": 87,
+     "15": 17
+    }
+   ]
+  },
+  "close/draft-chain/warm/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 2295,
+   "accepted_tokens": 257,
+   "verify_steps": 765,
+   "token_counts": [
+    {
+     "0": 222,
+     "1": 24,
+     "4": 54
+    },
+    {
+     "0": 100,
+     "1": 2,
+     "4": 22,
+     "11": 134,
+     "15": 42
+    },
+    {
+     "0": 35,
+     "1": 47,
+     "2": 4,
+     "4": 8,
+     "5": 22,
+     "11": 79,
+     "12": 54,
+     "15": 51
+    },
+    {
+     "0": 58,
+     "1": 40,
+     "2": 2,
+     "4": 5,
+     "5": 54,
+     "11": 21,
+     "12": 100,
+     "15": 20
+    }
+   ]
+  },
+  "close/draft-chain/warm/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 2700,
+   "accepted_tokens": 0,
+   "verify_steps": 900,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/draft-chain/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 2199,
+   "accepted_tokens": 269,
+   "verify_steps": 733,
+   "token_counts": [
+    {
+     "0": 212,
+     "1": 26,
+     "4": 47,
+     "11": 2,
+     "12": 9,
+     "15": 4
+    },
+    {
+     "0": 98,
+     "4": 18,
+     "5": 10,
+     "11": 117,
+     "12": 7,
+     "15": 50
+    },
+    {
+     "0": 69,
+     "1": 36,
+     "2": 5,
+     "4": 9,
+     "5": 31,
+     "11": 57,
+     "12": 58,
+     "15": 35
+    },
+    {
+     "0": 64,
+     "1": 19,
+     "2": 3,
+     "4": 11,
+     "5": 60,
+     "10": 1,
+     "11": 33,
+     "12": 92,
+     "15": 17
+    }
+   ]
+  },
+  "close/draft-chain/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 2295,
+   "accepted_tokens": 201,
+   "verify_steps": 765,
+   "token_counts": [
+    {
+     "0": 252,
+     "1": 16,
+     "4": 27,
+     "11": 1,
+     "12": 2,
+     "15": 2
+    },
+    {
+     "0": 99,
+     "1": 1,
+     "4": 6,
+     "5": 3,
+     "11": 160,
+     "12": 1,
+     "15": 30
+    },
+    {
+     "0": 36,
+     "1": 63,
+     "2": 1,
+     "4": 6,
+     "5": 20,
+     "11": 85,
+     "12": 72,
+     "15": 17
+    },
+    {
+     "0": 37,
+     "1": 41,
+     "4": 4,
+     "5": 80,
+     "11": 22,
+     "12": 104,
+     "15": 12
+    }
+   ]
+  },
+  "close/draft-chain/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 2211,
+   "accepted_tokens": 268,
+   "verify_steps": 737,
+   "token_counts": [
+    {
+     "0": 212,
+     "1": 19,
+     "4": 49,
+     "11": 2,
+     "12": 11,
+     "15": 7
+    },
+    {
+     "0": 104,
+     "1": 4,
+     "4": 16,
+     "5": 11,
+     "11": 109,
+     "12": 7,
+     "15": 49
+    },
+    {
+     "0": 59,
+     "1": 26,
+     "2": 5,
+     "4": 10,
+     "5": 29,
+     "11": 70,
+     "12": 66,
+     "15": 35
+    },
+    {
+     "0": 59,
+     "1": 28,
+     "2": 5,
+     "4": 12,
+     "5": 60,
+     "11": 31,
+     "12": 88,
+     "15": 17
+    }
+   ]
+  },
+  "close/draft-chain/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 2217,
+   "accepted_tokens": 262,
+   "verify_steps": 739,
+   "token_counts": [
+    {
+     "0": 238,
+     "1": 18,
+     "4": 44
+    },
+    {
+     "0": 118,
+     "1": 2,
+     "4": 9,
+     "11": 129,
+     "12": 4,
+     "15": 38
+    },
+    {
+     "0": 43,
+     "1": 53,
+     "2": 7,
+     "4": 2,
+     "5": 15,
+     "11": 92,
+     "12": 51,
+     "15": 37
+    },
+    {
+     "0": 53,
+     "1": 46,
+     "2": 2,
+     "4": 1,
+     "5": 62,
+     "11": 25,
+     "12": 90,
+     "15": 21
+    }
+   ]
+  },
+  "close/draft-chain/warm/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 2700,
+   "accepted_tokens": 0,
+   "verify_steps": 900,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "wide/draft-tree/warm/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 4774,
+   "accepted_tokens": 292,
+   "verify_steps": 682,
+   "token_counts": [
+    {
+     "0": 207,
+     "1": 24,
+     "4": 43,
+     "5": 3,
+     "11": 10,
+     "12": 9,
+     "15": 4
+    },
+    {
+     "0": 102,
+     "1": 3,
+     "4": 12,
+     "5": 12,
+     "11": 111,
+     "12": 12,
+     "15": 48
+    },
+    {
+     "0": 63,
+     "1": 25,
+     "2": 4,
+     "4": 13,
+     "5": 23,
+     "10": 1,
+     "11": 74,
+     "12": 69,
+     "15": 28
+    },
+    {
+     "0": 63,
+     "1": 35,
+     "4": 8,
+     "5": 64,
+     "11": 36,
+     "12": 78,
+     "15": 16
+    }
+   ]
+  },
+  "wide/draft-tree/warm/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 4459,
+   "accepted_tokens": 339,
+   "verify_steps": 637,
+   "token_counts": [
+    {
+     "0": 258,
+     "1": 13,
+     "4": 21,
+     "11": 1,
+     "12": 6,
+     "15": 1
+    },
+    {
+     "0": 109,
+     "1": 1,
+     "4": 10,
+     "5": 2,
+     "11": 152,
+     "15": 26
+    },
+    {
+     "0": 32,
+     "1": 59,
+     "4": 6,
+     "5": 19,
+     "11": 89,
+     "12": 74,
+     "15": 21
+    },
+    {
+     "0": 39,
+     "1": 42,
+     "4": 5,
+     "5": 89,
+     "11": 16,
+     "12": 100,
+     "15": 9
+    }
+   ]
+  },
+  "wide/draft-tree/warm/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 4704,
+   "accepted_tokens": 278,
+   "verify_steps": 672,
+   "token_counts": [
+    {
+     "0": 215,
+     "1": 21,
+     "4": 41,
+     "11": 1,
+     "12": 16,
+     "15": 6
+    },
+    {
+     "0": 110,
+     "1": 2,
+     "4": 14,
+     "5": 9,
+     "11": 112,
+     "12": 9,
+     "15": 44
+    },
+    {
+     "0": 60,
+     "1": 44,
+     "2": 2,
+     "4": 15,
+     "5": 36,
+     "11": 73,
+     "12": 44,
+     "15": 26
+    },
+    {
+     "0": 52,
+     "1": 28,
+     "2": 2,
+     "4": 12,
+     "5": 46,
+     "11": 36,
+     "12": 106,
+     "15": 18
+    }
+   ]
+  },
+  "wide/draft-tree/warm/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 4690,
+   "accepted_tokens": 285,
+   "verify_steps": 670,
+   "token_counts": [
+    {
+     "0": 223,
+     "1": 28,
+     "4": 49
+    },
+    {
+     "0": 105,
+     "1": 2,
+     "4": 12,
+     "11": 130,
+     "12": 3,
+     "15": 48
+    },
+    {
+     "0": 42,
+     "1": 52,
+     "2": 5,
+     "4": 9,
+     "5": 22,
+     "11": 77,
+     "12": 53,
+     "15": 40
+    },
+    {
+     "0": 53,
+     "1": 36,
+     "4": 6,
+     "5": 62,
+     "11": 32,
+     "12": 94,
+     "15": 17
+    }
+   ]
+  },
+  "wide/draft-tree/warm/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 4200,
+   "accepted_tokens": 600,
+   "verify_steps": 600,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "wide/draft-tree/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 4886,
+   "accepted_tokens": 261,
+   "verify_steps": 698,
+   "token_counts": [
+    {
+     "0": 205,
+     "1": 19,
+     "4": 49,
+     "5": 1,
+     "11": 3,
+     "12": 17,
+     "15": 6
+    },
+    {
+     "0": 101,
+     "1": 3,
+     "4": 9,
+     "5": 19,
+     "11": 109,
+     "12": 8,
+     "15": 51
+    },
+    {
+     "0": 59,
+     "1": 36,
+     "2": 9,
+     "4": 8,
+     "5": 32,
+     "11": 62,
+     "12": 62,
+     "15": 32
+    },
+    {
+     "0": 64,
+     "1": 27,
+     "2": 2,
+     "4": 4,
+     "5": 62,
+     "10": 1,
+     "11": 34,
+     "12": 91,
+     "15": 15
+    }
+   ]
+  },
+  "wide/draft-tree/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 4522,
+   "accepted_tokens": 314,
+   "verify_steps": 646,
+   "token_counts": [
+    {
+     "0": 256,
+     "1": 11,
+     "4": 26,
+     "11": 1,
+     "12": 4,
+     "15": 2
+    },
+    {
+     "0": 100,
+     "4": 6,
+     "5": 4,
+     "11": 156,
+     "12": 3,
+     "15": 31
+    },
+    {
+     "0": 33,
+     "1": 56,
+     "4": 5,
+     "5": 23,
+     "11": 83,
+     "12": 69,
+     "15": 31
+    },
+    {
+     "0": 60,
+     "1": 34,
+     "2": 2,
+     "4": 5,
+     "5": 66,
+     "11": 14,
+     "12": 106,
+     "15": 13
+    }
+   ]
+  },
+  "wide/draft-tree/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 4683,
+   "accepted_tokens": 292,
+   "verify_steps": 669,
+   "token_counts": [
+    {
+     "0": 221,
+     "1": 25,
+     "4": 41,
+     "11": 1,
+     "12": 6,
+     "15": 6
+    },
+    {
+     "0": 102,
+     "1": 2,
+     "4": 18,
+     "5": 6,
+     "11": 131,
+     "12": 3,
+     "15": 38
+    },
+    {
+     "0": 43,
+     "1": 50,
+     "2": 4,
+     "4": 13,
+     "5": 25,
+     "11": 67,
+     "12": 59,
+     "15": 39
+    },
+    {
+     "0": 58,
+     "1": 32,
+     "2": 5,
+     "4": 11,
+     "5": 60,
+     "11": 22,
+     "12": 92,
+     "15": 20
+    }
+   ]
+  },
+  "wide/draft-tree/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 4480,
+   "accepted_tokens": 312,
+   "verify_steps": 640,
+   "token_counts": [
+    {
+     "0": 237,
+     "1": 30,
+     "4": 33
+    },
+    {
+     "0": 124,
+     "1": 2,
+     "4": 20,
+     "11": 130,
+     "12": 2,
+     "15": 22
+    },
+    {
+     "0": 36,
+     "1": 46,
+     "4": 7,
+     "5": 22,
+     "11": 103,
+     "12": 53,
+     "15": 33
+    },
+    {
+     "0": 44,
+     "1": 40,
+     "2": 6,
+     "4": 7,
+     "5": 68,
+     "11": 21,
+     "12": 99,
+     "15": 15
+    }
+   ]
+  },
+  "wide/draft-tree/warm/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 4200,
+   "accepted_tokens": 600,
+   "verify_steps": 600,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/draft-tree/warm/seeded/T1": {
+   "requests": 300,
+   "draft_tokens": 3514,
+   "accepted_tokens": 542,
+   "verify_steps": 502,
+   "token_counts": [
+    {
+     "0": 217,
+     "1": 22,
+     "4": 42,
+     "5": 1,
+     "11": 2,
+     "12": 8,
+     "15": 8
+    },
+    {
+     "0": 106,
+     "1": 3,
+     "4": 12,
+     "5": 6,
+     "11": 114,
+     "12": 8,
+     "15": 51
+    },
+    {
+     "0": 73,
+     "1": 36,
+     "2": 2,
+     "4": 13,
+     "5": 28,
+     "11": 63,
+     "12": 49,
+     "15": 36
+    },
+    {
+     "0": 65,
+     "1": 20,
+     "2": 4,
+     "4": 12,
+     "5": 52,
+     "11": 50,
+     "12": 77,
+     "15": 20
+    }
+   ]
+  },
+  "close/draft-tree/warm/seeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 3472,
+   "accepted_tokens": 506,
+   "verify_steps": 496,
+   "token_counts": [
+    {
+     "0": 259,
+     "1": 14,
+     "4": 24,
+     "11": 1,
+     "12": 1,
+     "15": 1
+    },
+    {
+     "0": 107,
+     "1": 1,
+     "4": 8,
+     "5": 1,
+     "11": 147,
+     "12": 2,
+     "15": 34
+    },
+    {
+     "0": 27,
+     "1": 49,
+     "4": 7,
+     "5": 14,
+     "11": 92,
+     "12": 83,
+     "15": 28
+    },
+    {
+     "0": 42,
+     "1": 38,
+     "2": 1,
+     "4": 7,
+     "5": 88,
+     "11": 14,
+     "12": 91,
+     "15": 19
+    }
+   ]
+  },
+  "close/draft-tree/warm/seeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 3682,
+   "accepted_tokens": 518,
+   "verify_steps": 526,
+   "token_counts": [
+    {
+     "0": 218,
+     "1": 24,
+     "4": 43,
+     "11": 3,
+     "12": 9,
+     "15": 3
+    },
+    {
+     "0": 106,
+     "1": 4,
+     "4": 15,
+     "5": 10,
+     "11": 112,
+     "12": 10,
+     "15": 43
+    },
+    {
+     "0": 44,
+     "1": 37,
+     "2": 5,
+     "4": 12,
+     "5": 33,
+     "11": 75,
+     "12": 61,
+     "15": 33
+    },
+    {
+     "0": 52,
+     "1": 30,
+     "2": 7,
+     "4": 6,
+     "5": 56,
+     "11": 32,
+     "12": 102,
+     "15": 15
+    }
+   ]
+  },
+  "close/draft-tree/warm/seeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 3479,
+   "accepted_tokens": 563,
+   "verify_steps": 497,
+   "token_counts": [
+    {
+     "0": 226,
+     "1": 26,
+     "4": 48
+    },
+    {
+     "0": 107,
+     "1": 3,
+     "4": 13,
+     "11": 131,
+     "12": 3,
+     "15": 43
+    },
+    {
+     "0": 36,
+     "1": 45,
+     "2": 4,
+     "4": 7,
+     "5": 33,
+     "11": 87,
+     "12": 48,
+     "15": 40
+    },
+    {
+     "0": 55,
+     "1": 44,
+     "4": 9,
+     "5": 50,
+     "11": 23,
+     "12": 104,
+     "15": 15
+    }
+   ]
+  },
+  "close/draft-tree/warm/seeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 4200,
+   "accepted_tokens": 300,
+   "verify_steps": 600,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "close/draft-tree/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 3521,
+   "accepted_tokens": 545,
+   "verify_steps": 503,
+   "token_counts": [
+    {
+     "0": 218,
+     "1": 16,
+     "4": 45,
+     "5": 2,
+     "10": 1,
+     "11": 4,
+     "12": 8,
+     "15": 6
+    },
+    {
+     "0": 109,
+     "1": 2,
+     "4": 11,
+     "5": 2,
+     "10": 1,
+     "11": 112,
+     "12": 10,
+     "15": 53
+    },
+    {
+     "0": 58,
+     "1": 31,
+     "2": 5,
+     "4": 11,
+     "5": 31,
+     "10": 1,
+     "11": 82,
+     "12": 43,
+     "15": 38
+    },
+    {
+     "0": 64,
+     "1": 41,
+     "2": 10,
+     "4": 8,
+     "5": 53,
+     "10": 1,
+     "11": 24,
+     "12": 79,
+     "15": 20
+    }
+   ]
+  },
+  "close/draft-tree/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 3549,
+   "accepted_tokens": 515,
+   "verify_steps": 507,
+   "token_counts": [
+    {
+     "0": 255,
+     "1": 10,
+     "4": 25,
+     "12": 8,
+     "15": 2
+    },
+    {
+     "0": 100,
+     "4": 7,
+     "5": 5,
+     "11": 157,
+     "12": 5,
+     "15": 26
+    },
+    {
+     "0": 29,
+     "1": 46,
+     "2": 2,
+     "4": 6,
+     "5": 31,
+     "11": 84,
+     "12": 81,
+     "15": 21
+    },
+    {
+     "0": 42,
+     "1": 35,
+     "2": 1,
+     "4": 7,
+     "5": 87,
+     "11": 18,
+     "12": 101,
+     "15": 9
+    }
+   ]
+  },
+  "close/draft-tree/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 3605,
+   "accepted_tokens": 524,
+   "verify_steps": 515,
+   "token_counts": [
+    {
+     "0": 208,
+     "1": 34,
+     "4": 40,
+     "11": 2,
+     "12": 7,
+     "15": 9
+    },
+    {
+     "0": 101,
+     "1": 3,
+     "4": 17,
+     "5": 8,
+     "11": 117,
+     "12": 10,
+     "15": 44
+    },
+    {
+     "0": 54,
+     "1": 38,
+     "2": 4,
+     "4": 10,
+     "5": 27,
+     "10": 1,
+     "11": 69,
+     "12": 56,
+     "15": 41
+    },
+    {
+     "0": 68,
+     "1": 25,
+     "2": 6,
+     "4": 5,
+     "5": 65,
+     "10": 1,
+     "11": 30,
+     "12": 85,
+     "15": 15
+    }
+   ]
+  },
+  "close/draft-tree/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 3591,
+   "accepted_tokens": 556,
+   "verify_steps": 513,
+   "token_counts": [
+    {
+     "0": 214,
+     "1": 37,
+     "4": 49
+    },
+    {
+     "0": 91,
+     "1": 5,
+     "4": 26,
+     "11": 135,
+     "12": 5,
+     "15": 38
+    },
+    {
+     "0": 42,
+     "1": 57,
+     "2": 2,
+     "4": 16,
+     "5": 26,
+     "11": 69,
+     "12": 52,
+     "15": 36
+    },
+    {
+     "0": 60,
+     "1": 32,
+     "2": 1,
+     "4": 15,
+     "5": 48,
+     "10": 1,
+     "11": 23,
+     "12": 103,
+     "15": 17
+    }
+   ]
+  },
+  "close/draft-tree/warm/unseeded/topp0.01": {
+   "requests": 300,
+   "draft_tokens": 4200,
+   "accepted_tokens": 300,
+   "verify_steps": 600,
+   "token_counts": [
+    {
+     "0": 300
+    },
+    {
+     "11": 300
+    },
+    {
+     "12": 300
+    },
+    {
+     "5": 300
+    }
+   ]
+  },
+  "wide/draft-lossy/warm/unseeded/T1": {
+   "requests": 300,
+   "draft_tokens": 2454,
+   "accepted_tokens": 167,
+   "verify_steps": 818,
+   "token_counts": [
+    {
+     "0": 212,
+     "1": 30,
+     "4": 39,
+     "5": 2,
+     "11": 2,
+     "12": 8,
+     "15": 7
+    },
+    {
+     "0": 91,
+     "1": 3,
+     "4": 29,
+     "5": 9,
+     "11": 120,
+     "12": 11,
+     "15": 37
+    },
+    {
+     "0": 43,
+     "1": 45,
+     "2": 3,
+     "4": 37,
+     "5": 33,
+     "11": 67,
+     "12": 45,
+     "15": 27
+    },
+    {
+     "0": 35,
+     "1": 33,
+     "2": 5,
+     "4": 34,
+     "5": 61,
+     "11": 27,
+     "12": 82,
+     "15": 23
+    }
+   ]
+  },
+  "wide/draft-lossy/warm/unseeded/T0.7": {
+   "requests": 300,
+   "draft_tokens": 2613,
+   "accepted_tokens": 102,
+   "verify_steps": 871,
+   "token_counts": [
+    {
+     "0": 255,
+     "1": 10,
+     "4": 26,
+     "11": 2,
+     "12": 4,
+     "15": 3
+    },
+    {
+     "0": 93,
+     "1": 1,
+     "4": 10,
+     "5": 6,
+     "11": 161,
+     "12": 3,
+     "15": 26
+    },
+    {
+     "0": 36,
+     "1": 62,
+     "2": 2,
+     "4": 11,
+     "5": 27,
+     "11": 78,
+     "12": 67,
+     "15": 17
+    },
+    {
+     "0": 29,
+     "1": 26,
+     "2": 3,
+     "4": 9,
+     "5": 86,
+     "11": 22,
+     "12": 114,
+     "15": 11
+    }
+   ]
+  },
+  "wide/draft-lossy/warm/unseeded/topk6": {
+   "requests": 300,
+   "draft_tokens": 2496,
+   "accepted_tokens": 158,
+   "verify_steps": 832,
+   "token_counts": [
+    {
+     "0": 209,
+     "1": 21,
+     "4": 55,
+     "11": 1,
+     "12": 8,
+     "15": 6
+    },
+    {
+     "0": 93,
+     "1": 2,
+     "4": 35,
+     "5": 12,
+     "11": 113,
+     "12": 3,
+     "15": 42
+    },
+    {
+     "0": 42,
+     "1": 30,
+     "2": 4,
+     "4": 22,
+     "5": 31,
+     "11": 71,
+     "12": 62,
+     "15": 38
+    },
+    {
+     "0": 46,
+     "1": 32,
+     "2": 5,
+     "4": 25,
+     "5": 73,
+     "11": 26,
+     "12": 77,
+     "15": 16
+    }
+   ]
+  },
+  "wide/draft-lossy/warm/unseeded/topp0.86": {
+   "requests": 300,
+   "draft_tokens": 2547,
+   "accepted_tokens": 124,
+   "verify_steps": 849,
+   "token_counts": [
+    {
+     "0": 234,
+     "1": 30,
+     "4": 36
+    },
+    {
+     "0": 108,
+     "1": 3,
+     "4": 30,
+     "11": 133,
+     "12": 1,
+     "15": 25
+    },
+    {
+     "0": 37,
+     "1": 53,
+     "2": 2,
+     "4": 20,
+     "5": 23,
+     "11": 83,
+     "12": 47,
+     "15": 35
+    },
+    {
+     "0": 30,
+     "1": 32,
+     "2": 1,
+     "4": 22,
+     "5": 70,
+     "11": 27,
+     "12": 99,
+     "15": 19
+    }
+   ]
+  }
+ },
+ "suite": {
+  "schema": 3,
+  "suite": "conformance_sglang_1b",
+  "date": "2026-12-22",
+  "plan": {
+   "alpha_familywise": 0.01,
+   "correction": "holm",
+   "test": "one-sample Pearson chi-square, bins fixed from the exact pmf",
+   "n_per_case": 300,
+   "seed": 4000,
+   "new_tokens": 4,
+   "prompt_ids": [
+    0,
+    3,
+    7,
+    11,
+    3,
+    7,
+    11,
+    3
+   ],
+   "cases": [
+    "close/plain/warm/seeded/T1",
+    "close/plain/warm/seeded/T0.7",
+    "close/plain/warm/seeded/topk6",
+    "close/plain/warm/seeded/topp0.86",
+    "close/plain/warm/seeded/minp0.12",
+    "close/plain/warm/seeded/topp0.01",
+    "close/plain/warm/unseeded/T1",
+    "close/plain/warm/unseeded/T0.7",
+    "close/plain/warm/unseeded/topk6",
+    "close/plain/warm/unseeded/topp0.86",
+    "close/plain/warm/unseeded/minp0.12",
+    "close/plain/warm/unseeded/topp0.01",
+    "close/ngram-default/cold/seeded/T1",
+    "close/ngram-default/cold/seeded/T0.7",
+    "close/ngram-default/cold/seeded/topk6",
+    "close/ngram-default/cold/seeded/topp0.86",
+    "close/ngram-default/cold/seeded/topp0.01",
+    "close/ngram-default/cold/unseeded/T1",
+    "close/ngram-default/cold/unseeded/T0.7",
+    "close/ngram-default/cold/unseeded/topk6",
+    "close/ngram-default/cold/unseeded/topp0.86",
+    "close/ngram-default/cold/unseeded/topp0.01",
+    "close/ngram-default/warm/seeded/T1",
+    "close/ngram-default/warm/seeded/T0.7",
+    "close/ngram-default/warm/seeded/topk6",
+    "close/ngram-default/warm/seeded/topp0.86",
+    "close/ngram-default/warm/seeded/topp0.01",
+    "close/ngram-default/warm/unseeded/T1",
+    "close/ngram-default/warm/unseeded/T0.7",
+    "close/ngram-default/warm/unseeded/topk6",
+    "close/ngram-default/warm/unseeded/topp0.86",
+    "close/ngram-default/warm/unseeded/topp0.01",
+    "close/ngram-2/cold/seeded/T1",
+    "close/ngram-2/cold/seeded/T0.7",
+    "close/ngram-2/cold/seeded/topk6",
+    "close/ngram-2/cold/seeded/topp0.86",
+    "close/ngram-2/cold/seeded/topp0.01",
+    "close/ngram-2/cold/unseeded/T1",
+    "close/ngram-2/cold/unseeded/T0.7",
+    "close/ngram-2/cold/unseeded/topk6",
+    "close/ngram-2/cold/unseeded/topp0.86",
+    "close/ngram-2/cold/unseeded/topp0.01",
+    "wide/draft-chain/warm/seeded/T1",
+    "wide/draft-chain/warm/seeded/T0.7",
+    "wide/draft-chain/warm/seeded/topk6",
+    "wide/draft-chain/warm/seeded/topp0.86",
+    "wide/draft-chain/warm/seeded/topp0.01",
+    "wide/draft-chain/warm/unseeded/T1",
+    "wide/draft-chain/warm/unseeded/T0.7",
+    "wide/draft-chain/warm/unseeded/topk6",
+    "wide/draft-chain/warm/unseeded/topp0.86",
+    "wide/draft-chain/warm/unseeded/topp0.01",
+    "close/draft-chain/warm/seeded/T1",
+    "close/draft-chain/warm/seeded/T0.7",
+    "close/draft-chain/warm/seeded/topk6",
+    "close/draft-chain/warm/seeded/topp0.86",
+    "close/draft-chain/warm/seeded/topp0.01",
+    "close/draft-chain/warm/unseeded/T1",
+    "close/draft-chain/warm/unseeded/T0.7",
+    "close/draft-chain/warm/unseeded/topk6",
+    "close/draft-chain/warm/unseeded/topp0.86",
+    "close/draft-chain/warm/unseeded/topp0.01",
+    "wide/draft-tree/warm/seeded/T1",
+    "wide/draft-tree/warm/seeded/T0.7",
+    "wide/draft-tree/warm/seeded/topk6",
+    "wide/draft-tree/warm/seeded/topp0.86",
+    "wide/draft-tree/warm/seeded/topp0.01",
+    "wide/draft-tree/warm/unseeded/T1",
+    "wide/draft-tree/warm/unseeded/T0.7",
+    "wide/draft-tree/warm/unseeded/topk6",
+    "wide/draft-tree/warm/unseeded/topp0.86",
+    "wide/draft-tree/warm/unseeded/topp0.01",
+    "close/draft-tree/warm/seeded/T1",
+    "close/draft-tree/warm/seeded/T0.7",
+    "close/draft-tree/warm/seeded/topk6",
+    "close/draft-tree/warm/seeded/topp0.86",
+    "close/draft-tree/warm/seeded/topp0.01",
+    "close/draft-tree/warm/unseeded/T1",
+    "close/draft-tree/warm/unseeded/T0.7",
+    "close/draft-tree/warm/unseeded/topk6",
+    "close/draft-tree/warm/unseeded/topp0.86",
+    "close/draft-tree/warm/unseeded/topp0.01",
+    "wide/draft-lossy/warm/unseeded/T1",
+    "wide/draft-lossy/warm/unseeded/T0.7",
+    "wide/draft-lossy/warm/unseeded/topk6",
+    "wide/draft-lossy/warm/unseeded/topp0.86"
+   ]
+  },
+  "oracle": {
+   "oracle": {
+    "hidden_size": 256,
+    "intermediate_size": 512,
+    "seed": 3,
+    "pairs": {
+     "wide": {
+      "draft_noise": 0.5,
+      "sha256": {
+       "target": "6d83a88d21ffbc24e722cc58ebaa7a511f2ece383413fecd5688d871d78d371c",
+       "draft": "7926b4d7af3f27d76c5c000b976ba8bbba9adc25ccb6f64ff2f1737cdce7415f"
+      }
+     },
+     "close": {
+      "draft_noise": 0.1,
+      "sha256": {
+       "target": "6d83a88d21ffbc24e722cc58ebaa7a511f2ece383413fecd5688d871d78d371c",
+       "draft": "1e06f232a7c8f0ce8f718a770369560b2cd1048fd30376c1c8ad69f44da8613b"
+      }
+     }
+    },
+    "precision": "The weights are rounded to float16 before they are saved, and the reference uses the same rounded weights with float32 arithmetic, so only arithmetic rounding separates the two. On a CPU, float16 arithmetic moves the exact distribution by a TV of at most 0.0027 in every setting (chi-square shift at most 2.9 at n=50000) and gives no mass to impossible samples. The oracle seed and the top_k, top_p and min_p values were chosen on a CPU, before any scored run, so that no cutoff on a reachable prefix lies within rounding error of a token: with the vLLM runs' oracle, top_p 0.8 moved the distribution by 0.14."
+   },
+   "engine": {
+    "sglang": "1.0.1",
+    "image": "lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc",
+    "gpu": "A10G",
+    "kwargs": {
+     "dtype": "float16",
+     "skip_tokenizer_init": true,
+     "context_length": 64,
+     "mem_fraction_static": 0.3,
+     "max_running_requests": 128,
+     "cuda_graph_max_bs_decode": 128,
+     "log_level": "warning"
+    },
+    "env": {
+     "SGLANG_ENABLE_COLOCATED_BATCH_GEN": "1"
+    }
+   }
+  },
+  "versions": {
+   "python": "3.12.16",
+   "torch": "2.15.0+cu134",
+   "transformers": "5.19.0",
+   "flashspec": "0.5.0"
+  },
+  "cases": [
+   {
+    "name": "close/plain/warm/seeded/T1",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 3.179,
+    "ms_per_sample": 10.596,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 9.704960349513813,
+     "df": 10,
+     "p_value": 0.4667482572366707,
+     "tv_binned": 0.055243704884091284,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      30,
+      25,
+      23,
+      20,
+      11,
+      16,
+      13,
+      8,
+      7,
+      2,
+      145
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17250653512078623
+   },
+   {
+    "name": "close/plain/warm/seeded/T0.7",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.221,
+    "ms_per_sample": 0.737,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 6.83430440823664,
+     "df": 11,
+     "p_value": 0.8123386995462571,
+     "tv_binned": 0.05782385687917378,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      58,
+      42,
+      33,
+      28,
+      24,
+      6,
+      11,
+      9,
+      6,
+      8,
+      3,
+      72
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17487289383496138
+   },
+   {
+    "name": "close/plain/warm/seeded/topk6",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.913,
+    "ms_per_sample": 3.044,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 12.512284845462695,
+     "df": 10,
+     "p_value": 0.25223226664676507,
+     "tv_binned": 0.06863663332927561,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      35,
+      31,
+      20,
+      21,
+      9,
+      11,
+      17,
+      7,
+      8,
+      10,
+      131
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17250653512078623
+   },
+   {
+    "name": "close/plain/warm/seeded/topp0.86",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.241,
+    "ms_per_sample": 0.805,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 19.379791214018198,
+     "df": 11,
+     "p_value": 0.05460762641977267,
+     "tv_binned": 0.0866232723550268,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      38,
+      43,
+      24,
+      25,
+      16,
+      19,
+      14,
+      10,
+      13,
+      17,
+      13,
+      68
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17487289383496138
+   },
+   {
+    "name": "close/plain/warm/seeded/minp0.12",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": 0.12,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, min_p=0.12",
+    "options": {},
+    "n_planned": 300,
+    "bins": 14,
+    "pooled_prob": 0.14650192759469025,
+    "support": 34,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.223,
+    "ms_per_sample": 0.743,
+    "gof": {
+     "n": 300,
+     "bins": 14,
+     "statistic": 9.124168202075841,
+     "df": 13,
+     "p_value": 0.7635023127222561,
+     "tv_binned": 0.06836004114562626,
+     "tv_null_q99": 0.11454034983006323,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      46,
+      43,
+      34,
+      26,
+      25,
+      15,
+      18,
+      20,
+      13,
+      11,
+      8,
+      4,
+      5,
+      32
+     ],
+     "bin_probs": [
+      0.14875589308963968,
+      0.11466864504983712,
+      0.09972946071040209,
+      0.08962301644725985,
+      0.08304001333960259,
+      0.06844076649513331,
+      0.05688030135146057,
+      0.053427106351130044,
+      0.04610087968042491,
+      0.03589317103891788,
+      0.022578701256717088,
+      0.017458726306968018,
+      0.01690139128781662,
+      0.14650192759469025
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1792110005916173
+   },
+   {
+    "name": "close/plain/warm/seeded/topp0.01",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.221,
+    "ms_per_sample": 0.735,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/plain/warm/unseeded/T1",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.243,
+    "ms_per_sample": 0.81,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 14.724997904831051,
+     "df": 10,
+     "p_value": 0.14241422280907803,
+     "tv_binned": 0.07948768651873694,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      34,
+      36,
+      23,
+      15,
+      12,
+      9,
+      9,
+      7,
+      13,
+      8,
+      134
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17250653512078623
+   },
+   {
+    "name": "close/plain/warm/unseeded/T0.7",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.218,
+    "ms_per_sample": 0.728,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 6.082999277502097,
+     "df": 11,
+     "p_value": 0.8677692403764962,
+     "tv_binned": 0.04639310393853763,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      59,
+      40,
+      31,
+      36,
+      21,
+      13,
+      10,
+      12,
+      4,
+      8,
+      6,
+      60
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17487289383496138
+   },
+   {
+    "name": "close/plain/warm/unseeded/topk6",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.758,
+    "ms_per_sample": 2.527,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 7.799129101763594,
+     "df": 10,
+     "p_value": 0.648450339964231,
+     "tv_binned": 0.05904503949945587,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      25,
+      27,
+      21,
+      23,
+      21,
+      15,
+      11,
+      6,
+      9,
+      11,
+      131
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17250653512078623
+   },
+   {
+    "name": "close/plain/warm/unseeded/topp0.86",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.214,
+    "ms_per_sample": 0.714,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 6.050381477467826,
+     "df": 11,
+     "p_value": 0.8699815701050236,
+     "tv_binned": 0.05360262610821201,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      49,
+      34,
+      28,
+      22,
+      26,
+      22,
+      18,
+      13,
+      11,
+      11,
+      3,
+      63
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.17487289383496138
+   },
+   {
+    "name": "close/plain/warm/unseeded/minp0.12",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": 0.12,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, min_p=0.12",
+    "options": {},
+    "n_planned": 300,
+    "bins": 14,
+    "pooled_prob": 0.14650192759469025,
+    "support": 34,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.217,
+    "ms_per_sample": 0.724,
+    "gof": {
+     "n": 300,
+     "bins": 14,
+     "statistic": 12.836428461801283,
+     "df": 13,
+     "p_value": 0.4605244123249652,
+     "tv_binned": 0.07983331919083884,
+     "tv_null_q99": 0.11454034983006323,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      44,
+      38,
+      18,
+      30,
+      25,
+      18,
+      21,
+      10,
+      14,
+      13,
+      6,
+      7,
+      3,
+      53
+     ],
+     "bin_probs": [
+      0.14875589308963968,
+      0.11466864504983712,
+      0.09972946071040209,
+      0.08962301644725985,
+      0.08304001333960259,
+      0.06844076649513331,
+      0.05688030135146057,
+      0.053427106351130044,
+      0.04610087968042491,
+      0.03589317103891788,
+      0.022578701256717088,
+      0.017458726306968018,
+      0.01690139128781662,
+      0.14650192759469025
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1792110005916173
+   },
+   {
+    "name": "close/plain/warm/unseeded/topp0.01",
+    "control": true,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.213,
+    "ms_per_sample": 0.71,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/ngram-default/cold/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 5.504,
+    "ms_per_sample": 18.347,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 297.8604095612914,
+     "df": 10,
+     "p_value": 4.404494911576667e-58,
+     "tv_binned": 0.40002097560036326,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      65,
+      54,
+      0,
+      0,
+      32,
+      0,
+      18,
+      25,
+      0,
+      106
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/cold/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.32,
+    "ms_per_sample": 1.065,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 442.6095035444279,
+     "df": 11,
+     "p_value": 5.38331506747031e-88,
+     "tv_binned": 0.5505057688658769,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      0,
+      95,
+      94,
+      0,
+      23,
+      23,
+      0,
+      27,
+      0,
+      0,
+      38
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/cold/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.338,
+    "ms_per_sample": 1.127,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 326.122645774806,
+     "df": 10,
+     "p_value": 4.6055175834194274e-64,
+     "tv_binned": 0.43307215322555853,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      67,
+      48,
+      0,
+      0,
+      34,
+      0,
+      29,
+      28,
+      0,
+      94
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/cold/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.835,
+    "ms_per_sample": 2.783,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 347.9030224711518,
+     "df": 11,
+     "p_value": 6.732931951167882e-68,
+     "tv_binned": 0.5001005283696566,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      73,
+      77,
+      0,
+      0,
+      45,
+      0,
+      33,
+      30,
+      0,
+      0,
+      42
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/cold/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.348,
+    "ms_per_sample": 1.159,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/ngram-default/cold/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.332,
+    "ms_per_sample": 1.106,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 264.11735147790506,
+     "df": 10,
+     "p_value": 5.804382535845779e-51,
+     "tv_binned": 0.3600209756003633,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      68,
+      37,
+      0,
+      0,
+      35,
+      0,
+      21,
+      21,
+      0,
+      118
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/cold/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.778,
+    "ms_per_sample": 2.593,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 416.39241577513036,
+     "df": 11,
+     "p_value": 2.019528097932859e-82,
+     "tv_binned": 0.5238391021992103,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      0,
+      82,
+      89,
+      0,
+      36,
+      25,
+      0,
+      22,
+      0,
+      0,
+      46
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/cold/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.334,
+    "ms_per_sample": 1.114,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 330.00345622639713,
+     "df": 10,
+     "p_value": 6.934170015444247e-65,
+     "tv_binned": 0.3964054865588919,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      60,
+      48,
+      0,
+      0,
+      52,
+      0,
+      16,
+      19,
+      0,
+      105
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/cold/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.861,
+    "ms_per_sample": 2.868,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 365.78574196461136,
+     "df": 11,
+     "p_value": 1.1026118473273708e-71,
+     "tv_binned": 0.5167671950363232,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      0,
+      79,
+      76,
+      0,
+      0,
+      46,
+      0,
+      35,
+      27,
+      0,
+      0,
+      37
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "fail",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/cold/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.33,
+    "ms_per_sample": 1.1,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/ngram-default/warm/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.294,
+    "ms_per_sample": 0.979,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 26.64555704750379,
+     "df": 10,
+     "p_value": 0.0029624161277951016,
+     "tv_binned": 0.07415506652519965,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      30,
+      23,
+      15,
+      5,
+      22,
+      10,
+      10,
+      18,
+      10,
+      15,
+      142
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/warm/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.288,
+    "ms_per_sample": 0.958,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 3.1479988000112438,
+     "df": 11,
+     "p_value": 0.9886217571629805,
+     "tv_binned": 0.04119813819838375,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      53,
+      43,
+      41,
+      29,
+      21,
+      9,
+      9,
+      9,
+      7,
+      10,
+      5,
+      64
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/warm/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.28,
+    "ms_per_sample": 0.933,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 19.358592213027592,
+     "df": 10,
+     "p_value": 0.03593743084561905,
+     "tv_binned": 0.0887805403635069,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      50,
+      15,
+      18,
+      15,
+      18,
+      11,
+      14,
+      10,
+      7,
+      12,
+      130
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/warm/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.286,
+    "ms_per_sample": 0.954,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 8.48753463812332,
+     "df": 11,
+     "p_value": 0.6690793789038689,
+     "tv_binned": 0.06048218136941161,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      41,
+      39,
+      32,
+      28,
+      24,
+      14,
+      14,
+      7,
+      10,
+      12,
+      9,
+      70
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/warm/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.267,
+    "ms_per_sample": 0.891,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/ngram-default/warm/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.284,
+    "ms_per_sample": 0.945,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 12.357494469107603,
+     "df": 10,
+     "p_value": 0.26184287920766364,
+     "tv_binned": 0.07873217407752574,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      21,
+      26,
+      25,
+      22,
+      17,
+      9,
+      8,
+      4,
+      11,
+      6,
+      151
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/warm/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.281,
+    "ms_per_sample": 0.937,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 8.08524316547314,
+     "df": 11,
+     "p_value": 0.7056481206696115,
+     "tv_binned": 0.0548962763116959,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      61,
+      30,
+      34,
+      32,
+      30,
+      10,
+      10,
+      8,
+      8,
+      8,
+      8,
+      61
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/warm/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.282,
+    "ms_per_sample": 0.941,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 16.35010069754943,
+     "df": 10,
+     "p_value": 0.09003939989042238,
+     "tv_binned": 0.074128953335695,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      42,
+      26,
+      10,
+      20,
+      12,
+      9,
+      8,
+      17,
+      11,
+      7,
+      138
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-default/warm/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.281,
+    "ms_per_sample": 0.938,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 15.822289705652569,
+     "df": 11,
+     "p_value": 0.14785759277218755,
+     "tv_binned": 0.09311492051986277,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      42,
+      42,
+      39,
+      21,
+      19,
+      16,
+      18,
+      9,
+      14,
+      17,
+      5,
+      58
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-default/warm/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.688,
+    "ms_per_sample": 2.293,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/ngram-2/cold/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.727,
+    "ms_per_sample": 2.423,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 15.104330432695615,
+     "df": 10,
+     "p_value": 0.12830420150176133,
+     "tv_binned": 0.08857703821742464,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      20,
+      28,
+      24,
+      21,
+      12,
+      12,
+      11,
+      3,
+      7,
+      6,
+      156
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-2/cold/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.34,
+    "ms_per_sample": 1.134,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 11.802347844596877,
+     "df": 11,
+     "p_value": 0.3786820792730345,
+     "tv_binned": 0.057717737291552114,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      58,
+      43,
+      31,
+      33,
+      21,
+      11,
+      7,
+      18,
+      10,
+      7,
+      2,
+      59
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-2/cold/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.357,
+    "ms_per_sample": 1.191,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 14.08604302675,
+     "df": 10,
+     "p_value": 0.16910297618202233,
+     "tv_binned": 0.05803291990762752,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      36,
+      13,
+      22,
+      21,
+      12,
+      11,
+      11,
+      19,
+      10,
+      7,
+      138
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-2/cold/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.328,
+    "ms_per_sample": 1.093,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 16.933204093554014,
+     "df": 11,
+     "p_value": 0.10986698118922907,
+     "tv_binned": 0.07167183781401046,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      43,
+      29,
+      28,
+      28,
+      22,
+      13,
+      13,
+      27,
+      9,
+      8,
+      10,
+      70
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-2/cold/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.316,
+    "ms_per_sample": 1.052,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/ngram-2/cold/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.327,
+    "ms_per_sample": 1.088,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 16.02342505195086,
+     "df": 10,
+     "p_value": 0.09896379221084745,
+     "tv_binned": 0.09275544592956808,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      30,
+      32,
+      14,
+      13,
+      11,
+      16,
+      5,
+      10,
+      8,
+      5,
+      156
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-2/cold/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.345,
+    "ms_per_sample": 1.149,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 10.324426846003314,
+     "df": 11,
+     "p_value": 0.5014624375075339,
+     "tv_binned": 0.06792763421787963,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      56,
+      46,
+      34,
+      19,
+      29,
+      8,
+      11,
+      11,
+      8,
+      8,
+      5,
+      65
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-2/cold/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.331,
+    "ms_per_sample": 1.104,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 15.855796682024321,
+     "df": 10,
+     "p_value": 0.10383546568705376,
+     "tv_binned": 0.08283031175101142,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      34,
+      24,
+      26,
+      24,
+      11,
+      4,
+      11,
+      8,
+      5,
+      4,
+      149
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/ngram-2/cold/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.324,
+    "ms_per_sample": 1.081,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 7.378325804558348,
+     "df": 11,
+     "p_value": 0.76767079122877,
+     "tv_binned": 0.05244532155917784,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      42,
+      36,
+      24,
+      23,
+      34,
+      19,
+      13,
+      14,
+      15,
+      10,
+      4,
+      66
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/ngram-2/cold/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.315,
+    "ms_per_sample": 1.049,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "wide/draft-chain/warm/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.521,
+    "ms_per_sample": 1.738,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 10.876010323904211,
+     "df": 10,
+     "p_value": 0.3672592566064629,
+     "tv_binned": 0.051004970024462255,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      28,
+      25,
+      19,
+      19,
+      19,
+      14,
+      11,
+      4,
+      4,
+      12,
+      145
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-chain/warm/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.376,
+    "ms_per_sample": 1.253,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 13.277732951527302,
+     "df": 11,
+     "p_value": 0.27556120164650405,
+     "tv_binned": 0.09527079199185305,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      71,
+      38,
+      30,
+      35,
+      25,
+      13,
+      14,
+      9,
+      7,
+      5,
+      6,
+      47
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-chain/warm/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.334,
+    "ms_per_sample": 1.113,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 8.50739177114895,
+     "df": 10,
+     "p_value": 0.5794017348205286,
+     "tv_binned": 0.07446365795336782,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      39,
+      18,
+      17,
+      22,
+      19,
+      16,
+      14,
+      14,
+      9,
+      8,
+      124
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-chain/warm/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.32,
+    "ms_per_sample": 1.066,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 10.488286506747764,
+     "df": 11,
+     "p_value": 0.4870723021639719,
+     "tv_binned": 0.06526855833159803,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      44,
+      31,
+      37,
+      32,
+      28,
+      12,
+      16,
+      13,
+      9,
+      5,
+      7,
+      66
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-chain/warm/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.268,
+    "ms_per_sample": 0.892,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "wide/draft-chain/warm/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.317,
+    "ms_per_sample": 1.056,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 8.682517687996707,
+     "df": 10,
+     "p_value": 0.5624753782802795,
+     "tv_binned": 0.04524144220600536,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      34,
+      22,
+      23,
+      19,
+      17,
+      8,
+      10,
+      17,
+      5,
+      6,
+      139
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-chain/warm/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.387,
+    "ms_per_sample": 1.289,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 10.903171359289892,
+     "df": 11,
+     "p_value": 0.4514106398587363,
+     "tv_binned": 0.0753772834143704,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      49,
+      37,
+      38,
+      35,
+      12,
+      13,
+      12,
+      8,
+      12,
+      11,
+      4,
+      69
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-chain/warm/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.31,
+    "ms_per_sample": 1.032,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 9.951595849034362,
+     "df": 10,
+     "p_value": 0.44475018729599713,
+     "tv_binned": 0.08413420499737305,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      35,
+      30,
+      22,
+      23,
+      20,
+      8,
+      14,
+      11,
+      11,
+      10,
+      116
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-chain/warm/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.309,
+    "ms_per_sample": 1.031,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 13.83318014287945,
+     "df": 11,
+     "p_value": 0.24236216237093233,
+     "tv_binned": 0.07711357696706515,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      42,
+      36,
+      31,
+      19,
+      26,
+      17,
+      22,
+      16,
+      12,
+      18,
+      8,
+      53
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-chain/warm/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.266,
+    "ms_per_sample": 0.887,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/draft-chain/warm/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.423,
+    "ms_per_sample": 1.41,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 8.910567563796223,
+     "df": 10,
+     "p_value": 0.5406116116080142,
+     "tv_binned": 0.06597130029613396,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      33,
+      30,
+      14,
+      26,
+      16,
+      15,
+      11,
+      10,
+      9,
+      7,
+      129
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-chain/warm/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.299,
+    "ms_per_sample": 0.995,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 6.882976317230535,
+     "df": 11,
+     "p_value": 0.8084795652746188,
+     "tv_binned": 0.04436493491510175,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      62,
+      36,
+      33,
+      30,
+      19,
+      12,
+      11,
+      8,
+      6,
+      13,
+      7,
+      63
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-chain/warm/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.442,
+    "ms_per_sample": 1.473,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 14.71696864113755,
+     "df": 10,
+     "p_value": 0.1427264285720254,
+     "tv_binned": 0.08177300912659381,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      30,
+      28,
+      32,
+      17,
+      17,
+      12,
+      17,
+      9,
+      7,
+      10,
+      121
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-chain/warm/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.3,
+    "ms_per_sample": 1.0,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 6.4926509613358245,
+     "df": 11,
+     "p_value": 0.8385575368756583,
+     "tv_binned": 0.05690502249015045,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      42,
+      37,
+      28,
+      27,
+      22,
+      14,
+      19,
+      12,
+      8,
+      9,
+      9,
+      73
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-chain/warm/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.263,
+    "ms_per_sample": 0.877,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/draft-chain/warm/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.3,
+    "ms_per_sample": 1.0,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 9.313265119157398,
+     "df": 10,
+     "p_value": 0.5026540151891956,
+     "tv_binned": 0.057906303316112274,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      38,
+      22,
+      13,
+      21,
+      17,
+      14,
+      9,
+      16,
+      7,
+      5,
+      138
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-chain/warm/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.296,
+    "ms_per_sample": 0.986,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 9.679486694907801,
+     "df": 11,
+     "p_value": 0.559427053231019,
+     "tv_binned": 0.05681113511352377,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      63,
+      42,
+      34,
+      31,
+      18,
+      6,
+      10,
+      10,
+      13,
+      4,
+      9,
+      60
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-chain/warm/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.299,
+    "ms_per_sample": 0.996,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 8.956316011552767,
+     "df": 10,
+     "p_value": 0.5362543226764471,
+     "tv_binned": 0.05330221551394406,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      36,
+      28,
+      20,
+      10,
+      18,
+      14,
+      8,
+      14,
+      8,
+      6,
+      138
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-chain/warm/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.299,
+    "ms_per_sample": 0.996,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 7.639906215184368,
+     "df": 11,
+     "p_value": 0.7451510856542305,
+     "tv_binned": 0.05521211538084213,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      40,
+      35,
+      38,
+      28,
+      15,
+      19,
+      16,
+      12,
+      15,
+      9,
+      7,
+      66
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-chain/warm/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.265,
+    "ms_per_sample": 0.884,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "wide/draft-tree/warm/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.927,
+    "ms_per_sample": 3.091,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 14.13919904233746,
+     "df": 10,
+     "p_value": 0.16673647585191173,
+     "tv_binned": 0.0869927294972963,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      41,
+      23,
+      22,
+      11,
+      14,
+      14,
+      15,
+      8,
+      13,
+      11,
+      128
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-tree/warm/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.365,
+    "ms_per_sample": 1.217,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 4.448025264093671,
+     "df": 11,
+     "p_value": 0.9549354929554693,
+     "tv_binned": 0.04869808446291039,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      62,
+      38,
+      36,
+      35,
+      18,
+      13,
+      12,
+      8,
+      10,
+      5,
+      6,
+      57
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-tree/warm/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.311,
+    "ms_per_sample": 1.035,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 9.380255901720702,
+     "df": 10,
+     "p_value": 0.49643571422888333,
+     "tv_binned": 0.06720225242726723,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      20,
+      27,
+      23,
+      23,
+      23,
+      15,
+      10,
+      9,
+      11,
+      8,
+      131
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-tree/warm/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.281,
+    "ms_per_sample": 0.936,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 19.391167322548867,
+     "df": 11,
+     "p_value": 0.054423289117304326,
+     "tv_binned": 0.0810015357476141,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      42,
+      31,
+      24,
+      27,
+      20,
+      24,
+      27,
+      7,
+      12,
+      8,
+      10,
+      68
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-tree/warm/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.257,
+    "ms_per_sample": 0.857,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "wide/draft-tree/warm/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.277,
+    "ms_per_sample": 0.925,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 6.302998901248558,
+     "df": 10,
+     "p_value": 0.7891966333708211,
+     "tv_binned": 0.055326530372268555,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      34,
+      21,
+      19,
+      21,
+      20,
+      15,
+      15,
+      11,
+      8,
+      4,
+      132
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-tree/warm/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.289,
+    "ms_per_sample": 0.964,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 10.202894917505589,
+     "df": 11,
+     "p_value": 0.5122343526544656,
+     "tv_binned": 0.0538399129667251,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      50,
+      39,
+      38,
+      31,
+      21,
+      6,
+      9,
+      11,
+      10,
+      14,
+      3,
+      68
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-tree/warm/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.281,
+    "ms_per_sample": 0.936,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 8.372958559588053,
+     "df": 10,
+     "p_value": 0.5924565973401487,
+     "tv_binned": 0.06697646601005414,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      36,
+      20,
+      23,
+      26,
+      18,
+      12,
+      9,
+      7,
+      14,
+      9,
+      126
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-tree/warm/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.285,
+    "ms_per_sample": 0.95,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 18.546548964515893,
+     "df": 11,
+     "p_value": 0.06973479893096922,
+     "tv_binned": 0.1006762155776666,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      36,
+      44,
+      31,
+      23,
+      22,
+      13,
+      5,
+      12,
+      19,
+      14,
+      6,
+      75
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-tree/warm/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.255,
+    "ms_per_sample": 0.849,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/draft-tree/warm/seeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.954,
+    "ms_per_sample": 3.18,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 6.585832573775163,
+     "df": 10,
+     "p_value": 0.763880424389122,
+     "tv_binned": 0.043899395979673135,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      31,
+      23,
+      16,
+      19,
+      20,
+      19,
+      9,
+      12,
+      8,
+      8,
+      135
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-tree/warm/seeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.372,
+    "ms_per_sample": 1.238,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 16.500182566060364,
+     "df": 11,
+     "p_value": 0.12355393083618069,
+     "tv_binned": 0.10096642050885939,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      73,
+      33,
+      42,
+      36,
+      13,
+      9,
+      7,
+      15,
+      6,
+      6,
+      2,
+      58
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-tree/warm/seeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.393,
+    "ms_per_sample": 1.311,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 8.673870298524529,
+     "df": 10,
+     "p_value": 0.5633086665427339,
+     "tv_binned": 0.06935458795135643,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      33,
+      32,
+      21,
+      25,
+      16,
+      16,
+      9,
+      8,
+      9,
+      9,
+      122
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-tree/warm/seeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.292,
+    "ms_per_sample": 0.974,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 28.804843183898225,
+     "df": 11,
+     "p_value": 0.002433665891518004,
+     "tv_binned": 0.12192162383319861,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      32,
+      44,
+      28,
+      15,
+      32,
+      14,
+      22,
+      10,
+      8,
+      15,
+      13,
+      67
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-tree/warm/seeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.26,
+    "ms_per_sample": 0.866,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "close/draft-tree/warm/unseeded/T1",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.288,
+    "ms_per_sample": 0.959,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 28.317476762068935,
+     "df": 10,
+     "p_value": 0.0016055223899512758,
+     "tv_binned": 0.11321913508306825,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      26,
+      15,
+      34,
+      21,
+      23,
+      5,
+      10,
+      14,
+      16,
+      8,
+      128
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": false,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-tree/warm/unseeded/T0.7",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.409,
+    "ms_per_sample": 1.362,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 11.985862696260117,
+     "df": 11,
+     "p_value": 0.3647068170193377,
+     "tv_binned": 0.08526092486967689,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      69,
+      31,
+      32,
+      34,
+      24,
+      8,
+      6,
+      11,
+      7,
+      7,
+      1,
+      70
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-tree/warm/unseeded/topk6",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.298,
+    "ms_per_sample": 0.993,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 5.467466936104931,
+     "df": 10,
+     "p_value": 0.8578473292426252,
+     "tv_binned": 0.046265220102510635,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      37,
+      19,
+      18,
+      19,
+      17,
+      10,
+      14,
+      10,
+      11,
+      4,
+      141
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "close/draft-tree/warm/unseeded/topp0.86",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.279,
+    "ms_per_sample": 0.928,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 11.474504102408615,
+     "df": 11,
+     "p_value": 0.4044083922897175,
+     "tv_binned": 0.08565233145257772,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      35,
+      31,
+      24,
+      33,
+      24,
+      13,
+      16,
+      14,
+      9,
+      13,
+      6,
+      82
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "close/draft-tree/warm/unseeded/topp0.01",
+    "control": false,
+    "must_fail": false,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.01,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.01",
+    "options": {},
+    "n_planned": 300,
+    "bins": 1,
+    "pooled_prob": 0.0,
+    "support": 1,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.256,
+    "ms_per_sample": 0.852,
+    "gof": {
+     "n": 300,
+     "bins": 1,
+     "statistic": 0.0,
+     "df": 0,
+     "p_value": 1.0,
+     "tv_binned": 0.0,
+     "tv_null_q99": 0.0,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      300
+     ],
+     "bin_probs": [
+      1.0
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": null
+   },
+   {
+    "name": "wide/draft-lossy/warm/unseeded/T1",
+    "control": false,
+    "must_fail": true,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.47154235829313146,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.492,
+    "ms_per_sample": 1.639,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 12.629169297886039,
+     "df": 10,
+     "p_value": 0.2451505209309898,
+     "tv_binned": 0.06354928703603936,
+     "tv_null_q99": 0.1101459395141842,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      36,
+      22,
+      17,
+      22,
+      15,
+      14,
+      11,
+      6,
+      7,
+      0,
+      150
+     ],
+     "bin_probs": [
+      0.10339480806879262,
+      0.07578701169970353,
+      0.06591337852103715,
+      0.06235192291392925,
+      0.05520407634180464,
+      0.03991518407759691,
+      0.035913106277177045,
+      0.03456103861509762,
+      0.030469078152868173,
+      0.02494803703886155,
+      0.47154235829313146
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-lossy/warm/unseeded/T0.7",
+    "control": false,
+    "must_fail": true,
+    "settings": {
+     "temperature": 0.7,
+     "top_k": null,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=0.7",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.20963528102465806,
+    "support": 65536,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.322,
+    "ms_per_sample": 1.073,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 16.82812416102598,
+     "df": 11,
+     "p_value": 0.11306343926733324,
+     "tv_binned": 0.07794478866545788,
+     "tv_null_q99": 0.11236177276844368,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      59,
+      45,
+      36,
+      21,
+      24,
+      11,
+      14,
+      7,
+      11,
+      0,
+      3,
+      69
+     ],
+     "bin_probs": [
+      0.19431827640294927,
+      0.12710941543478374,
+      0.12358020648373425,
+      0.10123887394316318,
+      0.06965042109825867,
+      0.034830867610413714,
+      0.03362115446961087,
+      0.03322955599462747,
+      0.029556461960534665,
+      0.02549320442684842,
+      0.01773628115041811,
+      0.20963528102465806
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   },
+   {
+    "name": "wide/draft-lossy/warm/unseeded/topk6",
+    "control": false,
+    "must_fail": true,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": 6,
+     "top_p": null,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_k=6",
+    "options": {},
+    "n_planned": 300,
+    "bins": 11,
+    "pooled_prob": 0.45663718121162583,
+    "support": 1296,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.356,
+    "ms_per_sample": 1.185,
+    "gof": {
+     "n": 300,
+     "bins": 11,
+     "statistic": 20.400214827055947,
+     "df": 10,
+     "p_value": 0.025686658625954373,
+     "tv_binned": 0.08360492247226611,
+     "tv_null_q99": 0.09574508036480278,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      49,
+      23,
+      25,
+      15,
+      19,
+      13,
+      10,
+      9,
+      10,
+      0,
+      127
+     ],
+     "bin_probs": [
+      0.10599997165703647,
+      0.07827716145407623,
+      0.06807910823715786,
+      0.0652155123774396,
+      0.056682100130617856,
+      0.040830357119080486,
+      0.036294086644985846,
+      0.03493767958028569,
+      0.03147020705050782,
+      0.025576634537186203,
+      0.45663718121162583
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.1857485249490822
+   },
+   {
+    "name": "wide/draft-lossy/warm/unseeded/topp0.86",
+    "control": false,
+    "must_fail": true,
+    "settings": {
+     "temperature": 1.0,
+     "top_k": null,
+     "top_p": 0.86,
+     "min_p": null,
+     "repetition_penalty": null
+    },
+    "settings_label": "T=1, top_p=0.86",
+    "options": {},
+    "n_planned": 300,
+    "bins": 12,
+    "pooled_prob": 0.22109554297449804,
+    "support": 60,
+    "status": "ran",
+    "batched": true,
+    "seconds": 0.326,
+    "ms_per_sample": 1.087,
+    "gof": {
+     "n": 300,
+     "bins": 12,
+     "statistic": 23.760859256449887,
+     "df": 11,
+     "p_value": 0.0137799565335225,
+     "tv_binned": 0.10127592361388726,
+     "tv_null_q99": 0.10833417392039535,
+     "impossible_samples": 0,
+     "impossible_examples": [],
+     "observed": [
+      45,
+      34,
+      26,
+      33,
+      22,
+      23,
+      9,
+      9,
+      17,
+      0,
+      4,
+      78
+     ],
+     "bin_probs": [
+      0.14371397552117907,
+      0.11161049941904758,
+      0.09706973437980874,
+      0.08658534276739038,
+      0.08022546331777691,
+      0.057513986161583916,
+      0.05199017136563519,
+      0.048833855460822764,
+      0.04487139620908039,
+      0.034676611439898634,
+      0.02181342098327833,
+      0.22109554297449804
+     ]
+    },
+    "passed_alone": true,
+    "verdict": "pass",
+    "delta": 0.18816330540647802
+   }
+  ],
+  "verdict": "invalid",
+  "invalid_reasons": [
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/T1",
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/T0.7",
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/topk6",
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/topp0.86"
+  ],
+  "must_fail_alpha": 0.00014285714285714287,
+  "must_fail_not_run": [],
+  "failures": [
+   "close/ngram-default/cold/seeded/T1",
+   "close/ngram-default/cold/seeded/T0.7",
+   "close/ngram-default/cold/seeded/topk6",
+   "close/ngram-default/cold/seeded/topp0.86",
+   "close/ngram-default/cold/unseeded/T1",
+   "close/ngram-default/cold/unseeded/T0.7",
+   "close/ngram-default/cold/unseeded/topk6",
+   "close/ngram-default/cold/unseeded/topp0.86"
+  ],
+  "untested": []
+ },
+ "marginals": {
+  "T1": 0.3367070845089965,
+  "T0.7": 0.34507297944444865,
+  "topk6": 0.33919209291709435,
+  "topp0.86": 0.3513158756082627,
+  "minp0.12": 0.34584114322361403,
+  "topp0.01": 0
+ },
+ "z_scores": {
+  "close/plain/warm/seeded/T1": 0.2428564045361371,
+  "close/plain/warm/seeded/T0.7": -1.5207487171805623,
+  "close/plain/warm/seeded/topk6": 0.029557082760776596,
+  "close/plain/warm/seeded/topp0.86": 0.43602130253877547,
+  "close/plain/warm/seeded/minp0.12": 0.758362084218712,
+  "close/plain/warm/seeded/topp0.01": 0.0,
+  "close/plain/warm/unseeded/T1": 1.2202073853572435,
+  "close/plain/warm/unseeded/T0.7": 0.6653005556841437,
+  "close/plain/warm/unseeded/topk6": 0.029557082760776596,
+  "close/plain/warm/unseeded/topp0.86": 0.3150802204025887,
+  "close/plain/warm/unseeded/minp0.12": -1.5479232198948638,
+  "close/plain/warm/unseeded/topp0.01": 0.0,
+  "close/ngram-default/cold/seeded/T1": 20.15638263876618,
+  "close/ngram-default/cold/seeded/T0.7": 19.732508102337412,
+  "close/ngram-default/cold/seeded/topk6": 19.053629727756853,
+  "close/ngram-default/cold/seeded/topp0.86": 18.335301458694417,
+  "close/ngram-default/cold/seeded/topp0.01": 0.0,
+  "close/ngram-default/cold/unseeded/T1": 19.17903165794507,
+  "close/ngram-default/cold/unseeded/T0.7": 20.339744011466497,
+  "close/ngram-default/cold/unseeded/topk6": 20.882867482083398,
+  "close/ngram-default/cold/unseeded/topp0.86": 17.85153713014967,
+  "close/ngram-default/cold/unseeded/topp0.01": 0.0,
+  "close/ngram-default/warm/seeded/T1": 1.098038512754605,
+  "close/ngram-default/warm/seeded/T0.7": -0.18482971709657528,
+  "close/ngram-default/warm/seeded/topk6": -1.6777314879439997,
+  "close/ngram-default/warm/seeded/topp0.86": 0.3150802204025887,
+  "close/ngram-default/warm/seeded/topp0.01": 0.0,
+  "close/ngram-default/warm/unseeded/T1": 0.8537007675493286,
+  "close/ngram-default/warm/unseeded/T0.7": 0.05806464655505872,
+  "close/ngram-default/warm/unseeded/topk6": -0.9460363862133813,
+  "close/ngram-default/warm/unseeded/topp0.86": 2.612960780990137,
+  "close/ngram-default/warm/unseeded/topp0.01": 0.0,
+  "close/ngram-2/cold/seeded/T1": 2.0753894935757113,
+  "close/ngram-2/cold/seeded/T0.7": -0.7920656262256602,
+  "close/ngram-2/cold/seeded/topk6": -1.5557823043222299,
+  "close/ngram-2/cold/seeded/topp0.86": -1.2571538473678392,
+  "close/ngram-2/cold/seeded/topp0.01": 0.0,
+  "close/ngram-2/cold/unseeded/T1": 1.2202073853572435,
+  "close/ngram-2/cold/unseeded/T0.7": -2.0065374444838304,
+  "close/ngram-2/cold/unseeded/topk6": -0.3362904681045326,
+  "close/ngram-2/cold/unseeded/topp0.86": 1.0407267132197093,
+  "close/ngram-2/cold/unseeded/topp0.01": 0.0,
+  "wide/draft-chain/warm/seeded/T1": 0.2428564045361371,
+  "wide/draft-chain/warm/seeded/T0.7": 0.42240619203250973,
+  "wide/draft-chain/warm/seeded/topk6": -0.21434128448276288,
+  "wide/draft-chain/warm/seeded/topp0.86": -0.8943306009592789,
+  "wide/draft-chain/warm/seeded/topp0.01": 0.0,
+  "wide/draft-chain/warm/unseeded/T1": -0.6123257036823309,
+  "wide/draft-chain/warm/unseeded/T0.7": 1.6368780102906797,
+  "wide/draft-chain/warm/unseeded/topk6": -0.9460363862133813,
+  "wide/draft-chain/warm/unseeded/topp0.86": -0.047743026005971544,
+  "wide/draft-chain/warm/unseeded/topp0.01": 0.0,
+  "close/draft-chain/warm/seeded/T1": 0.2428564045361371,
+  "close/draft-chain/warm/seeded/T0.7": -0.6706184443998433,
+  "close/draft-chain/warm/seeded/topk6": 1.3709981026002436,
+  "close/draft-chain/warm/seeded/topp0.86": -0.6524484366869053,
+  "close/draft-chain/warm/seeded/topp0.01": 0.0,
+  "close/draft-chain/warm/unseeded/T1": -0.3679879584770543,
+  "close/draft-chain/warm/unseeded/T0.7": -0.5491712625740263,
+  "close/draft-chain/warm/unseeded/topk6": 0.27345545000431604,
+  "close/draft-chain/warm/unseeded/topp0.86": 1.5244910417644564,
+  "close/draft-chain/warm/unseeded/topp0.01": 0.0,
+  "wide/draft-tree/warm/seeded/T1": 0.12068753193349883,
+  "wide/draft-tree/warm/seeded/T0.7": 0.6653005556841437,
+  "wide/draft-tree/warm/seeded/topk6": 1.0051505517349344,
+  "wide/draft-tree/warm/seeded/topp0.86": -0.047743026005971544,
+  "wide/draft-tree/warm/seeded/topp0.01": 0.0,
+  "wide/draft-tree/warm/unseeded/T1": -0.0014813406691394533,
+  "wide/draft-tree/warm/unseeded/T0.7": -0.4277240807482093,
+  "wide/draft-tree/warm/unseeded/topk6": 0.029557082760776596,
+  "wide/draft-tree/warm/unseeded/topp0.86": 2.250137534581577,
+  "wide/draft-tree/warm/unseeded/topp0.01": 0.0,
+  "close/draft-tree/warm/seeded/T1": 0.6093630223440519,
+  "close/draft-tree/warm/seeded/T0.7": 0.42240619203250973,
+  "close/draft-tree/warm/seeded/topk6": 0.5173538172478556,
+  "close/draft-tree/warm/seeded/topp0.86": 0.19413913826640197,
+  "close/draft-tree/warm/seeded/topp0.01": 0.0,
+  "close/draft-tree/warm/unseeded/T1": 0.9758696401519669,
+  "close/draft-tree/warm/unseeded/T0.7": -0.4277240807482093,
+  "close/draft-tree/warm/unseeded/topk6": -0.09239210086099314,
+  "close/draft-tree/warm/unseeded/topp0.86": -1.7409181759125862,
+  "close/draft-tree/warm/unseeded/topp0.01": 0.0,
+  "wide/draft-lossy/warm/unseeded/T1": -1.2231700666955223,
+  "wide/draft-lossy/warm/unseeded/T0.7": -1.2778543535289282,
+  "wide/draft-lossy/warm/unseeded/topk6": -1.067985569835151,
+  "wide/draft-lossy/warm/unseeded/topp0.86": 0.3150802204025887
+ },
+ "decision": {
+  "verdict": "INVALID",
+  "frozen": false,
+  "cases_planned": 86,
+  "invalid_reasons": [
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/T1",
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/T0.7",
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/topk6",
+   "must-fail control passed: wide/draft-lossy/warm/unseeded/topp0.86"
+  ],
+  "findings": [
+   "close/ngram-default/cold/seeded/T1",
+   "close/ngram-default/cold/seeded/T0.7",
+   "close/ngram-default/cold/seeded/topk6",
+   "close/ngram-default/cold/seeded/topp0.86",
+   "close/ngram-default/cold/unseeded/T1",
+   "close/ngram-default/cold/unseeded/T0.7",
+   "close/ngram-default/cold/unseeded/topk6",
+   "close/ngram-default/cold/unseeded/topp0.86"
+  ],
+  "near_ties": [],
+  "known_issue": {
+   "issue": "sgl-project/sglang#43725",
+   "outcome": "reproduced",
+   "attributed": [
+    "close/ngram-default/cold/seeded/T1",
+    "close/ngram-default/cold/seeded/T0.7",
+    "close/ngram-default/cold/seeded/topk6",
+    "close/ngram-default/cold/seeded/topp0.86",
+    "close/ngram-default/cold/unseeded/T1",
+    "close/ngram-default/cold/unseeded/T0.7",
+    "close/ngram-default/cold/unseeded/topk6",
+    "close/ngram-default/cold/unseeded/topp0.86"
+   ]
+  },
+  "new_findings": []
+ }
+}

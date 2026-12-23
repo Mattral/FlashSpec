@@ -1,0 +1,192 @@
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 437.18it/s]
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 534.99it/s]
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 386.61it/s]
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 452.75it/s]
+13:25:24 [1/34] close/plain/warm/seeded/T1 (T=1)
+13:25:25 engine: building close/plain
+[2026-12-22 13:25:34] No HuggingFace chat template found
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.bailing_mm_v3: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.bailing_moe_linear: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.bailing_moe_nextn: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.bailing_moe_v3: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_nextn: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_ocr: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v2: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4_boundary: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4_dspark: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4_mhc: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4_nextn: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4_platform_stage: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_v4_replay_tail: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.deepseek_vl2: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.dflash: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.dots_vlm: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.dspark: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.dspark_minimax: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.dspark_mla: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie4: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie45_moe_vl: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie45_vl: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie4_eagle: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie55: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie55_dspark: 
+[2026-12-22 13:25:51 PID34] Ignore import error when loading sglang.srt.models.ernie55_nextn: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.gigachat35: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.gigachat35_mtp: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.gigachat4: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.gigachat4_dflash2: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.gigachat4_mtp: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm4_moe: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm4_moe_lite: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm4_moe_lite_nextn: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm4_moe_nextn: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm4v_moe: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm5_next: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.glm5_next_nextn: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.hunyuan_v4: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.hunyuan_v4_flash: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.hunyuan_v4_flash_dfly: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.hunyuan_v4_nextn: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.inkling2_mtp: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.kimi_k25: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.kimi_k25_eagle3: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.kimi_k3: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.kimi_linear: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.kimi_vl: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.lfm2_dspark: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.lightonocr: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.lilicorr: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.ling_v3_dspark: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.longcat_flash: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.longcat_flash_nextn: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.minicpm5: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.mistral_large_3: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.mistral_large_3_eagle: 
+[2026-12-22 13:25:52 PID34] Ignore import error when loading sglang.srt.models.mistral_large_4: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.nemotron_shortcut: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.nemotron_shortcut_mtp: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.nemotron_shortcut_vision: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.paddleocr_vl: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.pixtral: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.unlimited_ocr: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.unlimited_ocr_v2: 
+[2026-12-22 13:25:53 PID34] Ignore import error when loading sglang.srt.models.xing4_0: 
+Multi-thread loading shards:   0% Completed | 0/1 [00:00<?, ?it/s]Multi-thread loading shards: 100% Completed | 1/1 [00:00<00:00, 392.50it/s]
+  0%|          | 0/50 [00:00<?, ?it/s]Capturing prefill shape (num_tokens=4096 avail_mem=15.06 GB):   0%|          | 0/50 [00:00<?, ?it/s]/usr/local/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+Capturing prefill shape (num_tokens=4096 avail_mem=15.06 GB):   0%|          | 0/50 [00:00<?, ?it/s]
+[2026-12-22 13:26:02 PID34] RuntimeError: rmsnorm(at::Tensor&, at::Tensor&, at::Tensor&, double, bool)::<lambda()> failed to dispatch data type Float
+Fail when using backend: breakable for prefill runner.
+Possible suggestions:
+1. disable the prefill CUDA graph by --cuda-graph-backend-prefill=disabled
+2. if it is an OOM problem, set --mem-fraction-static to a smaller value (e.g., 0.8 or 0.7) or set --cuda-graph-max-bs-prefill to a smaller value (e.g., 2048)
+Open an issue on GitHub https://github.com/sgl-project/sglang/issues/new/choose 
+
+[2026-12-22 13:26:02 PID34] Scheduler hit an exception: Traceback (most recent call last):
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/managers/scheduler.py", line 8203, in run_scheduler_process
+    scheduler = Scheduler(server_args, port_args)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/managers/scheduler.py", line 685, in __init__
+    self.init_model_worker()
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/managers/scheduler.py", line 1349, in init_model_worker
+    self.init_all_cuda_graphs()
+  File "/usr/local/lib/python3.12/site-packages/torch/utils/_contextlib.py", line 158, in no_grad
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/managers/scheduler.py", line 1300, in init_all_cuda_graphs
+    self.tp_worker.init_cuda_graphs()
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/managers/tp_worker.py", line 466, in init_cuda_graphs
+    self.model_runner.init_cuda_graphs(
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/model_runner.py", line 377, in wrapper
+    return method(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/model_runner.py", line 1508, in init_cuda_graphs
+    capture = capture_cuda_graphs(
+              ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/model_runner_components/cuda_graph_setup.py", line 470, in capture_cuda_graphs
+    prefill = capture_prefill_graph(
+              ^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/model_runner_components/cuda_graph_setup.py", line 772, in capture_prefill_graph
+    prefill_runner = PrefillCudaGraphRunner(model_runner)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 861, in __init__
+    self.capture()
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 1973, in capture
+    self._capture()
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 1989, in _capture
+    self._capture_one_stream()
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 2025, in _capture_one_stream
+    self._capture_shape(num_tokens)
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 2032, in _capture_shape
+    self.capture_one_shape(num_tokens)
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 2198, in capture_one_shape
+    self.backend.capture_one(
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner_backend/breakable_cuda_graph_backend.py", line 153, in capture_one
+    warmup_out = forward_fn()
+                 ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 2166, in run_once
+    return self._run_forward(forward_batch, num_tokens)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/utils/_contextlib.py", line 158, in no_grad
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/model_executor/runner/prefill_cuda_graph_runner.py", line 1090, in _run_forward
+    output = self.layer_model.forward(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/models/llama.py", line 500, in forward
+    hidden_states = self.layers[i](
+                    ^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/models/llama.py", line 413, in forward
+    hidden_states = self.attn_boundary.prepare(
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/stage.py", line 202, in prepare
+    hidden_states, forward_batch.residual_stream = prepare(
+                                                   ^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/stage.py", line 470, in _prepare_attention
+    hidden_states, stream = self._prepare(
+                            ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/stage.py", line 125, in _prepare
+    hidden_states, residual = entry.prepare(
+                              ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/prepare.py", line 416, in _run_entry
+    return step(hidden_states, residual, forward_batch, norm, update=update, **call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/prepare.py", line 455, in _update_read
+    return read.read(hidden_states, norm, quant_format)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/residual/add_norm.py", line 363, in read
+    return _norm_quant_kernel(quant_format)(norm, residual, None, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layer_boundary/residual/add_norm.py", line 191, in _update_and_read_residual_plain
+    return norm(hidden_states), hidden_states
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1787, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py", line 1798, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/kernels/fused_op.py", line 747, in forward
+    result = method(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sglang/srt/layers/layernorm.py", line 681, in forward_cuda
+    result = rmsnorm(x, self.weight.data, self.variance_epsilon)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sgl_kernel/elementwise.py", line 122, in rmsnorm
+    return _rmsnorm_internal(input, weight, eps, out, enable_pdl)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sgl_kernel/elementwise.py", line 27, in _rmsnorm_internal
+    torch.ops.sgl_kernel.rmsnorm.default(out, input, weight, eps, enable_pdl)
+  File "/usr/local/lib/python3.12/site-packages/torch/_ops.py", line 916, in __call__
+    return self._op(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: rmsnorm(at::Tensor&, at::Tensor&, at::Tensor&, double, bool)::<lambda()> failed to dispatch data type Float
+
+[2026-12-22 13:26:02] Received sigquit from a child process. It usually means the child failed.

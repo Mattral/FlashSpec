@@ -1,0 +1,24 @@
+{
+ "returncode": 0,
+ "container_seconds": 1409.3,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ },
+ "log_tail": [
+  "Capturing batches (bs=12 avail_mem=13.19 GB):  51%|\u2588\u2588\u2588\u2588\u2588\u258f    | 18/35 [00:00<00:00, 87.07it/s]",
+  "Capturing batches (bs=10 avail_mem=13.17 GB):  51%|\u2588\u2588\u2588\u2588\u2588\u258f    | 18/35 [00:00<00:00, 87.07it/s]",
+  "Capturing batches (bs=8 avail_mem=13.17 GB):  51%|\u2588\u2588\u2588\u2588\u2588\u258f    | 18/35 [00:00<00:00, 87.07it/s] ",
+  "Capturing batches (bs=8 avail_mem=13.17 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=7 avail_mem=13.15 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=6 avail_mem=13.14 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=5 avail_mem=13.12 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=4 avail_mem=13.12 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=3 avail_mem=13.11 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=2 avail_mem=13.10 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=1 avail_mem=13.08 GB):  80%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  | 28/35 [00:00<00:00, 90.03it/s]",
+  "Capturing batches (bs=1 avail_mem=13.08 GB): 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 35/35 [00:00<00:00, 87.60it/s]",
+  "18:02:40 engine: ready wide/draft-lossy",
+  "18:02:40 wide/draft-lossy/warm/unseeded/T1: drawing 50000 in one batch",
+  "18:04:59 decision: {\"verdict\": \"NO_DEVIATION_DETECTED\", \"frozen\": true, \"cases_planned\": 17, \"invalid_reasons\": [], \"findings\": [], \"near_ties\": [], \"known_issue\": {\"issue\": \"sgl-project/sglang#43725\", \"outcome\": \"not_reproduced\", \"attributed\": []}, \"new_findings\": []}"
+ ]
+}

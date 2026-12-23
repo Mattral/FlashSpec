@@ -1,0 +1,24 @@
+{
+ "returncode": 0,
+ "container_seconds": 414.4,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ },
+ "log_tail": [
+  "Capturing batches (bs=8 avail_mem=13.17 GB):  54%|\u2588\u2588\u2588\u2588\u2588\u258d    | 19/35 [00:00<00:00, 92.31it/s] ",
+  "Capturing batches (bs=7 avail_mem=13.15 GB):  54%|\u2588\u2588\u2588\u2588\u2588\u258d    | 19/35 [00:00<00:00, 92.31it/s]",
+  "Capturing batches (bs=7 avail_mem=13.15 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=6 avail_mem=13.14 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=5 avail_mem=13.13 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=4 avail_mem=13.13 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=3 avail_mem=13.11 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=2 avail_mem=13.10 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=1 avail_mem=13.08 GB):  83%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258e | 29/35 [00:00<00:00, 93.44it/s]",
+  "Capturing batches (bs=1 avail_mem=13.08 GB): 100%|\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588| 35/35 [00:00<00:00, 90.92it/s]",
+  "13:58:29 engine: ready wide/draft-lossy",
+  "13:58:29 wide/draft-lossy/warm/unseeded/T1: drawing 1000 in one batch",
+  "13:58:31 [34/34] wide/draft-lossy/warm/unseeded/topk6 (T=1, top_k=6)",
+  "13:58:31 wide/draft-lossy/warm/unseeded/topk6: drawing 1000 in one batch",
+  "13:58:32 decision: {\"verdict\": \"KNOWN_BUG_REPRODUCTION\", \"frozen\": false, \"cases_planned\": 34, \"invalid_reasons\": [], \"findings\": [\"close/ngram-default/cold/seeded/T1\", \"close/ngram-default/cold/seeded/topk6\", \"close/ngram-default/cold/unseeded/T1\", \"close/ngram-default/cold/unseeded/topk6\"], \"near_ties\": [], \"known_issue\": {\"issue\": \"sgl-project/sglang#43725\", \"outcome\": \"reproduced\", \"attributed\": [\"close/ngram-default/cold/seeded/T1\", \"close/ngram-default/cold/seeded/topk6\", \"close/ngram-default/cold/unseeded/T1\", \"close/ngram-default/cold/unseeded/topk6\"]}, \"new_findings\": []}"
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "label": "a10g-smoke",
+ "stamp_utc": "20261222T133308Z",
+ "app_id": "ap-AYkVMaFBbZjTpnSU9z3Zgi",
+ "gpu_requested": "A10G",
+ "commit": "bab9b7a0d4204c78fa26b57f0b046757322c9ded",
+ "config": "benchmarks/configs/conformance_sglang_1.yaml",
+ "extra_args": [
+  "--n",
+  "1000",
+  "--settings",
+  "T1,topk6"
+ ],
+ "status": "driver failed",
+ "function_call_id": "fc-01MAEZ9EGAC61QTHACW5S65Z6Y",
+ "returncode": -9,
+ "container_seconds": 47.8,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}

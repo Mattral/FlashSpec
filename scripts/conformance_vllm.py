@@ -224,6 +224,23 @@ def greedy_path(
     return ids[len(prompt) :], gaps
 
 
+def compare_greedy(
+    got: list[int], expected: list[int], gaps: list[float], near_tie: float
+) -> dict[str, Any]:
+    """Compare a temperature-0 output with the reference argmax path."""
+    first = next((i for i, (a, b) in enumerate(zip(got, expected, strict=False)) if a != b), None)
+    if first is None and len(got) != len(expected):
+        first = min(len(got), len(expected))
+    record: dict[str, Any] = {"expected": expected, "got": got, "gaps": gaps}
+    if first is None:
+        record["status"] = "match"
+    elif first < len(gaps) and gaps[first] < near_tie:
+        record.update(status="near_tie", first_mismatch=first)
+    else:
+        record.update(status="mismatch", first_mismatch=first)
+    return record
+
+
 def greedy_check(
     llm: Any,  # noqa: ANN401
     prompt: list[int],
@@ -238,17 +255,7 @@ def greedy_check(
     params = SamplingParams(n=1, temperature=0.0, max_tokens=len(expected), detokenize=False)
     out = llm.generate([TokensPrompt(prompt_token_ids=prompt)], params, use_tqdm=False)
     got = list(out[0].outputs[0].token_ids)
-    first = next((i for i, (a, b) in enumerate(zip(got, expected, strict=False)) if a != b), None)
-    if first is None and len(got) != len(expected):
-        first = min(len(got), len(expected))
-    record: dict[str, Any] = {"expected": expected, "got": got, "gaps": gaps}
-    if first is None:
-        record["status"] = "match"
-    elif first < len(gaps) and gaps[first] < near_tie:
-        record.update(status="near_tie", first_mismatch=first)
-    else:
-        record.update(status="mismatch", first_mismatch=first)
-    return record
+    return compare_greedy(got, expected, gaps, near_tie)
 
 
 def must_draw_fused(config: dict[str, Any], method: str, mode: str) -> bool:

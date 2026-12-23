@@ -9,6 +9,7 @@ supported" instead of testing something else by accident.
 from __future__ import annotations
 
 import copy
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,6 +26,7 @@ __all__ = [
     "UnsupportedSettingError",
     "VLLM_SEED_STRIDE",
     "flashspec_engine",
+    "sglang_engine",
     "transformers_assisted",
     "transformers_plain",
     "vllm_engine",
@@ -185,10 +187,37 @@ def flashspec_engine(
     return sample
 
 
-#: Width of each case's block of vLLM request seeds. A case run with seed ``s``
-#: uses request seeds ``s * VLLM_SEED_STRIDE + i`` for ``i < n``, so cases with
+#: Width of each case's block of request seeds (vLLM and SGLang). A case run with seed
+#: ``s`` uses request seeds ``s * VLLM_SEED_STRIDE + i`` for ``i < n``, so cases with
 #: distinct seeds never share a request seed as long as ``n < VLLM_SEED_STRIDE``.
 VLLM_SEED_STRIDE = 1 << 24
+
+
+def _request_seeds(seed: int, n: int, seeded: bool) -> list[int | None]:
+    """Return ``n`` distinct request seeds from the case's block, or ``n`` times None."""
+    if not 0 < n < VLLM_SEED_STRIDE:
+        raise ValueError(f"n must be in (0, {VLLM_SEED_STRIDE}), got {n}")
+    if not seeded:
+        return [None] * n
+    if seed < 0:
+        raise ValueError(f"seed must be non-negative, got {seed}")
+    seeds: list[int | None] = [seed * VLLM_SEED_STRIDE + i for i in range(n)]
+    if len(set(seeds)) != n:  # independence is asserted, not assumed
+        raise AssertionError("request seeds are not distinct")
+    return seeds
+
+
+def _check_lengths(
+    engine: str, samples: list[tuple[int, ...]], new_tokens: int, eos: int | None
+) -> None:
+    """Raise if a sample is neither full-length nor ends in EOS: a setup error, not a result."""
+    for sample in samples:
+        ends = eos is not None and sample[-1:] == (eos,)
+        if len(sample) != new_tokens and not (ends and len(sample) < new_tokens):
+            raise RuntimeError(
+                f"{engine} returned {len(sample)} tokens {sample}, expected {new_tokens} "
+                f"or fewer ending in EOS {eos}: check max_tokens and EOS setup"
+            )
 
 
 @dataclass
@@ -254,24 +283,12 @@ class _VllmSampler:
         """
         from vllm.inputs import TokensPrompt
 
-        if not 0 < n < VLLM_SEED_STRIDE:
-            raise ValueError(f"n must be in (0, {VLLM_SEED_STRIDE}), got {n}")
-        if self.seeded and seed < 0:
-            raise ValueError(f"seed must be non-negative, got {seed}")
-        seeds = [seed * VLLM_SEED_STRIDE + i if self.seeded else None for i in range(n)]
-        if self.seeded and len(set(seeds)) != n:  # independence is asserted, not assumed
-            raise AssertionError("request seeds are not distinct")
+        seeds = _request_seeds(seed, n, self.seeded)
         params = [self._params(settings, new_tokens, s) for s in seeds]
         prompt = TokensPrompt(prompt_token_ids=[int(t) for t in prompt_ids.reshape(-1).tolist()])
         outputs = self.llm.generate([prompt] * n, params, use_tqdm=False)
         samples = [tuple(int(t) for t in out.outputs[0].token_ids) for out in outputs]
-        for sample in samples:  # a setup error must not be scored as an engine failure
-            ends = self.eos_token_id is not None and sample[-1:] == (self.eos_token_id,)
-            if len(sample) != new_tokens and not (ends and len(sample) < new_tokens):
-                raise RuntimeError(
-                    f"vLLM returned {len(sample)} tokens {sample}, expected {new_tokens} "
-                    f"or fewer ending in EOS {self.eos_token_id}: check max_tokens and EOS setup"
-                )
+        _check_lengths("vLLM", samples, new_tokens, self.eos_token_id)
         return samples
 
     def __call__(
@@ -317,3 +334,143 @@ def vllm_engine(
     and ``min_p`` together with ``top_p`` (applied in the opposite order).
     """
     return _VllmSampler(llm, seeded, eos_token_id)
+
+
+#: How long :func:`sglang_engine` waits for SGLang to become idle before a cache flush.
+_SGLANG_FLUSH_TIMEOUT_S = 30.0
+
+
+@dataclass
+class _SglangSampler:
+    engine: Any
+    seeded: bool = True
+    eos_token_id: int | None = None
+    flush_every: int | None = None
+    _calls: int = 0
+
+    def _params(
+        self, settings: SamplingSettings, new_tokens: int, seed: int | None
+    ) -> dict[str, Any]:
+        if settings.temperature <= 0:
+            raise UnsupportedSettingError(
+                "temperature 0 is greedy decoding: compare it token by token, not with chi-square"
+            )
+        if settings.temperature < 1e-6:  # SGLang decodes greedily below this
+            raise UnsupportedSettingError(
+                f"SGLang does not sample at temperature {settings.temperature:g} as given"
+            )
+        # The reference (transformers) also penalises prompt tokens, so the two define
+        # different distributions.
+        if settings.repetition_penalty not in (None, 1.0):
+            raise UnsupportedSettingError(
+                "SGLang's repetition_penalty counts generated tokens only, the reference "
+                "counts the prompt too"
+            )
+        # SGLang takes the top-p nucleus of the full distribution; the reference takes it
+        # after top-k has renormalised.
+        if settings.top_k is not None and settings.top_p not in (None, 1.0):
+            raise UnsupportedSettingError(
+                "SGLang applies top_p to the distribution before top_k, the reference after it"
+            )
+        args = getattr(self.engine, "server_args", None)
+        if settings.min_p and getattr(args, "speculative_algorithm", None):
+            raise UnsupportedSettingError("SGLang refuses min_p with speculative decoding")
+        return {
+            "n": 1,
+            "temperature": settings.temperature,
+            "top_k": settings.top_k if settings.top_k is not None else -1,
+            "top_p": settings.top_p if settings.top_p is not None else 1.0,
+            "min_p": settings.min_p if settings.min_p is not None else 0.0,
+            "max_new_tokens": new_tokens,
+            "sampling_seed": seed,
+            "stop_token_ids": [self.eos_token_id] if self.eos_token_id is not None else None,
+            # Without an EOS the reference never stops; the model's config may name one.
+            "ignore_eos": self.eos_token_id is None,
+            "no_stop_trim": True,  # keep the EOS in the output, as the reference does
+        }
+
+    def _flush(self) -> None:
+        """Empty SGLang's caches, waiting for the previous requests to be torn down."""
+        deadline = time.monotonic() + _SGLANG_FLUSH_TIMEOUT_S
+        while True:
+            if self.engine.flush_cache().success:
+                return
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"SGLang's flush_cache kept failing for {_SGLANG_FLUSH_TIMEOUT_S:g} s"
+                )
+            time.sleep(0.005)
+
+    def sample_many(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        n: int,
+        seed: int,
+    ) -> list[tuple[int, ...]]:
+        """Draw ``n`` continuations.
+
+        Without ``flush_every`` they are one ``generate`` call. With it, the engine's
+        caches are flushed before every group of ``flush_every`` requests.
+        Seeded mode gives request ``i`` the seed ``seed * VLLM_SEED_STRIDE + i``.
+        """
+        seeds = _request_seeds(seed, n, self.seeded)
+        params = [self._params(settings, new_tokens, s) for s in seeds]
+        prompt = [int(t) for t in prompt_ids.reshape(-1).tolist()]
+        size = self.flush_every if self.flush_every is not None else n
+        samples: list[tuple[int, ...]] = []
+        for start in range(0, n, size):
+            if self.flush_every is not None:
+                self._flush()
+            group = params[start : start + size]
+            outputs = self.engine.generate(input_ids=[prompt] * len(group), sampling_params=group)
+            samples += [tuple(int(t) for t in out["output_ids"]) for out in outputs]
+        _check_lengths("SGLang", samples, new_tokens, self.eos_token_id)
+        return samples
+
+    def __call__(
+        self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
+    ) -> tuple[int, ...]:
+        self._calls += 1  # one seed block per call, as in the vLLM adapter
+        return self.sample_many(prompt_ids, new_tokens, settings, 1, self._calls)[0]
+
+
+def sglang_engine(
+    engine: Any,  # noqa: ANN401
+    *,
+    seeded: bool = True,
+    eos_token_id: int | None = None,
+    flush_every: int | None = None,
+) -> Sampler:
+    """Sample from a ready ``sglang.Engine``, with or without speculative decoding.
+
+    The caller builds the ``Engine`` (model path, ``speculative_algorithm``,
+    ``skip_tokenizer_init=True`` for token-id prompts); this adapter maps the kit's
+    settings to SGLang's sampling parameters. SGLang is not a dependency of FlashSpec.
+
+    Parameters
+    ----------
+    engine : sglang.Engine
+        The engine under test.
+    seeded : bool
+        Give each request its own ``sampling_seed`` (reproducible). ``False`` leaves
+        seeds unset, as most users call SGLang. The two use different random number
+        code, and seeded requests use the PyTorch sampler for top-k, top-p and min-p.
+    eos_token_id : int or None
+        The oracle's EOS token. ``None`` generates ``new_tokens`` tokens every time.
+    flush_every : int or None
+        Flush the engine's caches before every group of this many requests. N-gram
+        speculation (``speculative_algorithm="NGRAM"``) drafts from a store that all
+        requests share, so without flushes nearly every sample is drawn with a full
+        store. Small groups test a store that is nearly empty.
+
+    Settings SGLang does not sample as the reference defines them are reported as
+    unsupported: temperature 0 (greedy) or below 1e-6, ``min_p`` on a speculative engine
+    (SGLang refuses it), ``repetition_penalty`` (SGLang
+    counts generated tokens only), and ``top_k`` together with ``top_p`` (applied in
+    another order).
+    """
+    if flush_every is not None and flush_every < 1:
+        raise ValueError(f"flush_every must be positive, got {flush_every}")
+    return _SglangSampler(engine, seeded, eos_token_id, flush_every)

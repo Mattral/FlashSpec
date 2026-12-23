@@ -10,6 +10,21 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Conformance kit: `sglang_engine(engine, seeded=True, flush_every=None)`, an
+  adapter that samples from a ready `sglang.Engine` (plain or with a
+  `speculative_algorithm`) with token-id prompts. SGLang is imported nowhere in
+  the package. `flush_every` empties SGLang's caches between groups of requests,
+  so n-gram speculation can be tested with an empty store. Settings SGLang does
+  not sample as the reference defines them are reported as unsupported:
+  temperature 0 or below 1e-6, `min_p` with speculation, `repetition_penalty`,
+  and `top_k` together with `top_p`.
+- `scripts/conformance_sglang.py` and its Modal app run a pre-registered check
+  of SGLang 1.0.1 (`benchmarks/configs/conformance_sglang_1b.yaml`, `1c`). The
+  check reproduces sgl-project/sglang#43725, reported by another user, and
+  detects no deviation in the other cases at the stated power; see
+  docs/conformance.md.
+
 ## [0.5.0] — 2026-12-22 — Conformance kit: vLLM
 
 ### Added
