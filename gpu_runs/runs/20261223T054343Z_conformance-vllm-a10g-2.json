@@ -1,0 +1,21 @@
+{
+ "label": "a10g-2",
+ "stamp_utc": "20261223T054343Z",
+ "app_id": "ap-2ry0Lu10ndl6zC0jFXgJOW",
+ "gpu_requested": "A10G",
+ "commit": "551bafaf522b3c8d5c98566cb5d33422cdcfee46",
+ "config": "benchmarks/configs/conformance_vllm_2.yaml",
+ "extra_args": [],
+ "status": "finished",
+ "function_call_id": "fc-01MAGPTJCHBR971V84K10T7K4F",
+ "flashinfer_lines": [
+  "FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.",
+  "FlashInfer top-p/top-k sampling unavailable: FlashInfer kernels are disabled; falling back. Set VLLM_USE_FLASHINFER_SAMPLER=0 to silence."
+ ],
+ "graph_captures": 11,
+ "returncode": 0,
+ "container_seconds": 1409.3,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}

@@ -63,6 +63,10 @@ class _TransformersSampler:
     def __call__(
         self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
     ) -> tuple[int, ...]:
+        if settings.output_penalties:
+            raise UnsupportedSettingError(
+                "transformers has no presence_penalty or frequency_penalty setting"
+            )
         prompt = prompt_ids.reshape(1, -1)
         eos = self.target.generation_config.eos_token_id
         kwargs: dict[str, Any] = {
@@ -155,6 +159,10 @@ def flashspec_engine(
             raise UnsupportedSettingError("FlashSpec has no top_k or min_p setting")
         if settings.repetition_penalty is not None:
             raise UnsupportedSettingError("FlashSpec has no repetition_penalty setting")
+        if settings.output_penalties:
+            raise UnsupportedSettingError(
+                "FlashSpec has no presence_penalty or frequency_penalty setting"
+            )
         engine = engines.get(settings)
         if engine is None:
             try:
@@ -255,6 +263,8 @@ class _VllmSampler:
             repetition_penalty=(
                 settings.repetition_penalty if settings.repetition_penalty is not None else 1.0
             ),
+            presence_penalty=settings.presence_penalty or 0.0,
+            frequency_penalty=settings.frequency_penalty or 0.0,
             max_tokens=new_tokens,
             seed=seed,
             stop_token_ids=[self.eos_token_id] if self.eos_token_id is not None else None,
@@ -365,6 +375,10 @@ class _SglangSampler:
             raise UnsupportedSettingError(
                 "SGLang's repetition_penalty counts generated tokens only, the reference "
                 "counts the prompt too"
+            )
+        if settings.output_penalties:
+            raise UnsupportedSettingError(
+                "sglang_engine does not map presence_penalty or frequency_penalty yet"
             )
         # SGLang takes the top-p nucleus of the full distribution; the reference takes it
         # after top-k has renormalised.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import types
 from collections.abc import Iterator
@@ -221,6 +222,7 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
         CONFIG,
         CONFIG.with_name("conformance_vllm_1a.yaml"),
         CONFIG.with_name("conformance_vllm_1b.yaml"),
+        CONFIG.with_name("conformance_vllm_2.yaml"),
     ],
 )
 def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
@@ -339,3 +341,271 @@ def test_vllm_calls_flashinfer_sample_through_the_wrapped_module_name() -> None:
         if code is not None:
             names.update(code.co_names)
     assert "flashinfer_sample" in names
+
+
+CONFIG_2 = CONFIG.with_name("conformance_vllm_2.yaml")
+
+
+def _plan(path: Path) -> tuple[dict[str, Any], list[tuple[str, str, str, str]]]:
+    config = yaml.safe_load(path.read_text())
+    names = (list(config[k]) for k in ("methods", "settings"))
+    return config, drv.plan_methods(config, list(config["oracle"]["pairs"]), *names)
+
+
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2"])
+def test_plan_matches_the_counts_each_config_states(name: str) -> None:
+    """The planned cases per family equal expected_cases, without duplicates."""
+    config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
+    assert len(set(plan)) == len(plan)
+    counts = dict.fromkeys(config["expected_cases"], 0)
+    for _, method, _, _ in plan:
+        counts[config["methods"][method]["family"]] += 1
+    assert counts == config["expected_cases"]
+
+
+def test_stored_vllm_runs_have_the_plan_built_today() -> None:
+    """The case names and their order in the frozen reports have not changed."""
+    results = CONFIG.parents[1] / "results" / "conformance_vllm"
+    for label, name in (("a10g-main", "1"), ("a10g-1a", "1a"), ("a10g-1b", "1b"), ("a10g-2", "2")):
+        _, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
+        paths = list((results / label).glob("*/report.json"))
+        assert paths, label
+        for path in paths:
+            stored = json.loads(path.read_text())["suite"]["plan"]["cases"]
+            assert stored == ["/".join(case) for case in plan]
+
+
+def test_speculative_config_names_a_draft_model_only_for_draft_model() -> None:
+    """The key "model" means the draft model, which n-gram and suffix drafts do not have."""
+    config, _ = _plan(CONFIG_2)
+    built = {
+        m: drv.speculative_config(s["spec"], config["engine"], Path("/o"))
+        for m, s in config["methods"].items()
+        if s["spec"] is not None
+    }
+    assert built["ngram"] == {
+        "method": "ngram",
+        "num_speculative_tokens": 3,
+        "prompt_lookup_min": 1,
+        "prompt_lookup_max": 3,
+    }
+    assert built["suffix"] == {"method": "suffix", "num_speculative_tokens": 3}
+    assert built["prob-block"]["model"] == "/o/draft"
+    assert built["prob-block"]["method"] == "draft_model"
+
+
+def test_dropping_control_switches_the_named_settings_off() -> None:
+    """The engine gets the case's settings without the penalties, and only those change."""
+    seen = []
+
+    class Inner:
+        def sample_many(self, *args: Any) -> list[tuple[int, ...]]:  # noqa: ANN401
+            seen.append(args)
+            return [(1,)]
+
+    control = drv.Dropping(Inner(), ["presence_penalty", "frequency_penalty"])
+    on = drv.SamplingSettings(temperature=0.8, repetition_penalty=1.1, frequency_penalty=0.5)
+    assert control.sample_many("prompt", 4, on, 7, 9) == [(1,)]
+    off = drv.SamplingSettings(temperature=0.8, repetition_penalty=1.1)
+    assert seen == [("prompt", 4, off, 7, 9)]
+    with pytest.raises(ValueError, match="nothing would be dropped"):
+        control.sample_many("prompt", 4, off, 7, 9)
+
+
+@pytest.mark.parametrize("accepted", [[500, 200, 99], [500, 200], [], None])
+def test_too_few_accepted_drafts_make_the_run_invalid(accepted: list[int] | None) -> None:
+    """Without accepted drafts at a position, a pass says nothing about that position."""
+    suite = {"plan": {"cases": ["a"]}, "cases": [{"name": "a", "status": "ran"}]}
+    record: dict[str, Any] = {"draft_tokens": 9}
+    if accepted is not None:
+        record["accepted_tokens_per_pos"] = accepted
+
+    def verdict(floor: list[float]) -> dict[str, Any]:
+        return drv.decide(suite, [], {"a": record}, {"a"}, True, accept_floor={"a": floor})
+
+    decision = verdict([100.0, 100.0, 100.0])
+    assert decision["verdict"] == "INVALID"
+    assert "too few accepted drafts: a" in decision["invalid_reasons"][0]
+    record["accepted_tokens_per_pos"] = [100, 0, 0]
+    assert verdict([100.0, 0.0, 0.0])["verdict"] == "NO_DEVIATION_DETECTED"
+
+
+@pytest.mark.parametrize(
+    ("eager", "mode", "verdict"),
+    [
+        (False, "FULL", "NO_DEVIATION_DETECTED"),
+        (False, "NONE", "INVALID"),
+        (False, None, "INVALID"),
+        (True, "NONE", "NO_DEVIATION_DETECTED"),
+    ],
+)
+def test_an_engine_without_cuda_graphs_is_invalid_unless_eager(
+    eager: bool, mode: str | None, verdict: str
+) -> None:
+    """The mode is read from the engine's resolved config, by enum name."""
+    enum = types.SimpleNamespace(name=mode) if mode else None
+    compilation = types.SimpleNamespace(cudagraph_mode=enum, cudagraph_capture_sizes=[1])
+    config = types.SimpleNamespace(compilation_config=compilation)
+    llm = types.SimpleNamespace(llm_engine=types.SimpleNamespace(vllm_config=config))
+    info = drv.engine_info(llm, eager)
+    assert info["cudagraph_mode"] == mode
+    suite = {"plan": {"cases": ["a"]}, "cases": [{"name": "a", "status": "ran"}]}
+    assert drv.decide(suite, [], {}, set(), True, engines={"p/m": info})["verdict"] == verdict
+
+
+class _FakeLLM:
+    """A vLLM whose speculative engines propose three drafts per request and accept them all.
+
+    It samples the exact distribution of the served weights, or ignores the output penalties
+    when it speculates and ``broken`` is set.
+    """
+
+    broken = False
+    rejects_third = False
+    graph_mode = "FULL"
+    built: list[dict[str, Any]] = []
+
+    def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
+        import torch
+        from transformers import AutoModelForCausalLM
+
+        type(self).built.append(kwargs)
+        self.spec = kwargs.get("speculative_config")
+        self.model = AutoModelForCausalLM.from_pretrained(
+            kwargs["model"], dtype=torch.float32
+        ).eval()
+        self.requests = 0
+        mode = types.SimpleNamespace(cudagraph_mode=self.graph_mode, cudagraph_capture_sizes=[1])
+        self.llm_engine = types.SimpleNamespace(
+            vllm_config=types.SimpleNamespace(compilation_config=mode)
+        )
+        self.laws: dict[Any, Any] = {}
+
+    def generate(self, prompts: Any, params: Any, use_tqdm: bool = True) -> list[Any]:  # noqa: ANN401
+        import torch
+
+        from flashspec.conformance import exact_continuations
+
+        self.requests += len(prompts)
+        params = params if isinstance(params, list) else [params]
+        prompt, p = prompts[0].prompt_token_ids, params[0]
+        if p.temperature == 0:
+            path, _ = drv.greedy_path(self.model, prompt, p.max_tokens)
+            return [types.SimpleNamespace(outputs=[types.SimpleNamespace(token_ids=path)])]
+        ignore = self.broken and self.spec is not None
+        fly = (self.spec or {}).get("rejection_sample_method") == "fly"
+        settings = drv.SamplingSettings(
+            temperature=5.0 if fly else p.temperature,
+            top_p=p.top_p,
+            repetition_penalty=p.repetition_penalty,
+            presence_penalty=0.0 if ignore else p.presence_penalty,
+            frequency_penalty=0.0 if ignore else p.frequency_penalty,
+        )
+        if settings not in self.laws:
+            exact = exact_continuations(
+                self.model, torch.tensor(prompt), p.max_tokens, settings, None
+            )
+            self.laws[settings] = (list(exact), torch.tensor(list(exact.values())))
+        conts, probs = self.laws[settings]
+        seeds = {q.seed for q in params}
+        assert len(seeds) == len(params)
+        gen = torch.Generator().manual_seed(p.seed)
+        picks = torch.multinomial(probs, len(params), replacement=True, generator=gen)
+        return [
+            types.SimpleNamespace(outputs=[types.SimpleNamespace(token_ids=conts[i])])
+            for i in picks.tolist()
+        ]
+
+    def get_metrics(self) -> list[Any]:
+        if self.spec is None:
+            return []
+        name = "vllm:spec_decode_num_"
+        no_third = self.rejects_third or "/wide/" in str(self.spec)
+        return [
+            types.SimpleNamespace(name=f"{name}draft_tokens", value=3 * self.requests),
+            types.SimpleNamespace(
+                name=f"{name}accepted_tokens_per_pos",
+                # like a real draft model of the wide pair: no third draft is ever accepted
+                values=[self.requests] * 2 + [0 if no_third else self.requests],
+            ),
+        ]
+
+
+def _install_fake_vllm(monkeypatch: pytest.MonkeyPatch, out: Path, *args: str) -> None:
+    """Put the fake vLLM in place and set the driver's command line for config 2."""
+    vllm = types.ModuleType("vllm")
+    inputs = types.ModuleType("vllm.inputs")
+    vllm.__version__ = "0.35.0"  # type: ignore[attr-defined]
+    vllm.LLM = _FakeLLM  # type: ignore[attr-defined]
+    vllm.SamplingParams = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
+    inputs.TokensPrompt = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
+    vllm.inputs = inputs  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "vllm", vllm)
+    monkeypatch.setitem(sys.modules, "vllm.inputs", inputs)
+    monkeypatch.setattr(_FakeLLM, "built", [])
+    argv = ["x", "--config", str(CONFIG_2), "--out", str(out), "--n", "2000", *args]
+    monkeypatch.setattr(sys, "argv", argv)
+
+
+@pytest.mark.skipif(
+    __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
+@pytest.mark.parametrize(
+    ("attribute", "value", "reason"),
+    [
+        ("rejects_third", True, "too few accepted drafts: close/ngram/seeded/T1"),
+        ("graph_mode", "NONE", "no CUDA graphs: close/ngram"),
+    ],
+)
+def test_the_driver_voids_a_run_without_accepted_drafts_or_graphs(
+    attribute: str, value: str | bool, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """main() passes the acceptance floors and the engines' graph modes on to the decision."""
+    monkeypatch.setattr(_FakeLLM, attribute, value)
+    args = ("--settings", "T1", "--pairs", "close", "--methods", "ngram")
+    _install_fake_vllm(monkeypatch, tmp_path, *args)
+    drv.main()
+    decision = json.loads((tmp_path / "report.json").read_text())["decision"]
+    assert decision["verdict"] == "INVALID"
+    assert any(x.startswith(reason) for x in decision["invalid_reasons"])
+
+
+@pytest.mark.skipif(
+    __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_whole_driver_with_config_2(
+    broken: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end on a fake vLLM: engines, plan, dropped penalties, counters and decision."""
+    monkeypatch.setattr(_FakeLLM, "broken", broken)
+    _install_fake_vllm(monkeypatch, tmp_path, "--settings", "T1,freq1", "--seed", "7")
+    drv.main()
+    report = json.loads((tmp_path / "report.json").read_text())
+    decision = report["decision"]
+    assert decision["invalid_reasons"] == []
+    drafts = ("prob-standard", "prob-block")
+    engines = ["wide/" + m for m in drafts]
+    speculative = [
+        "close/" + m for m in ("ngram", "ngram-block", "suffix", "suffix-local", *drafts)
+    ]
+    if broken:
+        assert decision["verdict"] == "FINDING"
+        assert decision["findings"] == [f"{m}/seeded/freq1" for m in engines + speculative]
+    else:
+        assert decision["verdict"] == "NO_DEVIATION_DETECTED"
+    cases = {c["name"]: c for c in report["suite"]["cases"]}
+    assert len(cases) == 21 and decision["frozen"] is False
+    assert cases["close/dropped-penalties/seeded/freq1"]["verdict"] == "fail"
+    assert [g["name"] for g in report["greedy"]] == [
+        f"{m}/greedy" for m in (*engines, "close/plain", *speculative)
+    ]
+    assert len(_FakeLLM.built) == 11 and len({b["seed"] for b in _FakeLLM.built}) == 11
+    assert all(b["enforce_eager"] is False for b in _FakeLLM.built)
+    methods = [b.get("speculative_config", {}).get("method") for b in _FakeLLM.built]
+    draft = ["draft_model"] * 2
+    assert methods == [*draft, None, "ngram", "ngram", "suffix", "suffix", *draft, None, "ngram"]
+    assert len(report["engines"]) == 11
+    assert _FakeLLM.built[0]["seed"] == 7005 and report["suite"]["plan"]["seed"] == 7

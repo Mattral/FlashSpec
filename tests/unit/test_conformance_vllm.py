@@ -75,6 +75,8 @@ def _settings_of(params: _SamplingParams) -> SamplingSettings:
         top_p=None if params.top_p == 1.0 else params.top_p,
         min_p=params.min_p or None,
         repetition_penalty=None if params.repetition_penalty == 1.0 else params.repetition_penalty,
+        presence_penalty=params.presence_penalty or None,
+        frequency_penalty=params.frequency_penalty or None,
     )
 
 
@@ -466,3 +468,71 @@ def test_docs_vllm_example_runs_and_passes(
     exec(code.replace("n=20000", "n=600"), scope)  # noqa: S102
     assert scope["report"]["verdict"] == "pass"
     assert scope["report"]["cases"][0]["gof"]["df"] > 0
+
+
+def test_output_penalties_match_a_hand_written_reference(pair: Pair) -> None:
+    """Each step subtracts frequency * count + presence * (count > 0) over generated tokens.
+
+    Order: repetition penalty (prompt and output), output penalties, temperature.
+    """
+    target, _ = pair
+    settings = SamplingSettings(
+        temperature=0.7, repetition_penalty=1.2, presence_penalty=0.5, frequency_penalty=0.9
+    )
+    exact = exact_continuations(target, PROMPT, 3, settings, None)
+    prompt = PROMPT.tolist()
+    for cont in [(3, 3, 3), (7, 11, 7), (5, 5, 0), (0, 1, 2)]:
+        prob = 1.0
+        for step, token in enumerate(cont):
+            history = prompt + list(cont[:step])
+            with torch.no_grad():
+                logits = target(torch.tensor([history])).logits[0, -1].tolist()
+            for t in range(len(logits)):
+                if t in history:
+                    logits[t] = logits[t] / 1.2 if logits[t] > 0 else logits[t] * 1.2
+                count = cont[:step].count(t)
+                logits[t] = (logits[t] - 0.9 * count - (0.5 if count else 0.0)) / 0.7
+            prob *= float(torch.tensor(logits, dtype=torch.float64).softmax(-1)[token])
+        assert exact[cont] == pytest.approx(prob, rel=1e-4)
+    assert sum(exact.values()) == pytest.approx(1.0)
+
+
+def test_output_penalties_reach_vllm_and_are_scored(fake_vllm: None, pair: Pair) -> None:
+    """The adapter sends both penalties; an engine that ignores them fails."""
+    target, _ = pair
+    settings = SamplingSettings(presence_penalty=1.0, frequency_penalty=1.0)
+    llm = _FakeLLM(target)
+    good = run_case(
+        Case("penalties", lambda: vllm_engine(llm), settings), target, PROMPT, 2, 3000, 5
+    )
+    assert good["passed_alone"] is True
+    sent = llm.calls[0][1][0]
+    assert (sent.presence_penalty, sent.frequency_penalty) == (1.0, 1.0)
+
+    class Ignores(_FakeLLM):
+        def generate(self, prompts: Any, params: Any, use_tqdm: bool = True) -> Any:  # noqa: ANN401
+            for p in params:
+                p.presence_penalty = p.frequency_penalty = 0.0
+            return super().generate(prompts, params, use_tqdm)
+
+    bad = Case("ignored", lambda: vllm_engine(Ignores(target)), settings)
+    assert run_case(bad, target, PROMPT, 2, 3000, 5)["passed_alone"] is False
+
+
+def test_other_adapters_refuse_output_penalties(pair: Pair) -> None:
+    """transformers, FlashSpec and the SGLang adapter must not silently ignore them."""
+    from flashspec.conformance import flashspec_engine, sglang_engine, transformers_plain
+
+    target, draft = pair
+    settings = SamplingSettings(frequency_penalty=0.5)
+    engine = types.SimpleNamespace(server_args=None)
+    for sampler in (
+        transformers_plain(target),
+        flashspec_engine(target, draft),
+        sglang_engine(engine),
+    ):
+        with pytest.raises(UnsupportedSettingError, match="frequency_penalty"):
+            sampler(PROMPT, 2, settings)
+    with pytest.raises(ValueError, match="frequency_penalty"):
+        settings.as_generate_kwargs()
+    assert "frequency_penalty" not in SamplingSettings().as_generate_kwargs()

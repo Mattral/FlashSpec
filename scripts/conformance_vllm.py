@@ -1,10 +1,10 @@
-"""Run the pre-registered vLLM conformance check (benchmarks/configs/conformance_vllm_1.yaml).
+"""Run a pre-registered vLLM conformance check (benchmarks/configs/conformance_vllm_*.yaml).
 
 Needs vLLM (the version the config names) and, for the frozen run, a GPU:
 
     python scripts/conformance_vllm.py --config benchmarks/configs/conformance_vllm_1.yaml --out OUT
 
-The report (OUT/report.json) is written after every case. ``--n``, ``--pairs``,
+The report (OUT/report.json) is written after every case. ``--n``, ``--seed``, ``--pairs``,
 ``--settings`` and ``--methods`` shrink the run for smoke tests; any of them marks
 the report ``frozen: false``, and only a frozen report answers the question.
 
@@ -27,6 +27,7 @@ import json
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -91,12 +92,7 @@ class Engines:
             }
             spec = self.config["methods"][method]["spec"]
             if spec is not None:
-                kwargs["speculative_config"] = {
-                    "method": "draft_model",
-                    "model": str(pair_dir / "draft"),
-                    "num_speculative_tokens": eng["num_speculative_tokens"],
-                    **spec,
-                }
+                kwargs["speculative_config"] = speculative_config(spec, eng, pair_dir)
             _log(f"engine: building {method} for {pair_dir.name}")
             self.llm = LLM(**kwargs)
             self.key = key
@@ -111,6 +107,78 @@ class Engines:
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+
+def speculative_config(
+    spec: dict[str, Any], engine: dict[str, Any], pair_dir: Path
+) -> dict[str, Any]:
+    """Build vLLM's ``speculative_config``; only method "draft_model" gets the oracle's draft."""
+    config = {
+        "method": "draft_model",
+        "num_speculative_tokens": engine["num_speculative_tokens"],
+        **spec,
+    }
+    if config["method"] == "draft_model":
+        config["model"] = str(pair_dir / "draft")
+    return config
+
+
+def plan_methods(
+    config: dict[str, Any], pairs: list[str], methods: list[str], settings: list[str]
+) -> list[tuple[str, str, str, str]]:
+    """List the (pair, method, seed mode, setting) of every case, in run order.
+
+    A method may name its own ``pairs`` and ``settings``; otherwise it runs with all of
+    them. ``must_fail_excludes`` lists settings that must-fail methods skip.
+    """
+    excludes = set(config.get("must_fail_excludes", []))
+    plan = []
+    for pair in pairs:
+        for method in methods:
+            spec = config["methods"][method]
+            if pair not in spec.get("pairs", pairs):
+                continue
+            for mode in spec["seed_modes"]:
+                for name in settings:
+                    if name not in spec.get("settings", settings):
+                        continue
+                    if spec["family"] == "must_fail" and name in excludes:
+                        continue
+                    plan.append((pair, method, mode, name))
+    return plan
+
+
+class Dropping:
+    """Must-fail control: ask the engine for the settings without the named ones."""
+
+    def __init__(self, sampler: Any, names: list[str]) -> None:  # noqa: ANN401
+        self.sampler, self.names = sampler, names
+
+    def sample_many(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        n: int,
+        seed: int,
+    ) -> list[tuple[int, ...]]:
+        """Draw the batch with ``names`` switched off."""
+        if not any(getattr(settings, name) for name in self.names):
+            raise ValueError(f"none of {self.names} is on, so nothing would be dropped")
+        off = replace(settings, **dict.fromkeys(self.names))
+        return list(self.sampler.sample_many(prompt_ids, new_tokens, off, n, seed))
+
+
+def engine_info(llm: Any, enforce_eager: bool) -> dict[str, Any]:  # noqa: ANN401
+    """Read the CUDA graph mode vLLM resolved for a built engine."""
+    config = getattr(getattr(llm, "llm_engine", None), "vllm_config", None)
+    compilation = getattr(config, "compilation_config", None)
+    mode = getattr(compilation, "cudagraph_mode", None)
+    return {
+        "enforce_eager": enforce_eager,
+        "cudagraph_mode": getattr(mode, "name", mode),
+        "cudagraph_capture_sizes": getattr(compilation, "cudagraph_capture_sizes", None),
+    }
 
 
 def weights_sha256(model: torch.nn.Module) -> str:
@@ -288,13 +356,18 @@ def decide(
     speculative: set[str],
     frozen: bool,
     fused_all: set[str] | None = None,
+    accept_floor: dict[str, list[float]] | None = None,
+    engines: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Apply the config's decision rule; return verdict and reasons.
 
     ``counters`` maps case names to their speculative-decoding counter increase;
     ``speculative`` names the cases whose engine was configured to speculate.
     ``fused_all`` names the cases that must draw every token with FlashInfer's
-    fused sampler (one row per token drawn).
+    fused sampler (one row per token drawn). ``accept_floor`` maps case
+    names to the least number of drafts that must have been accepted at each draft position.
+    ``engines`` maps engines to their :func:`engine_info`; one that was built to use CUDA
+    graphs (``enforce_eager`` false) must report a graph mode.
     """
     reasons = list(suite.get("invalid_reasons", []))
     planned = suite["plan"]["cases"]
@@ -311,6 +384,13 @@ def decide(
         got, tokens = (counters.get(name, {}).get(k, 0) for k in ("fused_rows", "tokens"))
         if got == 0 or got != tokens:
             reasons.append(f"fused sampler not used throughout: {name} {got} rows, {tokens} tokens")
+    for name, floor in sorted((accept_floor or {}).items()):
+        accepted = counters.get(name, {}).get("accepted_tokens_per_pos", [])
+        if len(accepted) != len(floor) or any(a < b for a, b in zip(accepted, floor, strict=True)):
+            reasons.append(f"too few accepted drafts: {name} {accepted}, needs {floor}")
+    for name, info in sorted((engines or {}).items()):
+        if not info["enforce_eager"] and info["cudagraph_mode"] in (None, "NONE"):
+            reasons.append(f"no CUDA graphs: {name}")
     for g in greedy:
         if g["family"] == "control" and g["status"] != "match":
             reasons.append(f"greedy control {g['name']}: {g['status']}")
@@ -338,6 +418,7 @@ def main() -> None:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--n", type=int, help="override n_per_case (smoke only)")
+    parser.add_argument("--seed", type=int, help="override the seed (smoke only)")
     parser.add_argument("--pairs", help="comma-separated subset (smoke only)")
     parser.add_argument("--settings", help="comma-separated subset (smoke only)")
     parser.add_argument("--methods", help="comma-separated subset (smoke only)")
@@ -368,7 +449,8 @@ def main() -> None:
     fused = FusedRows() if config["engine"].get("require_flashinfer_sampler") else None
     if fused:
         fused.install()
-    frozen = not (args.n or args.pairs or args.settings or args.methods)
+    overrides = (args.n, args.seed, args.pairs, args.settings, args.methods)
+    frozen = all(x is None for x in overrides)
     n = args.n or config["statistics"]["n_per_case"]
     pick = lambda arg, items: [x for x in items if arg is None or x in arg.split(",")]  # noqa: E731
     pairs = pick(args.pairs, list(config["oracle"]["pairs"]))
@@ -376,9 +458,9 @@ def main() -> None:
     methods = pick(args.methods, list(config["methods"]))
     new_tokens = config["new_tokens"]
     alpha = config["statistics"]["alpha_familywise"]
-    seed = config["statistics"]["seed"]
-    excludes = set(config.get("must_fail_excludes", []))
-    prompt = list(DEFAULT_PROMPT)
+    seed = config["statistics"]["seed"] if args.seed is None else args.seed
+    prompt = list(DEFAULT_PROMPT) if config["prompt"] == "default" else list(config["prompt"])
+    plan = plan_methods(config, pairs, methods, settings)
     args.out.mkdir(parents=True, exist_ok=True)
     report_path = args.out / "report.json"
 
@@ -415,7 +497,12 @@ def main() -> None:
     greedy: list[dict[str, Any]] = []
     paths = {built[p][1]: (p, *greedy_path(built[p][0], prompt, new_tokens)) for p in pairs}
 
+    built_engines: dict[str, dict[str, Any]] = {}
+
     def run_greedy(pair_dir: Path, method: str, llm: Any) -> None:  # noqa: ANN401
+        built_engines[f"{pair_dir.name}/{method}"] = engine_info(
+            llm, config["engine"]["enforce_eager"]
+        )
         family = config["methods"][method]["family"]
         name = f"{paths[pair_dir][0]}/{method}/greedy"
         if family not in ("control", "test") or any(g["name"] == name for g in greedy):
@@ -442,38 +529,39 @@ def main() -> None:
     counters: dict[str, Any] = {}
     speculative: set[str] = set()
     fused_all: set[str] = set()  # unseeded plain tests: every token on the fused path
+    accept_floor: dict[str, list[float]] = {}  # least accepted drafts per position
 
     def sampler(pair_dir: Path, method: str, seeded: bool, case_name: str) -> Counted:
         llm = engines.get(pair_dir, method)
-        return Counted(vllm_engine(llm, seeded=seeded), llm, counters, case_name, fused)
+        inner: Any = vllm_engine(llm, seeded=seeded)
+        if config["methods"][method].get("engine_drops"):
+            inner = Dropping(inner, config["methods"][method]["engine_drops"])
+        return Counted(inner, llm, counters, case_name, fused)
 
     cases: list[Case] = []
-    for pair in pairs:
+    for pair, method, mode, name in plan:
         _, pair_dir = built[pair]
-        for method in methods:
-            family = config["methods"][method]["family"]
-            for mode in config["methods"][method]["seed_modes"]:
-                for name in settings:
-                    if family == "must_fail" and name in excludes:
-                        continue
-                    case_name = f"{pair}/{method}/{mode}/{name}"
-                    if config["methods"][method]["spec"] is not None:
-                        speculative.add(case_name)
-                    if must_draw_fused(config, method, mode):
-                        fused_all.add(case_name)
-                    cases.append(
-                        Case(
-                            case_name,
-                            (
-                                lambda d=pair_dir, m=method, s=(mode == "seeded"), c=case_name: (
-                                    sampler(d, m, s, c)
-                                )
-                            ),
-                            SamplingSettings(**(config["settings"][name] or {})),
-                            control=family == "control",
-                            must_fail=family == "must_fail",
-                        )
+        family = config["methods"][method]["family"]
+        case_name = f"{pair}/{method}/{mode}/{name}"
+        if config["methods"][method]["spec"] is not None:
+            speculative.add(case_name)
+            if "min_accept_share" in config and family == "test":
+                accept_floor[case_name] = [n * x for x in config["min_accept_share"][pair]]
+        if must_draw_fused(config, method, mode):
+            fused_all.add(case_name)
+        cases.append(
+            Case(
+                case_name,
+                (
+                    lambda d=pair_dir, m=method, s=(mode == "seeded"), c=case_name: sampler(
+                        d, m, s, c
                     )
+                ),
+                SamplingSettings(**(config["settings"][name] or {})),
+                control=family == "control",
+                must_fail=family == "must_fail",
+            )
+        )
 
     if frozen:  # the counts the config states, not the list this script built
         built_counts = {
@@ -509,12 +597,21 @@ def main() -> None:
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
+    def verdict(suite: dict[str, Any]) -> dict[str, Any]:
+        return decide(
+            suite, greedy, counters, speculative, frozen, fused_all, accept_floor, built_engines
+        )
+
     def save(suite: dict[str, Any], finished: bool) -> None:
-        body = {"meta": meta, "greedy": greedy, "spec_counters": counters, "suite": suite}
+        body = {
+            "meta": meta,
+            "engines": built_engines,
+            "greedy": greedy,
+            "spec_counters": counters,
+            "suite": suite,
+        }
         if finished:
-            body["decision"] = decide(
-                suite, greedy, counters, speculative, frozen=frozen, fused_all=fused_all
-            )
+            body["decision"] = verdict(suite)
         tmp = report_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(body, indent=1, default=str))
         os.replace(tmp, report_path)
@@ -537,16 +634,14 @@ def main() -> None:
     meta["finished_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     expected_greedy = {
         f"{p}/{m}/greedy"
-        for p in pairs
-        for m in methods
+        for p, m, _, _ in plan
         if config["methods"][m]["family"] in ("control", "test")
     }
     missing = expected_greedy - {g["name"] for g in greedy}
     if missing:  # every such engine ran sampling cases, so its greedy check must exist
         raise SystemExit(f"greedy checks missing: {sorted(missing)}")
     save(suite, finished=True)
-    decision = decide(suite, greedy, counters, speculative, frozen=frozen, fused_all=fused_all)
-    _log(f"decision: {json.dumps(decision)}")
+    _log(f"decision: {json.dumps(verdict(suite))}")
 
 
 if __name__ == "__main__":

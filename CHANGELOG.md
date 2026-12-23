@@ -24,6 +24,15 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   check reproduces sgl-project/sglang#43725, reported by another user, and
   detects no deviation in the other cases at the stated power; see
   docs/conformance.md.
+- Conformance kit: `SamplingSettings` takes `presence_penalty` and
+  `frequency_penalty`. The reference and `vllm_engine` apply them; the
+  transformers, FlashSpec and SGLang adapters report them as unsupported.
+- A second pre-registered check of vLLM 0.35.0
+  (`benchmarks/configs/conformance_vllm_2.yaml`): n-gram and suffix drafts,
+  presence and frequency penalties, and a combined setting, with CUDA graphs
+  enabled. It detects no deviation at the stated power; docs/conformance.md
+  lists the limits, among them that the share of batches run with a graph was
+  not recorded.
 
 ## [0.5.0] — 2026-12-22 — Conformance kit: vLLM
 

@@ -17,6 +17,7 @@ from typing import cast
 import torch
 from transformers import PreTrainedModel
 from transformers.generation.logits_process import (
+    LogitsProcessor,
     LogitsProcessorList,
     MinPLogitsWarper,
     RepetitionPenaltyLogitsProcessor,
@@ -34,7 +35,10 @@ Continuation = tuple[int, ...]
 class SamplingSettings:
     """Sampling settings shared by the reference and the engine under test.
 
-    ``None`` leaves a setting off. Values follow ``transformers.generate``.
+    ``None`` leaves a setting off. Values follow ``transformers.generate``, except
+    ``presence_penalty`` and ``frequency_penalty``, which ``transformers`` does not have:
+    they follow the OpenAI API, count generated tokens only and are subtracted from the
+    logits after the repetition penalty and before the temperature.
     """
 
     temperature: float = 1.0
@@ -42,31 +46,74 @@ class SamplingSettings:
     top_p: float | None = None
     min_p: float | None = None
     repetition_penalty: float | None = None
+    presence_penalty: float | None = None
+    frequency_penalty: float | None = None
+
+    @property
+    def output_penalties(self) -> bool:
+        """Whether a presence or frequency penalty is on."""
+        return bool(self.presence_penalty or self.frequency_penalty)
 
     def as_generate_kwargs(self) -> dict[str, float | int | None]:
         """Keyword arguments for ``generate`` that request these settings."""
-        return asdict(self)
+        if self.output_penalties:
+            raise ValueError("generate() has no presence_penalty or frequency_penalty")
+        kwargs = asdict(self)
+        del kwargs["presence_penalty"], kwargs["frequency_penalty"]
+        return kwargs
 
     def label(self) -> str:
         """Short human-readable description, e.g. ``"T=0.7, top_k=5"``."""
         parts = [f"T={self.temperature:g}"]
-        for name in ("top_k", "top_p", "min_p", "repetition_penalty"):
+        for name in (
+            "top_k",
+            "top_p",
+            "min_p",
+            "repetition_penalty",
+            "presence_penalty",
+            "frequency_penalty",
+        ):
             value = getattr(self, name)
             if value is not None:
                 parts.append(f"{name}={value:g}")
         return ", ".join(parts)
 
 
-def logits_processors(settings: SamplingSettings) -> LogitsProcessorList:
+class _OutputPenalties(LogitsProcessor):
+    """Subtract ``frequency * count + presence * (count > 0)`` over the generated tokens."""
+
+    def __init__(self, prompt_len: int, presence: float, frequency: float) -> None:
+        self.prompt_len, self.presence, self.frequency = prompt_len, presence, frequency
+
+    def __call__(self, input_ids: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
+        generated = input_ids[:, self.prompt_len :]
+        counts = torch.zeros_like(scores)
+        counts.scatter_add_(1, generated, torch.ones_like(generated, dtype=scores.dtype))
+        return scores - self.frequency * counts - self.presence * (counts > 0).to(scores.dtype)
+
+
+def logits_processors(
+    settings: SamplingSettings, prompt_len: int | None = None
+) -> LogitsProcessorList:
     """Build the processors plain sampling applies, in the same order.
 
     ``transformers`` applies the repetition penalty first, then the
     temperature, top-k, top-p and min-p warpers. A plain-sampling control
     run checks this order against the library on every conformance run.
+    Presence and frequency penalties come between the repetition penalty and
+    the temperature; they count generated tokens only, so they need ``prompt_len``.
     """
     processors = LogitsProcessorList()
     if settings.repetition_penalty is not None and settings.repetition_penalty != 1.0:
         processors.append(RepetitionPenaltyLogitsProcessor(settings.repetition_penalty))
+    if settings.output_penalties:
+        if prompt_len is None:
+            raise ValueError("presence_penalty and frequency_penalty need prompt_len")
+        processors.append(
+            _OutputPenalties(
+                prompt_len, settings.presence_penalty or 0.0, settings.frequency_penalty or 0.0
+            )
+        )
     if settings.temperature != 1.0:
         processors.append(TemperatureLogitsWarper(settings.temperature))
     if settings.top_k is not None and settings.top_k > 0:
@@ -111,8 +158,8 @@ def exact_continuations(
     """
     if new_tokens < 1:
         raise ValueError("new_tokens must be at least 1")
-    processors = logits_processors(settings or SamplingSettings())
     prompt = prompt_ids.reshape(-1).to(torch.long)
+    processors = logits_processors(settings or SamplingSettings(), prompt_len=len(prompt))
     device = next(model.parameters()).device
     finished: dict[Continuation, float] = {}
     frontier: dict[Continuation, float] = {(): 1.0}
