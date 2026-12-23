@@ -1,0 +1,145 @@
+# Pre-registered conformance run: vLLM's n-gram and suffix drafts, output penalties and CUDA graphs.
+# Written before any GPU run of these cases; never edited after its scored run.
+# Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-2.
+#
+# Question: does vLLM 0.35.0 sample from the target model's exact distribution
+#   - with drafts taken from the prompt and the output (method "ngram") or also from earlier
+#     responses (method "suffix");
+#   - with presence_penalty, frequency_penalty and a combination of settings, with and without
+#     drafts. In a verify step the penalties must count the drafted tokens before each position;
+#   - in vLLM's default mode with CUDA graphs? The earlier runs (conformance_vllm_1, 1a, 1b) set
+#     enforce_eager and tested draft models only.
+# A pass means "no deviation detected at the stated power", never "lossless".
+#
+# Unlike the earlier runs, the prompt is chosen so that n-gram drafts are accepted: with the
+# default prompt, a CPU simulation of the drafter accepts almost none before the last token.
+# The chance that a request accepts its first 1, 2 and 3 n-gram drafts is 0.77, 0.65, 0.52 at
+# T1 and 0.49, 0.29, 0.15 at rep1.3, the lowest of the settings simulated for the first draft.
+
+name: conformance_vllm_2
+engine:
+  vllm: "0.35.0"
+  dtype: float32
+  enforce_eager: false       # vLLM's default: torch.compile and CUDA graphs
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 3
+  gpu: A10G
+  image: pip vllm==0.35.0, transformers==5.25.1 (the image of conformance_vllm_1, no FlashInfer kernels)
+
+oracle:                      # the weights of conformance_vllm_1
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    wide:
+      draft_noise: 0.5
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: [12, 7, 14, 14, 14, 14, 7, 7, 7, 7]
+new_tokens: 4                # one plain token, then all three draft positions of the first round
+
+settings:
+  T1: {}
+  topp0.9: {top_p: 0.9}
+  rep1.3: {repetition_penalty: 1.3}
+  pres1: {presence_penalty: 1.0}
+  freq1: {frequency_penalty: 1.0}
+  combo: {temperature: 0.8, top_p: 0.91, repetition_penalty: 1.1, presence_penalty: 0.5, frequency_penalty: 0.5}
+# No cumulative probability of any reachable prefix is within 0.005 of the top_p cutoffs, so
+# float32 rounding cannot move a token across them.
+
+# Plain sampling, ngram and suffix use only the target, which both pairs share, so they run once.
+methods:
+  plain: {spec: null, family: control, seed_modes: [seeded], pairs: [close]}
+  ngram:
+    spec: {method: ngram, prompt_lookup_min: 1, prompt_lookup_max: 3}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  suffix:                    # drafts also from earlier responses, vLLM's default corpus size
+    spec: {method: suffix}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  prob-standard:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
+    family: test
+    seed_modes: [seeded]
+  prob-block:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+  # The engine is asked for no presence or frequency penalty; the reference applies them.
+  dropped-penalties:
+    spec: null
+    engine_drops: [presence_penalty, frequency_penalty]
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [pres1, freq1, combo]
+  ngram-fly:                 # a lossy verification method of vLLM on n-gram drafts
+    spec: {method: ngram, prompt_lookup_min: 1, prompt_lookup_max: 3, rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, freq1]
+
+# controls 1 x 6; tests 6 (ngram) + 6 (suffix) + 2 pairs x 2 methods x 6; must-fail 3 + 2.
+expected_cases: {control: 6, test: 36, must_fail: 5}
+require_accepted_per_position: true
+
+statistics:
+  n_per_case: 50000
+  seed: 3000                 # case i uses 3000 + i; engine seeds are 1000 * 3000 + index. Earlier vLLM runs used seeds below 2100.
+  alpha_familywise: 0.01
+  test: >-
+    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
+    (expected count >= 5 per bin, the rest pooled into one bin).
+  correction: >-
+    Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged
+    at alpha divided by the number of tests that ran.
+  impossible_sample: Any sample with exact probability 0 fails its case outright.
+  delta_per_setting:         # binned TV rejected with about 90% power at alpha 0.01/36, n = 50000
+    T1: {bins: 183, delta: 0.0233, pooled: 0.01388}
+    topp0.9: {bins: 11, delta: 0.0140, pooled: 0.00002}
+    rep1.3: {bins: 531, delta: 0.0294, pooled: 0.03434}
+    pres1: {bins: 272, delta: 0.0254, pooled: 0.01691}
+    freq1: {bins: 283, delta: 0.0256, pooled: 0.01707}
+    combo: {bins: 46, delta: 0.0178, pooled: 0.0}
+  what_a_counting_bug_would_do: >-
+    Computed on CPU for the n-gram drafter: if penalties ignored the drafted tokens of the same
+    verify step, the distribution would move by TV 0.25 (freq1) and about 0.2 (combo), but only
+    0.007 (pres1), below delta. So freq1 and combo test that counting; pres1 does not.
+  independence: >-
+    Every request has its own seed. Suffix drafts depend on earlier responses of the same
+    engine; with a correct verification rule the output's distribution does not depend on the
+    draft, so the samples stay independent under the null hypothesis.
+
+greedy_check:
+  near_tie_gap: 1.0e-4       # the reference's gaps on this prompt are 0.70 or more
+  controls: A control (plain) greedy result other than an exact match makes the run INVALID.
+
+speculation_check: >-
+  A speculative case that proposed no draft tokens makes the run INVALID. So does a test case
+  in which no request accepted a draft at some draft position (accepted_tokens_per_pos).
+
+decision_rule:
+  INVALID: >-
+    No decision block in the report; any control fails (chi-square or greedy); any must-fail
+    control passes; any planned case is missing or did not run; a speculation check fails.
+  FINDING: >-
+    Any failing test case, or a greedy mismatch at a gap of at least near_tie_gap. Before
+    anything is made public: repeat with other seeds and with enforce_eager, reduce to a
+    minimal script, find the cause in vLLM's code and search the tracker for a report of it.
+  KNOWN_BUG_REPRODUCTION: Decided by hand if every failing case matches an upstream issue exactly.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise. Reported with the deltas and what is not covered: deviations below delta or
+    inside the pooled bin, draft positions after the third, mixed settings in one batch, other
+    combinations, real vocabularies, other GPUs, dtypes and vLLM versions.
