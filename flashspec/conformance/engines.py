@@ -197,7 +197,9 @@ def flashspec_engine(
 
 #: Width of each case's block of request seeds (vLLM and SGLang). A case run with seed
 #: ``s`` uses request seeds ``s * VLLM_SEED_STRIDE + i`` for ``i < n``, so cases with
-#: distinct seeds never share a request seed as long as ``n < VLLM_SEED_STRIDE``.
+#: distinct seeds never share a request seed as long as ``n < VLLM_SEED_STRIDE``. vLLM mixes
+#: draft step ``t`` in as ``seed ^ (t << 32)``, so with 3 draft tokens case seeds that differ
+#: by 256, 512 or 768 can share draft-step seeds: keep the seeds of one suite closer together.
 VLLM_SEED_STRIDE = 1 << 24
 
 
@@ -233,6 +235,7 @@ class _VllmSampler:
     llm: Any
     seeded: bool = True
     eos_token_id: int | None = None
+    requests_per_call: int | None = None
     _calls: int = 0
 
     def _params(self, settings: SamplingSettings, new_tokens: int, seed: int | None) -> Any:  # noqa: ANN401
@@ -279,7 +282,7 @@ class _VllmSampler:
         n: int,
         seed: int,
     ) -> list[tuple[int, ...]]:
-        """Draw ``n`` continuations in one ``generate`` call.
+        """Draw ``n`` continuations, in one ``generate`` call unless ``requests_per_call`` is set.
 
         Seeded mode gives request ``i`` the seed ``seed * VLLM_SEED_STRIDE + i``.
         vLLM derives every random draw by hashing the request seed and the
@@ -291,12 +294,24 @@ class _VllmSampler:
         ``seed`` at start-up: engines built with the same seed give the same
         draws, so give each engine its own seed.
         """
+        return self._draw(prompt_ids, new_tokens, settings, _request_seeds(seed, n, self.seeded))
+
+    def _draw(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        seeds: list[int | None],
+    ) -> list[tuple[int, ...]]:
         from vllm.inputs import TokensPrompt
 
-        seeds = _request_seeds(seed, n, self.seeded)
         params = [self._params(settings, new_tokens, s) for s in seeds]
         prompt = TokensPrompt(prompt_token_ids=[int(t) for t in prompt_ids.reshape(-1).tolist()])
-        outputs = self.llm.generate([prompt] * n, params, use_tqdm=False)
+        size = self.requests_per_call or len(params)
+        outputs: list[Any] = []
+        for start in range(0, len(params), size):
+            group = params[start : start + size]
+            outputs += self.llm.generate([prompt] * len(group), group, use_tqdm=False)
         samples = [tuple(int(t) for t in out.outputs[0].token_ids) for out in outputs]
         _check_lengths("vLLM", samples, new_tokens, self.eos_token_id)
         return samples
@@ -304,11 +319,14 @@ class _VllmSampler:
     def __call__(
         self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
     ) -> tuple[int, ...]:
-        # One seed block per call, so repeated single calls on this sampler never
-        # repeat a seed. A new sampler starts again at block 1: for distinct seeds
-        # across cases, reuse one sampler or let run_case use sample_many.
+        # Call k takes request seed k of block 1, so repeated single calls on this sampler
+        # never repeat a seed. One block per call would not do: vLLM derives the seed of draft
+        # step t as seed ^ (t << 32), which maps block b to block b ^ 256. A new sampler starts
+        # again at the first seed: for distinct seeds across cases, reuse one sampler or let
+        # run_case use sample_many.
         self._calls += 1
-        return self.sample_many(prompt_ids, new_tokens, settings, 1, self._calls)[0]
+        seed = VLLM_SEED_STRIDE + self._calls if self.seeded else None
+        return self._draw(prompt_ids, new_tokens, settings, [seed])[0]
 
 
 def vllm_engine(
@@ -316,6 +334,7 @@ def vllm_engine(
     *,
     seeded: bool = True,
     eos_token_id: int | None = None,
+    requests_per_call: int | None = None,
 ) -> Sampler:
     """Sample from a ready ``vllm.LLM``, plain or with a ``speculative_config``.
 
@@ -338,12 +357,18 @@ def vllm_engine(
         continuation where the reference does (with ``skip_tokenizer_init``
         vLLM has no tokenizer EOS of its own). Outputs that are neither
         ``new_tokens`` long nor end in this token raise ``RuntimeError``.
+    requests_per_call : int or None
+        Send at most this many requests per ``generate`` call and wait for them before the
+        next call, which bounds vLLM's batch size. The request seeds stay the same. ``None``
+        sends a whole case in one call.
 
     Settings vLLM cannot sample as the reference defines them are reported as
     unsupported: temperature 0 (greedy), temperatures below 1e-2 or above 2,
     and ``min_p`` together with ``top_p`` (applied in the opposite order).
     """
-    return _VllmSampler(llm, seeded, eos_token_id)
+    if requests_per_call is not None and requests_per_call < 1:
+        raise ValueError(f"requests_per_call must be at least 1, got {requests_per_call}")
+    return _VllmSampler(llm, seeded, eos_token_id, requests_per_call)
 
 
 #: How long :func:`sglang_engine` waits for SGLang to become idle before a cache flush.

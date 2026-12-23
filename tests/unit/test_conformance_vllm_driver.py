@@ -14,6 +14,7 @@ import pytest
 import torch
 import yaml
 
+from flashspec.conformance import VLLM_SEED_STRIDE
 from scripts import conformance_vllm as drv
 
 CONFIG = Path(__file__).resolve().parents[2] / "benchmarks" / "configs" / "conformance_vllm_1.yaml"
@@ -493,9 +494,8 @@ class _FakeLLM:
         self.requests += len(prompts)
         usual = ["PIECEWISE"] * 4 if self.mixed else ["PIECEWISE", "FULL", "FULL", "FULL"]
         for mode in ["NONE"] * 4 if self.eager else self.batch_modes or usual:
-            graph = types.SimpleNamespace(runtime_mode=f"CUDAGraphMode.{mode}")
-            stats = types.SimpleNamespace(cudagraph_stats=graph)
-            self.llm_engine.logger_manager.record(scheduler_stats=stats, iteration_stats=None)
+            self._record(types.SimpleNamespace(runtime_mode=f"CUDAGraphMode.{mode}"))
+        self._record(None)  # vLLM ends a call with a step that runs no tokens
         params = params if isinstance(params, list) else [params]
         prompt, p = prompts[0].prompt_token_ids, params[0]
         if p.temperature == 0:
@@ -524,6 +524,10 @@ class _FakeLLM:
             types.SimpleNamespace(outputs=[types.SimpleNamespace(token_ids=conts[i])])
             for i in picks.tolist()
         ]
+
+    def _record(self, graph: Any) -> None:  # noqa: ANN401
+        stats = types.SimpleNamespace(cudagraph_stats=graph)
+        self.llm_engine.logger_manager.record(scheduler_stats=stats, iteration_stats=None)
 
     def get_metrics(self) -> list[Any]:
         if self.spec is None:
@@ -642,13 +646,13 @@ def test_config_3_counts_the_batches_that_ran_on_graphs(
         name.split("/")[1]: counters["batches_by_graph_mode"]
         for name, counters in report["spec_counters"].items()
     }
-    assert modes["plain-eager"] == {"NONE": 4 * 42}  # 2000 requests in waves of 48
+    assert modes["plain-eager"] == {"NONE": 4 * 42, "no_batch": 42}  # 2000 requests in waves of 48
     assert [b["enforce_eager"] for b in _FakeLLM.built] == [True, False, False, False, False]
     assert all(b["cudagraph_metrics"] is True for b in _FakeLLM.built)
     decision = report["decision"]
     if used:
-        assert modes["ngram"] == {"PIECEWISE": 42, "FULL": 126}
-        assert modes["ngram-mixed"] == {"PIECEWISE": 4}  # one call, no waves
+        assert modes["ngram"] == {"PIECEWISE": 42, "FULL": 126, "no_batch": 42}
+        assert modes["ngram-mixed"] == {"PIECEWISE": 4, "no_batch": 1}  # one call, no waves
         assert decision["verdict"] == "NO_DEVIATION_DETECTED", decision
     else:
         assert decision["verdict"] == "INVALID"
@@ -662,40 +666,31 @@ def test_config_3_counts_the_batches_that_ran_on_graphs(
         ({"FULL": 3, "PIECEWISE": 1}, {"any": 0.99, "FULL": 0.5}, True),
         ({"FULL": 3, "PIECEWISE": 1, "NONE": 1}, {"any": 0.99}, False),
         ({"FULL": 1, "PIECEWISE": 3}, {"any": 0.99, "FULL": 0.5}, False),
-        ({"FULL": 99, "unrecorded": 2}, {"any": 0.99}, False),
-        ({"NONE": 5}, None, True),
+        ({"FULL": 3, "PIECEWISE": 1, "no_batch": 9}, {"any": 0.99, "FULL": 0.5}, True),
+        ({"no_batch": 9}, {"any": 0.0}, False),
+        ({"NONE": 5, "no_batch": 2}, None, True),
         ({"NONE": 5, "FULL": 1}, None, False),
         ({}, None, False),
         ({}, {"any": 0.0}, False),
     ],
 )
 def test_graph_rule(batches: dict[str, int], floor: dict[str, float] | None, valid: bool) -> None:
-    """Shares are over all batches; an engine without graphs must report none."""
+    """Shares are over batches, not empty steps; an engine without graphs must report none."""
     suite = {"plan": {"cases": ["a"]}, "cases": [{"name": "a", "status": "ran"}]}
     counters = {"a": {"batches_by_graph_mode": batches}}
     decision = drv.decide(suite, [], counters, set(), True, graph_floor={"a": floor})
     assert decision["verdict"] == ("NO_DEVIATION_DETECTED" if valid else "INVALID")
 
 
-def test_waves_never_share_a_seed_block() -> None:
-    """Every request of two neighbouring cases gets its own request seed."""
-
-    class Recorder:
-        def __init__(self) -> None:
-            self.sizes: list[int] = []
-            self.seeds: list[int] = []
-
-        def sample_many(self, ids: None, new: int, settings: None, n: int, seed: int) -> list[Any]:
-            self.sizes.append(n)
-            self.seeds += [seed * (1 << 24) + i for i in range(n)]
-            return [(0,)] * n
-
-    inner = Recorder()
-    waves = drv.Waves(inner, 48)
-    for seed in (3200, 3201):
-        assert len(waves.sample_many(None, 4, None, 50_000, seed)) == 50_000
-    assert len(set(inner.seeds)) == len(inner.seeds) == 100_000
-    assert inner.sizes[:1042] == [48] * 1041 + [32]
-    assert min(inner.seeds) >= 3200 * (1 << 37)  # above every seed of the earlier runs
-    with pytest.raises(ValueError, match="share request seeds"):
-        waves.sample_many(None, 4, None, 48 * (1 << 13) + 1, 3200)
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3"])
+def test_no_two_requests_of_a_run_share_a_draft_step_seed(name: str) -> None:
+    """Mixing in draft step t as seed ^ (t << 32) must not map one case onto another."""
+    config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
+    first = config["statistics"]["seed"]
+    assert config["statistics"]["n_per_case"] <= VLLM_SEED_STRIDE
+    blocks = [
+        (seed * VLLM_SEED_STRIDE ^ (step << 32)) // VLLM_SEED_STRIDE
+        for seed in range(first, first + len(plan))
+        for step in range(config["engine"]["num_speculative_tokens"] + 1)
+    ]
+    assert len(set(blocks)) == len(blocks)

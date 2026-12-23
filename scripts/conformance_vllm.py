@@ -173,43 +173,13 @@ class Dropping:
         return list(self.sampler.sample_many(prompt_ids, new_tokens, off, n, seed))
 
 
-class Waves:
-    """Send a case's requests in groups, waiting for each group to finish.
-
-    A group's prompts then run in one batch and its verify steps in batches without prompts.
-    Group ``k`` of a case with seed ``s`` gets the adapter's seed block ``s * BLOCKS + k``.
-    """
-
-    BLOCKS = 1 << 13
-
-    def __init__(self, sampler: Any, size: int) -> None:  # noqa: ANN401
-        self.sampler, self.size = sampler, size
-
-    def sample_many(
-        self,
-        prompt_ids: torch.Tensor,
-        new_tokens: int,
-        settings: SamplingSettings,
-        n: int,
-        seed: int,
-    ) -> list[tuple[int, ...]]:
-        """Draw ``n`` samples, at most ``size`` at a time."""
-        starts = range(0, n, self.size)
-        if seed < 1 or len(starts) > self.BLOCKS:
-            raise ValueError(f"seed {seed} with {len(starts)} groups would share request seeds")
-        samples: list[tuple[int, ...]] = []
-        for k, start in enumerate(starts):
-            size = min(self.size, n - start)
-            block = seed * self.BLOCKS + k
-            samples += self.sampler.sample_many(prompt_ids, new_tokens, settings, size, block)
-        return samples
-
-
 class GraphBatches:
     """Count the target model's batches by the CUDA graph mode vLLM ran them in.
 
     vLLM reports the mode of every batch (FULL, PIECEWISE or NONE) in its scheduler stats when
-    ``cudagraph_metrics`` is on. The draft model's own forward passes are not in these stats.
+    ``cudagraph_metrics`` is on. Steps that run no tokens, such as the one after the last request
+    of a call, have no mode; they are counted as ``no_batch``. The draft model's own forward
+    passes are not in these stats.
     """
 
     def __init__(self) -> None:
@@ -224,7 +194,7 @@ class GraphBatches:
             stats = kwargs["scheduler_stats"]
             if stats is not None:
                 graph = stats.cudagraph_stats
-                mode = "unrecorded" if graph is None else graph.runtime_mode.rsplit(".", 1)[-1]
+                mode = "no_batch" if graph is None else graph.runtime_mode.rsplit(".", 1)[-1]
                 self.modes[mode] += 1
             return original(*args, **kwargs)
 
@@ -236,6 +206,7 @@ def graph_reasons(name: str, batches: dict[str, int], floor: dict[str, float] | 
 
     ``any`` is the share of batches run with a graph of either kind.
     """
+    batches = {k: v for k, v in batches.items() if k != "no_batch"}
     total = sum(batches.values())
     on_graph = batches.get("FULL", 0) + batches.get("PIECEWISE", 0)
     if total == 0:
@@ -629,12 +600,10 @@ def main() -> None:
 
     def sampler(pair_dir: Path, method: str, seeded: bool, case_name: str) -> Counted:
         llm = engines.get(pair_dir, method)
-        inner: Any = vllm_engine(llm, seeded=seeded)
+        wave = config["methods"][method].get("wave", config.get("wave"))
+        inner: Any = vllm_engine(llm, seeded=seeded, requests_per_call=wave)
         if config["methods"][method].get("engine_drops"):
             inner = Dropping(inner, config["methods"][method]["engine_drops"])
-        wave = config["methods"][method].get("wave", config.get("wave"))
-        if wave:
-            inner = Waves(inner, wave)
         return Counted(inner, llm, counters, case_name, fused, graphs)
 
     cases: list[Case] = []

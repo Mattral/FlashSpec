@@ -195,6 +195,11 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
     return lines
 
 
+def _share(part: int, whole: int) -> str:
+    """Return a percentage rounded down, so 100% means all."""
+    return f"{10000 * part // whole / 100:g}%"
+
+
 def _vllm_methods(
     report: dict[str, Any], config: dict[str, Any], tests: list[dict[str, Any]]
 ) -> list[str]:
@@ -234,7 +239,7 @@ def _vllm_methods(
                 for mode in ("FULL", "PIECEWISE", "NONE")
             ]
             lines[-1] += (
-                f" {(modes[0] + modes[1]) / sum(modes):.2%} | "
+                f" {_share(modes[0] + modes[1], sum(modes))} | "
                 + " / ".join(f"{m:,}" for m in modes)
                 + " |"
             )

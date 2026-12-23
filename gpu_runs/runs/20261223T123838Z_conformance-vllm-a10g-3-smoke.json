@@ -1,0 +1,17 @@
+{
+ "label": "a10g-3-smoke",
+ "stamp_utc": "20261223T123838Z",
+ "app_id": "ap-jw6hjEsalaiaqnuCPlXZVJ",
+ "gpu_requested": "A10G",
+ "commit": "1ca0fa2e11386a3683ad63121fce38c1184e6a24",
+ "config": "benchmarks/configs/conformance_vllm_3.yaml",
+ "extra_args": [
+  "--n",
+  "1000",
+  "--seed",
+  "3400"
+ ],
+ "status": "error",
+ "function_call_id": "fc-01MAHEJAJXYGYKJYZYS85NSZ4E",
+ "error": "RemoteError: "
+}
