@@ -21,6 +21,7 @@ The verdict follows the config's decision rule (see ``decide``).
 from __future__ import annotations
 
 import argparse
+import collections
 import gc
 import hashlib
 import json
@@ -90,6 +91,9 @@ class Engines:
                 "disable_log_stats": False,  # keeps the speculative-decoding counters
                 "seed": self.seeds[key],
             }
+            if eng.get("cudagraph_metrics"):
+                kwargs["cudagraph_metrics"] = True
+            kwargs.update(self.config["methods"][method].get("engine_kwargs", {}))
             spec = self.config["methods"][method]["spec"]
             if spec is not None:
                 kwargs["speculative_config"] = speculative_config(spec, eng, pair_dir)
@@ -167,6 +171,82 @@ class Dropping:
             raise ValueError(f"none of {self.names} is on, so nothing would be dropped")
         off = replace(settings, **dict.fromkeys(self.names))
         return list(self.sampler.sample_many(prompt_ids, new_tokens, off, n, seed))
+
+
+class Waves:
+    """Send a case's requests in groups, waiting for each group to finish.
+
+    A group's prompts then run in one batch and its verify steps in batches without prompts.
+    Group ``k`` of a case with seed ``s`` gets the adapter's seed block ``s * BLOCKS + k``.
+    """
+
+    BLOCKS = 1 << 13
+
+    def __init__(self, sampler: Any, size: int) -> None:  # noqa: ANN401
+        self.sampler, self.size = sampler, size
+
+    def sample_many(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        n: int,
+        seed: int,
+    ) -> list[tuple[int, ...]]:
+        """Draw ``n`` samples, at most ``size`` at a time."""
+        starts = range(0, n, self.size)
+        if seed < 1 or len(starts) > self.BLOCKS:
+            raise ValueError(f"seed {seed} with {len(starts)} groups would share request seeds")
+        samples: list[tuple[int, ...]] = []
+        for k, start in enumerate(starts):
+            size = min(self.size, n - start)
+            block = seed * self.BLOCKS + k
+            samples += self.sampler.sample_many(prompt_ids, new_tokens, settings, size, block)
+        return samples
+
+
+class GraphBatches:
+    """Count the target model's batches by the CUDA graph mode vLLM ran them in.
+
+    vLLM reports the mode of every batch (FULL, PIECEWISE or NONE) in its scheduler stats when
+    ``cudagraph_metrics`` is on. The draft model's own forward passes are not in these stats.
+    """
+
+    def __init__(self) -> None:
+        self.modes: collections.Counter[str] = collections.Counter()
+
+    def attach(self, llm: Any) -> None:  # noqa: ANN401
+        """Read the stats of every engine step before vLLM's own loggers do."""
+        manager = llm.llm_engine.logger_manager
+        original = manager.record
+
+        def record(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+            stats = kwargs["scheduler_stats"]
+            if stats is not None:
+                graph = stats.cudagraph_stats
+                mode = "unrecorded" if graph is None else graph.runtime_mode.rsplit(".", 1)[-1]
+                self.modes[mode] += 1
+            return original(*args, **kwargs)
+
+        manager.record = record
+
+
+def graph_reasons(name: str, batches: dict[str, int], floor: dict[str, float] | None) -> list[str]:
+    """Say why a case's batches break its rule: least shares per mode, or None for no graphs.
+
+    ``any`` is the share of batches run with a graph of either kind.
+    """
+    total = sum(batches.values())
+    on_graph = batches.get("FULL", 0) + batches.get("PIECEWISE", 0)
+    if total == 0:
+        return [f"graph use not recorded: {name}"]
+    if floor is None:
+        ran_eager = batches.get("NONE", 0) == total
+        return [] if ran_eager else [f"batches with graphs in an engine without: {name} {batches}"]
+    shares = {k: (on_graph if k == "any" else batches.get(k, 0)) / total for k in floor}
+    if all(shares[k] >= least for k, least in floor.items()):
+        return []
+    return [f"too few batches with graphs: {name} {batches}, needs shares {floor}"]
 
 
 def engine_info(llm: Any, enforce_eager: bool) -> dict[str, Any]:  # noqa: ANN401
@@ -258,18 +338,23 @@ class Counted:
         sink: dict[str, Any],
         name: str,
         fused: FusedRows | None = None,
+        graphs: GraphBatches | None = None,
     ) -> None:
         self.sampler, self.llm, self.sink, self.name, self.fused = sampler, llm, sink, name, fused
+        self.graphs = graphs
 
     def sample_many(self, *args: Any, **kwargs: Any) -> list[tuple[int, ...]]:  # noqa: ANN401
         """Draw the batch and store the counter increase under the case name."""
         before = spec_counters(self.llm)
         rows = self.fused.rows if self.fused else 0
+        modes = self.graphs.modes.copy() if self.graphs else None
         samples = self.sampler.sample_many(*args, **kwargs)
         self.sink[self.name] = _delta(spec_counters(self.llm), before)
         if self.fused:
             self.sink[self.name]["fused_rows"] = self.fused.rows - rows
             self.sink[self.name]["tokens"] = sum(len(sample) for sample in samples)
+        if self.graphs:
+            self.sink[self.name]["batches_by_graph_mode"] = dict(self.graphs.modes - modes)
         return list(samples)
 
     def __call__(self, *args: Any, **kwargs: Any) -> tuple[int, ...]:  # noqa: ANN401
@@ -358,6 +443,7 @@ def decide(
     fused_all: set[str] | None = None,
     accept_floor: dict[str, list[float]] | None = None,
     engines: dict[str, dict[str, Any]] | None = None,
+    graph_floor: dict[str, dict[str, float] | None] | None = None,
 ) -> dict[str, Any]:
     """Apply the config's decision rule; return verdict and reasons.
 
@@ -367,7 +453,8 @@ def decide(
     fused sampler (one row per token drawn). ``accept_floor`` maps case
     names to the least number of drafts that must have been accepted at each draft position.
     ``engines`` maps engines to their :func:`engine_info`; one that was built to use CUDA
-    graphs (``enforce_eager`` false) must report a graph mode.
+    graphs (``enforce_eager`` false) must report a graph mode. ``graph_floor`` maps case
+    names to the rule :func:`graph_reasons` checks.
     """
     reasons = list(suite.get("invalid_reasons", []))
     planned = suite["plan"]["cases"]
@@ -391,6 +478,9 @@ def decide(
     for name, info in sorted((engines or {}).items()):
         if not info["enforce_eager"] and info["cudagraph_mode"] in (None, "NONE"):
             reasons.append(f"no CUDA graphs: {name}")
+    for name, shares in sorted((graph_floor or {}).items()):
+        batches = counters.get(name, {}).get("batches_by_graph_mode", {})
+        reasons += graph_reasons(name, batches, shares)
     for g in greedy:
         if g["family"] == "control" and g["status"] != "match":
             reasons.append(f"greedy control {g['name']}: {g['status']}")
@@ -498,11 +588,16 @@ def main() -> None:
     paths = {built[p][1]: (p, *greedy_path(built[p][0], prompt, new_tokens)) for p in pairs}
 
     built_engines: dict[str, dict[str, Any]] = {}
+    graphs = GraphBatches() if config["engine"].get("cudagraph_metrics") else None
+
+    def eager(method: str) -> bool:
+        overrides = config["methods"][method].get("engine_kwargs", {})
+        return bool(overrides.get("enforce_eager", config["engine"]["enforce_eager"]))
 
     def run_greedy(pair_dir: Path, method: str, llm: Any) -> None:  # noqa: ANN401
-        built_engines[f"{pair_dir.name}/{method}"] = engine_info(
-            llm, config["engine"]["enforce_eager"]
-        )
+        built_engines[f"{pair_dir.name}/{method}"] = engine_info(llm, eager(method))
+        if graphs:
+            graphs.attach(llm)
         family = config["methods"][method]["family"]
         name = f"{paths[pair_dir][0]}/{method}/greedy"
         if family not in ("control", "test") or any(g["name"] == name for g in greedy):
@@ -530,13 +625,17 @@ def main() -> None:
     speculative: set[str] = set()
     fused_all: set[str] = set()  # unseeded plain tests: every token on the fused path
     accept_floor: dict[str, list[float]] = {}  # least accepted drafts per position
+    graph_floor: dict[str, dict[str, float] | None] = {}  # least graph use, None: no graphs
 
     def sampler(pair_dir: Path, method: str, seeded: bool, case_name: str) -> Counted:
         llm = engines.get(pair_dir, method)
         inner: Any = vllm_engine(llm, seeded=seeded)
         if config["methods"][method].get("engine_drops"):
             inner = Dropping(inner, config["methods"][method]["engine_drops"])
-        return Counted(inner, llm, counters, case_name, fused)
+        wave = config["methods"][method].get("wave", config.get("wave"))
+        if wave:
+            inner = Waves(inner, wave)
+        return Counted(inner, llm, counters, case_name, fused, graphs)
 
     cases: list[Case] = []
     for pair, method, mode, name in plan:
@@ -547,6 +646,9 @@ def main() -> None:
             speculative.add(case_name)
             if "min_accept_share" in config and family == "test":
                 accept_floor[case_name] = [n * x for x in config["min_accept_share"][pair]]
+        if graphs:
+            shares = config["methods"][method].get("min_graph_share", config["min_graph_share"])
+            graph_floor[case_name] = None if eager(method) else shares
         if must_draw_fused(config, method, mode):
             fused_all.add(case_name)
         cases.append(
@@ -599,7 +701,15 @@ def main() -> None:
 
     def verdict(suite: dict[str, Any]) -> dict[str, Any]:
         return decide(
-            suite, greedy, counters, speculative, frozen, fused_all, accept_floor, built_engines
+            suite,
+            greedy,
+            counters,
+            speculative,
+            frozen,
+            fused_all,
+            accept_floor,
+            built_engines,
+            graph_floor,
         )
 
     def save(suite: dict[str, Any], finished: bool) -> None:
