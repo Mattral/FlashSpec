@@ -1,0 +1,30 @@
+{
+ "label": "a10g-2-smoke-2",
+ "stamp_utc": "20261223T053926Z",
+ "app_id": "ap-Kwi9Dxx8z8cA7cGmg4KVuJ",
+ "gpu_requested": "A10G",
+ "commit": "551bafaf522b3c8d5c98566cb5d33422cdcfee46",
+ "config": "benchmarks/configs/conformance_vllm_2.yaml",
+ "extra_args": [
+  "--n",
+  "1000",
+  "--seed",
+  "2900",
+  "--pairs",
+  "close",
+  "--methods",
+  "plain,ngram-block,suffix-local,ngram-fly"
+ ],
+ "status": "finished",
+ "function_call_id": "fc-01MAGPJR6G56EZ9KJXQXV6582N",
+ "flashinfer_lines": [
+  "FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.",
+  "FlashInfer top-p/top-k sampling unavailable: FlashInfer kernels are disabled; falling back. Set VLLM_USE_FLASHINFER_SAMPLER=0 to silence."
+ ],
+ "graph_captures": 4,
+ "returncode": 0,
+ "container_seconds": 223.1,
+ "env": {
+  "nvidia_smi": "NVIDIA A10, 620.70.10, 23028 MiB"
+ }
+}

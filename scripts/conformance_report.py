@@ -190,6 +190,38 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
                 f" {fused([c for c in group if speculative(c)])} |"
             )
         lines.append(row)
+    if "min_accept_share" in config:
+        lines += _vllm_methods(report, config, tests)
+    return lines
+
+
+def _vllm_methods(
+    report: dict[str, Any], config: dict[str, Any], tests: list[dict[str, Any]]
+) -> list[str]:
+    """One row per draft method and oracle pair, with the drafts accepted per request."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for case in tests:
+        pair, method = case["name"].split("/")[:2]
+        groups[pair, method].append(case)
+    lines = [
+        "",
+        "| method | draft model | tests | smallest p | accepted drafts per request, by position |",
+        "|---|---|---|---|---|",
+    ]
+    for (pair, method), group in groups.items():
+        accepted = [
+            sum(report["spec_counters"][c["name"]]["accepted_tokens_per_pos"][i] for c in group)
+            / (len(group) * report["meta"]["n"])
+            for i in range(config["engine"]["num_speculative_tokens"])
+        ]
+        draft_model = config["methods"][method]["spec"].get("method") is None
+        lines.append(
+            f"| `{method}` | {pair if draft_model else 'none'} | "
+            f"{sum(c['verdict'] == 'pass' for c in group)} of {len(group)} pass | "
+            f"{_sig(min(c['gof']['p_value'] for c in group))} | "
+            + " / ".join(_sig(x) for x in accepted)
+            + " |"
+        )
     return lines
 
 
