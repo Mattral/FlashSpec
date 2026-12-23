@@ -412,19 +412,45 @@ def test_dropping_control_switches_the_named_settings_off() -> None:
         control.sample_many("prompt", 4, off, 7, 9)
 
 
-@pytest.mark.parametrize("accepted", [[5, 2, 0], [], None])
-def test_a_draft_position_never_accepted_makes_the_run_invalid(accepted: list[int] | None) -> None:
-    """Without an accepted draft at every position, a pass says nothing about that position."""
+@pytest.mark.parametrize("accepted", [[500, 200, 99], [500, 200], [], None])
+def test_too_few_accepted_drafts_make_the_run_invalid(accepted: list[int] | None) -> None:
+    """Without accepted drafts at a position, a pass says nothing about that position."""
     suite = {"plan": {"cases": ["a"]}, "cases": [{"name": "a", "status": "ran"}]}
-    record = {"draft_tokens": 9}
+    record: dict[str, Any] = {"draft_tokens": 9}
     if accepted is not None:
         record["accepted_tokens_per_pos"] = accepted
-    decision = drv.decide(suite, [], {"a": record}, {"a"}, True, accept_all={"a"})
+
+    def verdict(floor: list[float]) -> dict[str, Any]:
+        return drv.decide(suite, [], {"a": record}, {"a"}, True, accept_floor={"a": floor})
+
+    decision = verdict([100.0, 100.0, 100.0])
     assert decision["verdict"] == "INVALID"
-    assert "never accepted: a" in decision["invalid_reasons"][0]
-    record["accepted_tokens_per_pos"] = [5, 2, 1]
-    good = drv.decide(suite, [], {"a": record}, {"a"}, True, accept_all={"a"})
-    assert good["verdict"] == "NO_DEVIATION_DETECTED"
+    assert "too few accepted drafts: a" in decision["invalid_reasons"][0]
+    record["accepted_tokens_per_pos"] = [100, 0, 0]
+    assert verdict([100.0, 0.0, 0.0])["verdict"] == "NO_DEVIATION_DETECTED"
+
+
+@pytest.mark.parametrize(
+    ("eager", "mode", "verdict"),
+    [
+        (False, "FULL", "NO_DEVIATION_DETECTED"),
+        (False, "NONE", "INVALID"),
+        (False, None, "INVALID"),
+        (True, "NONE", "NO_DEVIATION_DETECTED"),
+    ],
+)
+def test_an_engine_without_cuda_graphs_is_invalid_unless_eager(
+    eager: bool, mode: str | None, verdict: str
+) -> None:
+    """The mode is read from the engine's resolved config, by enum name."""
+    enum = types.SimpleNamespace(name=mode) if mode else None
+    compilation = types.SimpleNamespace(cudagraph_mode=enum, cudagraph_capture_sizes=[1])
+    config = types.SimpleNamespace(compilation_config=compilation)
+    llm = types.SimpleNamespace(llm_engine=types.SimpleNamespace(vllm_config=config))
+    info = drv.engine_info(llm, eager)
+    assert info["cudagraph_mode"] == mode
+    suite = {"plan": {"cases": ["a"]}, "cases": [{"name": "a", "status": "ran"}]}
+    assert drv.decide(suite, [], {}, set(), True, engines={"p/m": info})["verdict"] == verdict
 
 
 class _FakeLLM:
@@ -447,6 +473,10 @@ class _FakeLLM:
             kwargs["model"], dtype=torch.float32
         ).eval()
         self.requests = 0
+        mode = types.SimpleNamespace(cudagraph_mode="FULL", cudagraph_capture_sizes=[1])
+        self.llm_engine = types.SimpleNamespace(
+            vllm_config=types.SimpleNamespace(compilation_config=mode)
+        )
         self.laws: dict[Any, Any] = {}
 
     def generate(self, prompts: Any, params: Any, use_tqdm: bool = True) -> list[Any]:  # noqa: ANN401
@@ -491,7 +521,10 @@ class _FakeLLM:
         return [
             types.SimpleNamespace(name=f"{name}draft_tokens", value=3 * self.requests),
             types.SimpleNamespace(
-                name=f"{name}accepted_tokens_per_pos", values=[self.requests] * 3
+                name=f"{name}accepted_tokens_per_pos",
+                # like a real draft model of the wide pair: no third draft is ever accepted
+                values=[self.requests] * 2
+                + ([0] if "/wide/" in str(self.spec) else [self.requests]),
             ),
         ]
 
@@ -516,25 +549,32 @@ def test_the_whole_driver_with_config_2(
     vllm.inputs = inputs  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "vllm", vllm)
     monkeypatch.setitem(sys.modules, "vllm.inputs", inputs)
-    argv = ["x", "--config", str(CONFIG_2), "--out", str(tmp_path), "--n", "3000"]
-    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,freq1", "--pairs", "close"])
+    argv = ["x", "--config", str(CONFIG_2), "--out", str(tmp_path), "--n", "2000"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,freq1", "--seed", "7"])
     drv.main()
     report = json.loads((tmp_path / "report.json").read_text())
     decision = report["decision"]
     assert decision["invalid_reasons"] == []
-    speculative = ("ngram", "suffix", "prob-standard", "prob-block")
+    drafts = ("prob-standard", "prob-block")
+    engines = ["wide/" + m for m in drafts]
+    speculative = [
+        "close/" + m for m in ("ngram", "ngram-block", "suffix", "suffix-local", *drafts)
+    ]
     if broken:
         assert decision["verdict"] == "FINDING"
-        assert decision["findings"] == [f"close/{m}/seeded/freq1" for m in speculative]
+        assert decision["findings"] == [f"{m}/seeded/freq1" for m in engines + speculative]
     else:
         assert decision["verdict"] == "NO_DEVIATION_DETECTED"
     cases = {c["name"]: c for c in report["suite"]["cases"]}
-    assert len(cases) == 13 and decision["frozen"] is False
+    assert len(cases) == 21 and decision["frozen"] is False
     assert cases["close/dropped-penalties/seeded/freq1"]["verdict"] == "fail"
     assert [g["name"] for g in report["greedy"]] == [
-        f"close/{m}/greedy" for m in ("plain", *speculative)
+        f"{m}/greedy" for m in (*engines, "close/plain", *speculative)
     ]
-    assert len(_FakeLLM.built) == 7 and len({b["seed"] for b in _FakeLLM.built}) == 7
+    assert len(_FakeLLM.built) == 11 and len({b["seed"] for b in _FakeLLM.built}) == 11
     assert all(b["enforce_eager"] is False for b in _FakeLLM.built)
     methods = [b.get("speculative_config", {}).get("method") for b in _FakeLLM.built]
-    assert methods == [None, "ngram", "suffix", "draft_model", "draft_model", None, "ngram"]
+    draft = ["draft_model"] * 2
+    assert methods == [*draft, None, "ngram", "ngram", "suffix", "suffix", *draft, None, "ngram"]
+    assert len(report["engines"]) == 11
+    assert _FakeLLM.built[0]["seed"] == 7005 and report["suite"]["plan"]["seed"] == 7

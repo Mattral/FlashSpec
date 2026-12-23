@@ -1,5 +1,11 @@
 # Pre-registered conformance run: vLLM's n-gram and suffix drafts, output penalties and CUDA graphs.
-# Written before any GPU run of these cases; never edited after its scored run.
+# First version committed before any GPU run of these cases (bb079e8). Revised after a code review
+# and before any scored run: acceptance floors per pair, corrected figures, methods ngram-block and
+# suffix-local, a check that CUDA graphs are on, new seeds. The results of one trial of the first
+# version (label a10g-2-smoke, 20261223T052832Z, n=1000) were read before this revision: no test
+# case failed, and its floor of one accepted draft at every position voided it, as the review
+# had predicted for the wide pair. The trials use other seeds than the scored run.
+# Never edited after its scored run.
 # Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-2.
 #
 # Question: does vLLM 0.35.0 sample from the target model's exact distribution
@@ -13,8 +19,8 @@
 #
 # Unlike the earlier runs, the prompt is chosen so that n-gram drafts are accepted: with the
 # default prompt, a CPU simulation of the drafter accepts almost none before the last token.
-# The chance that a request accepts its first 1, 2 and 3 n-gram drafts is 0.77, 0.65, 0.52 at
-# T1 and 0.49, 0.29, 0.15 at rep1.3, the lowest of the settings simulated for the first draft.
+# With this prompt a correct engine accepts at least 1, 2 and 3 n-gram drafts in the first round
+# with probability 0.78, 0.66, 0.52 at T1. The third position is rarest at freq1 (0.05).
 
 name: conformance_vllm_2
 engine:
@@ -63,11 +69,24 @@ methods:
     family: test
     seed_modes: [seeded]
     pairs: [close]
+  ngram-block:
+    spec: {method: ngram, prompt_lookup_min: 1, prompt_lookup_max: 3, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
   suffix:                    # drafts also from earlier responses, vLLM's default corpus size
     spec: {method: suffix}
     family: test
     seed_modes: [seeded]
     pairs: [close]
+  # No corpus: drafts only from the request itself. Different acceptance counts here and in
+  # suffix show that suffix used earlier responses; they are reported, not tested.
+  suffix-local:
+    spec: {method: suffix, suffix_decoding_corpus_tokens: 0}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, freq1]
   prob-standard:
     spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
     family: test
@@ -91,13 +110,22 @@ methods:
     pairs: [close]
     settings: [T1, freq1]
 
-# controls 1 x 6; tests 6 (ngram) + 6 (suffix) + 2 pairs x 2 methods x 6; must-fail 3 + 2.
-expected_cases: {control: 6, test: 36, must_fail: 5}
-require_accepted_per_position: true
+# controls 1 x 6; tests 6 (ngram) + 6 (ngram-block) + 6 (suffix) + 2 (suffix-local)
+# + 2 pairs x 2 methods x 6; must-fail 3 + 2.
+expected_cases: {control: 6, test: 44, must_fail: 5}
+
+# Least share of requests with an accepted draft at positions 1, 2, 3 in every speculative test
+# case (100 of 50,000 requests). The wide draft model differs so much from the target that a
+# correct engine accepts a third draft in as few as 2 of a million requests (combo), so wide
+# covers the first position only.
+min_accept_share:
+  close: [0.002, 0.002, 0.002]
+  wide: [0.002, 0.0, 0.0]
 
 statistics:
   n_per_case: 50000
-  seed: 3000                 # case i uses 3000 + i; engine seeds are 1000 * 3000 + index. Earlier vLLM runs used seeds below 2100.
+  seed: 3100                 # case i uses 3100 + i; engine seeds are 1000 * 3100 + index
+  # Used before: below 2100 (earlier vLLM runs), 3000 to 3046 (first trial), 2900 up (later trials).
   alpha_familywise: 0.01
   test: >-
     One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
@@ -106,17 +134,19 @@ statistics:
     Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged
     at alpha divided by the number of tests that ran.
   impossible_sample: Any sample with exact probability 0 fails its case outright.
-  delta_per_setting:         # binned TV rejected with about 90% power at alpha 0.01/36, n = 50000
-    T1: {bins: 183, delta: 0.0233, pooled: 0.01388}
-    topp0.9: {bins: 11, delta: 0.0140, pooled: 0.00002}
-    rep1.3: {bins: 531, delta: 0.0294, pooled: 0.03434}
-    pres1: {bins: 272, delta: 0.0254, pooled: 0.01691}
-    freq1: {bins: 283, delta: 0.0256, pooled: 0.01707}
-    combo: {bins: 46, delta: 0.0178, pooled: 0.0}
+  delta_per_setting:         # binned TV rejected with about 90% power at alpha 0.01/44, n = 50000
+    T1: {bins: 183, delta: 0.0235, pooled: 0.0139}
+    topp0.9: {bins: 11, delta: 0.0141, pooled: 0.0004}
+    rep1.3: {bins: 531, delta: 0.0296, pooled: 0.0343}
+    pres1: {bins: 272, delta: 0.0255, pooled: 0.0169}
+    freq1: {bins: 283, delta: 0.0258, pooled: 0.0171}
+    combo: {bins: 46, delta: 0.0179, pooled: 0.0}
   what_a_counting_bug_would_do: >-
     Computed on CPU for the n-gram drafter: if penalties ignored the drafted tokens of the same
-    verify step, the distribution would move by TV 0.25 (freq1) and about 0.2 (combo), but only
-    0.007 (pres1), below delta. So freq1 and combo test that counting; pres1 does not.
+    verify step, the distribution would move by TV 0.25 (freq1), about 0.2 (combo) and 0.007
+    (pres1; below the worst-case delta, but concentrated in rare outputs). Repetition penalty
+    cannot show it with n-gram drafts, which repeat tokens that are already penalised. The wide
+    draft model has almost no power against this bug, because few drafts are accepted.
   independence: >-
     Every request has its own seed. Suffix drafts depend on earlier responses of the same
     engine; with a correct verification rule the output's distribution does not depend on the
@@ -128,7 +158,8 @@ greedy_check:
 
 speculation_check: >-
   A speculative case that proposed no draft tokens makes the run INVALID. So does a test case
-  in which no request accepted a draft at some draft position (accepted_tokens_per_pos).
+  with fewer accepted drafts at some position than min_accept_share allows
+  (accepted_tokens_per_pos), and an engine that reports no CUDA graph mode.
 
 decision_rule:
   INVALID: >-
