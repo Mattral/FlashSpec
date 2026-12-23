@@ -222,6 +222,12 @@ def _vllm_methods(
             + " / ".join(_sig(x) for x in accepted)
             + " |"
         )
+    lines += [
+        "",
+        "Accepted drafts are vLLM's own count. It includes drafts accepted after a request had "
+        "all its tokens, which are not in any output. Rows average over the settings each "
+        "method ran, so `suffix` (6 settings) and `suffix-local` (2) are not directly comparable.",
+    ]
     return lines
 
 

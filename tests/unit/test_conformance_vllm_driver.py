@@ -366,7 +366,7 @@ def test_plan_matches_the_counts_each_config_states(name: str) -> None:
 def test_stored_vllm_runs_have_the_plan_built_today() -> None:
     """The case names and their order in the frozen reports have not changed."""
     results = CONFIG.parents[1] / "results" / "conformance_vllm"
-    for label, name in (("a10g-main", "1"), ("a10g-1a", "1a"), ("a10g-1b", "1b")):
+    for label, name in (("a10g-main", "1"), ("a10g-1a", "1a"), ("a10g-1b", "1b"), ("a10g-2", "2")):
         _, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
         paths = list((results / label).glob("*/report.json"))
         assert paths, label
@@ -461,6 +461,8 @@ class _FakeLLM:
     """
 
     broken = False
+    rejects_third = False
+    graph_mode = "FULL"
     built: list[dict[str, Any]] = []
 
     def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
@@ -473,7 +475,7 @@ class _FakeLLM:
             kwargs["model"], dtype=torch.float32
         ).eval()
         self.requests = 0
-        mode = types.SimpleNamespace(cudagraph_mode="FULL", cudagraph_capture_sizes=[1])
+        mode = types.SimpleNamespace(cudagraph_mode=self.graph_mode, cudagraph_capture_sizes=[1])
         self.llm_engine = types.SimpleNamespace(
             vllm_config=types.SimpleNamespace(compilation_config=mode)
         )
@@ -518,15 +520,55 @@ class _FakeLLM:
         if self.spec is None:
             return []
         name = "vllm:spec_decode_num_"
+        no_third = self.rejects_third or "/wide/" in str(self.spec)
         return [
             types.SimpleNamespace(name=f"{name}draft_tokens", value=3 * self.requests),
             types.SimpleNamespace(
                 name=f"{name}accepted_tokens_per_pos",
                 # like a real draft model of the wide pair: no third draft is ever accepted
-                values=[self.requests] * 2
-                + ([0] if "/wide/" in str(self.spec) else [self.requests]),
+                values=[self.requests] * 2 + [0 if no_third else self.requests],
             ),
         ]
+
+
+def _install_fake_vllm(monkeypatch: pytest.MonkeyPatch, out: Path, *args: str) -> None:
+    """Put the fake vLLM in place and set the driver's command line for config 2."""
+    vllm = types.ModuleType("vllm")
+    inputs = types.ModuleType("vllm.inputs")
+    vllm.__version__ = "0.35.0"  # type: ignore[attr-defined]
+    vllm.LLM = _FakeLLM  # type: ignore[attr-defined]
+    vllm.SamplingParams = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
+    inputs.TokensPrompt = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
+    vllm.inputs = inputs  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "vllm", vllm)
+    monkeypatch.setitem(sys.modules, "vllm.inputs", inputs)
+    monkeypatch.setattr(_FakeLLM, "built", [])
+    argv = ["x", "--config", str(CONFIG_2), "--out", str(out), "--n", "2000", *args]
+    monkeypatch.setattr(sys, "argv", argv)
+
+
+@pytest.mark.skipif(
+    __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
+@pytest.mark.parametrize(
+    ("attribute", "value", "reason"),
+    [
+        ("rejects_third", True, "too few accepted drafts: close/ngram/seeded/T1"),
+        ("graph_mode", "NONE", "no CUDA graphs: close/ngram"),
+    ],
+)
+def test_the_driver_voids_a_run_without_accepted_drafts_or_graphs(
+    attribute: str, value: str | bool, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """main() passes the acceptance floors and the engines' graph modes on to the decision."""
+    monkeypatch.setattr(_FakeLLM, attribute, value)
+    args = ("--settings", "T1", "--pairs", "close", "--methods", "ngram")
+    _install_fake_vllm(monkeypatch, tmp_path, *args)
+    drv.main()
+    decision = json.loads((tmp_path / "report.json").read_text())["decision"]
+    assert decision["verdict"] == "INVALID"
+    assert any(x.startswith(reason) for x in decision["invalid_reasons"])
 
 
 @pytest.mark.skipif(
@@ -538,19 +580,8 @@ def test_the_whole_driver_with_config_2(
     broken: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """End to end on a fake vLLM: engines, plan, dropped penalties, counters and decision."""
-    vllm = types.ModuleType("vllm")
     monkeypatch.setattr(_FakeLLM, "broken", broken)
-    monkeypatch.setattr(_FakeLLM, "built", [])
-    inputs = types.ModuleType("vllm.inputs")
-    vllm.__version__ = "0.35.0"  # type: ignore[attr-defined]
-    vllm.LLM = _FakeLLM  # type: ignore[attr-defined]
-    vllm.SamplingParams = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
-    inputs.TokensPrompt = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
-    vllm.inputs = inputs  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "vllm", vllm)
-    monkeypatch.setitem(sys.modules, "vllm.inputs", inputs)
-    argv = ["x", "--config", str(CONFIG_2), "--out", str(tmp_path), "--n", "2000"]
-    monkeypatch.setattr(sys, "argv", [*argv, "--settings", "T1,freq1", "--seed", "7"])
+    _install_fake_vllm(monkeypatch, tmp_path, "--settings", "T1,freq1", "--seed", "7")
     drv.main()
     report = json.loads((tmp_path / "report.json").read_text())
     decision = report["decision"]
