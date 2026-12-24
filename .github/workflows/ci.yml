@@ -61,6 +61,9 @@ jobs:
       - name: Engine tests on the oldest supported transformers
         run: |
           pip install "transformers==4.57.1"
+          # Left over from the newer transformers installed above. 4.57.1 does
+          # not install it, and this version needs a newer huggingface-hub.
+          pip uninstall -y kernels
           python -m pytest --no-cov -q tests/unit/test_greedy_gold.py \
             tests/unit/test_static_cache.py tests/unit/test_kv_cache.py \
             tests/unit/test_incremental_cache.py tests/unit/test_fast_path.py \
