@@ -14,6 +14,7 @@ import json
 import random
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -32,6 +33,7 @@ from flashspec.advisor import (
 )
 from flashspec.advisor.__main__ import main, read_prompts
 from flashspec.advisor.advise import _break_even
+from flashspec.advisor.costs import measure_costs
 from flashspec.advisor.trace import library_defaults
 
 Pair = tuple[LlamaForCausalLM, LlamaForCausalLM]
@@ -826,3 +828,10 @@ def test_measure_costs_sets_up_each_benchmark_as_assisted_generation(
     first = 3 + int(measured.verify_keeps_all)  # recording as the installed version does
     assert {r for m, r in prefills if m is target and r is not None} == {first}
     assert set(charged) == {p.num_assistant_tokens for p in costs_module.CALIBRATION_POLICIES}
+
+
+def test_measure_costs_refuses_different_vocabulary_sizes() -> None:
+    """Assisted generation needs equal sizes; the refusal comes before any timing."""
+    target, draft = (SimpleNamespace(config=SimpleNamespace(vocab_size=n)) for n in (152, 151))
+    with pytest.raises(ValueError, match="152 token ids and the draft 151"):
+        measure_costs(target, draft, context=8, prompt_lengths=[4], max_draft=2)  # type: ignore[arg-type]

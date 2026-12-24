@@ -94,7 +94,7 @@ it with `model=`, as the README quickstart does.
 | flashspec-asm-kernel | ≥ 0.1.2, < 2 | Optional · Linux x86-64 · `pip install flashspec[asm]`. 0.1.2 ships a manylinux wheel with `libflashspec_asm.so`. |
 | FastAPI, uvicorn, httpx, accelerate | see `serve` extra | Optional · `pip install flashspec[serve]` |
 | CUDA | ≥ 12.0 | GPU path only |
-| transformers | ≥ 4.40 (5.x for the advisor and the conformance kit) | For HuggingFace model loading |
+| transformers | ≥ 4.57.1 (≥ 5.4 for the compiled path, 5.x for the advisor and the conformance kit) | Below 5.4 the engine logs a warning on CUDA and runs uncompiled |
 
 ## The `asm` extra
 

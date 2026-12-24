@@ -50,7 +50,7 @@ pip install flashspec
 | `flashspec[serve]` | FastAPI, uvicorn, httpx, accelerate | The OpenAI-compatible server. |
 | `flashspec[asm]` | `flashspec-asm-kernel` (Linux x86-64) | An experimental CPU kernel; no end-to-end speedup. |
 
-You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.40 or later (the advisor and the conformance kit: transformers 5.x). Source installs, Windows and macOS: [docs/install.md](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md).
+You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.57.1 or later (the compiled path: 5.4 or later; the advisor and the conformance kit: 5.x). Source installs, Windows and macOS: [docs/install.md](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md).
 
 **Container image.** Each release is also a server image on GitHub Container Registry, built from the PyPI release on CUDA 13.0 and run as a non-root user. It needs an NVIDIA GPU and the NVIDIA Container Toolkit, and by default serves the measured pair in fp16 on port 8000.
 
@@ -124,7 +124,7 @@ The default was picked by a rule fixed before its run, and which drafter is fast
 ### Greedy or sampling
 
 ```python
-greedy = SamplingConfig(temperature=0.0)            # same tokens as model.generate(do_sample=False)
+greedy = SamplingConfig(temperature=0.0)            # same tokens as generate's plain greedy (see Correctness)
 sampled = SamplingConfig(temperature=0.7, seed=0)   # Algorithm 1: same distribution as the target
 drafter.set_temperature(0.7)                        # draft at the target's temperature
 config = FlashSpecConfig(device=str(device), sampling=sampled)
@@ -156,7 +156,7 @@ The server has `POST /v1/chat/completions`, `POST /v1/completions`, `GET /health
 
 ### Use your own drafter
 
-Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`. Anything else implements the `DraftModel` protocol; a worked example, the rules it must follow and the registry are in [docs/examples.md](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md#use-your-own-drafter).
+Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`, also when its embedding table has another size than the target's (Qwen2.5-7B and Qwen2.5-0.5B differ this way). Anything else implements the `DraftModel` protocol; a worked example, the rules it must follow and the registry are in [docs/examples.md](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md#use-your-own-drafter).
 
 ## Two tools that work without the engine
 
@@ -221,12 +221,12 @@ Measured at git `3c43e08` on one Tesla T4: `Qwen/Qwen2.5-1.5B-Instruct` verified
 
 | dataset | mode | FlashSpec tok/s | compiled HF tok/s | vs compiled HF | greedy match |
 |---|---|---|---|---|---|
-| humaneval | greedy | 84.2 | 50.8 | **1.67** | 9/10 |
-| humaneval | T=0.7 | 75.7 | 50.4 | **1.50** | n/a |
-| mt_bench | greedy | 65.6 | 51.6 | **1.27** | 8/10 |
-| mt_bench | T=0.7 | 63.1 | 50.2 | **1.26** | n/a |
+| humaneval | greedy | 84.2 | 50.8 | **1.67** (1.46 to 1.79) | 9/10 |
+| humaneval | T=0.7 | 75.7 | 50.4 | **1.50** (1.33 to 1.70) | n/a |
+| mt_bench | greedy | 65.6 | 51.6 | **1.27** (1.19 to 1.38) | 8/10 |
+| mt_bench | T=0.7 | 63.1 | 50.2 | **1.26** (1.14 to 1.51) | n/a |
 
-**vs compiled HF** is the median of per-prompt speedups over HuggingFace `generate` on a static cache compiled the same way (CUDA graphs); above 1 means FlashSpec was faster. **Greedy match** counts prompts whose tokens equal compiled HuggingFace's, token for token; sampled rows have none to count.
+**vs compiled HF** is the median of per-prompt speedups over HuggingFace `generate` on a static cache compiled the same way (CUDA graphs); above 1 means FlashSpec was faster. In brackets: the 95% t-interval for the mean of the same per-prompt speedups, with each prompt timed once. **Greedy match** counts prompts whose tokens equal compiled HuggingFace's, token for token; sampled rows have none to count.
 
 Cold start: the first compiled call in this run took 3 min 43 s (compilation and CUDA-graph capture); the table excludes it.
 
@@ -246,6 +246,8 @@ The 0.3.0 release config ran unchanged on Modal at git `ed20144`: 2 runs on Tesl
 | t4-control-2 (Tesla T4) | 1.69 (1.68) | 1.53 (1.52) | 1.28 (1.28) | 1.27 (1.26) |
 | a100 (NVIDIA A100-SXM4-40GB) | 1.43 (1.43) | 1.42 (1.43) | 1.09 (1.10) | 1.08 (1.08) |
 | h100 (NVIDIA H100 80GB HBM3) | 1.18 (1.14) | 1.14 (1.14) | 1.04 (0.985) | 1.03 (1.03) |
+
+The 95% t-interval of the mean per-prompt speedup includes 1 in 3 of 16 cells, which therefore show no clear difference: a100 mt_bench T=0.7 (1.00 to 1.17); h100 mt_bench greedy (0.91 to 1.11); h100 mt_bench T=0.7 (0.92 to 1.11).
 
 Hosts (the sandbox masks the CPU model name):
 
@@ -281,7 +283,7 @@ With `compile` on, both models run on static KV caches and the fixed-shape decod
 ## Correctness
 
 - **Sampling is lossless.** Rejection sampling follows Algorithm 1 of Leviathan et al. (2023): a draft token `x` is kept with probability `min(1, p(x)/q(x))`, and a rejection samples from `max(0, p - q)`, normalised, so the output follows your model's distribution for any drafter. CI checks this with chi-squared tests: [model drafters](https://github.com/Mattral/FlashSpec/blob/main/tests/integration/test_output_distribution.py) and [prompt lookup](https://github.com/Mattral/FlashSpec/blob/main/tests/integration/test_output_distribution_ngram.py), which also show the checks fail on deliberately wrong residuals.
-- **Greedy equals HuggingFace.** At temperature 0 the output is `model.generate(do_sample=False)` token for token; CI checks it in float32 on CPU ([test_greedy_gold.py](https://github.com/Mattral/FlashSpec/blob/main/tests/unit/test_greedy_gold.py)).
+- **Greedy equals HuggingFace's plain greedy.** At temperature 0 the output is what `model.generate(do_sample=False)` returns once the checkpoint's own generation settings are cleared (`model.generation_config = GenerationConfig()`), token for token. `generate` applies those settings in greedy mode too (Qwen2.5-Instruct ships `repetition_penalty=1.1`); FlashSpec does not read them. It also stops at an end token only if you name one, with `eos_token_ids` in `FlashSpecConfig` or in the `generate` call. CI checks the equality in float32 on CPU ([test_greedy_gold.py](https://github.com/Mattral/FlashSpec/blob/main/tests/unit/test_greedy_gold.py)).
 - **The fp16 caveat.** On a GPU in fp16, kernels of different shapes can round an exact tie between the top two tokens differently, so greedy output can differ from HuggingFace at such a tie. A T4 diagnostic found every path token-exact in fp32 and every fp16 divergence at an exact top-2 tie ([diagnostic JSON](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/diagnostics/width_gpu_t4_125d1a1.json)). The greedy-match column above counts matching prompts; the release run's mismatches are such ties ([details](https://github.com/Mattral/FlashSpec/blob/main/docs/benchmarks.md#the-030-release-measurement)).
 - `variant="typical"` is lossy. `"rejection"` and `"greedy"` are the lossless variants.
 

@@ -868,7 +868,10 @@ def _torch_dtype_from_config(config: dict[str, Any]) -> torch.dtype:
 
 
 def _assert_shared_vocab(drafter: nn.Module, target: nn.Module) -> None:
-    """Refuse a drafter and target that do not share token ids.
+    """Refuse a drafter and target whose embedding tables differ in size.
+
+    The engine accepts such a pair when the tokenizer is shared, but the
+    HuggingFace assisted baseline needs equal sizes.
 
     Parameters
     ----------
@@ -887,7 +890,7 @@ def _assert_shared_vocab(drafter: nn.Module, target: nn.Module) -> None:
     if draft_vocab != target_vocab:
         raise RuntimeError(
             f"Drafter vocab {draft_vocab} and target vocab {target_vocab} differ. "
-            "Speculative decoding would compare different token ids. "
+            "The HuggingFace assisted baseline needs equal sizes. "
             "No result file was written."
         )
 

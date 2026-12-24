@@ -486,3 +486,20 @@ def test_readme_status_is_compact_and_rounded() -> None:
     assert render_readme_status([baseline]) is None
     assert round_sig(None) == "n/a" and round_sig(100.0) == "100" and round_sig(0.98451) == "0.985"
     assert minutes_seconds(59_400) == "59 s" and minutes_seconds(None) == "n/a"
+
+
+def test_mean_speedup_interval_against_a_hand_computed_case() -> None:
+    """Ratios 1..10: mean 5.5, sample std 3.02765, half-width 2.262157 * 3.02765 / sqrt(10)."""
+    from scripts.gpu_compare_report import _interval_note
+    from scripts.ingest_gpu_bundle import mean_speedup_interval
+
+    population_std = 8.25**0.5
+    doc = {"n_samples": 10, "metrics": {"x_mean": 5.5, "x_std": population_std}}
+    found = mean_speedup_interval(doc, "x")
+    assert found is not None
+    assert [round(value, 3) for value in found] == [5.5, 3.334, 7.666]
+    assert mean_speedup_interval({**doc, "n_samples": 7}, "x") is None
+    assert mean_speedup_interval({"n_samples": 10, "metrics": {}}, "x") is None
+    cells = {"gpu": {"a": [1.1, 0.95, 1.25], "b": [1.5, 1.2, 1.8], "c": None}}
+    note = " ".join(_interval_note(cells, ["gpu"]))
+    assert "1 of 2 cells" in note and "gpu a (0.95 to 1.25)" in note and "gpu b" not in note

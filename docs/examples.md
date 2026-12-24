@@ -66,11 +66,11 @@ new_ids = new_ids[new_ids != -1]
 print(tokenizer.decode(new_ids, skip_special_tokens=True))
 ```
 
-Both checkpoints are public. `benchmarks/harness.py` refuses a drafter and a target whose vocabulary sizes differ and writes no result file. `SpeculativeEngine` itself does not apply that check. `notebooks/01_quickstart.py` is a separate CPU toy: the names are `"toy"`, the log-probs are random, and it does not download these checkpoints. With one drafter the bandit cannot adapt, and the loader says so.
+Both checkpoints are public. `SpeculativeEngine` accepts a drafter and a target that share a tokenizer but have embedding tables of different sizes. `benchmarks/harness.py` and the advisor refuse such a pair, because HuggingFace assisted generation needs equal sizes. `notebooks/01_quickstart.py` is a separate CPU toy: the names are `"toy"`, the log-probs are random, and it does not download these checkpoints. With one drafter the bandit cannot adapt, and the loader says so.
 
 ## Use your own drafter
 
-Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`. Anything else implements the `DraftModel` protocol: `generate_draft` returns `gamma` proposed ids and the log-probability rows they were drawn from, shape `(batch, gamma, vocab)` over the target's vocabulary, float32.
+Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`. Anything else implements the `DraftModel` protocol: `generate_draft` returns `gamma` proposed ids and the log-probability rows they were drawn from, shape `(batch, gamma, vocab)` over the target's vocabulary, float32. The proposed ids must exist in the target's embedding table. `HuggingFaceDrafter` handles a table of another size than the target's itself.
 
 The block below reuses `config`, `target` and `prompt` from the example above.
 

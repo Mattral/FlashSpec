@@ -15,6 +15,7 @@ import torch
 from transformers import LlamaConfig, LlamaForCausalLM
 
 import flashspec.engine.speculative as speculative
+import flashspec.engine.static_cache as static_cache
 from flashspec.bandit.ucb import UCB1Selector
 from flashspec.engine.hf_drafter import HuggingFaceDrafter
 from flashspec.engine.kv_cache import KvSession
@@ -146,6 +147,9 @@ class TestEngine:
         assert isinstance(target._inc, KvSession)
         assert engine.generate(torch.tensor([[3, 4, 5, 6]])).n_tokens_generated == 12
 
+    @pytest.mark.skipif(
+        not static_cache.static_cache_supported(), reason="needs transformers 5.4 or later"
+    )
     def test_auto_on_branch(
         self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -197,6 +201,35 @@ class TestEngine:
             min_new_tokens=12,
         )
         assert out[0].tolist() == reference[0, prompt.shape[1] :].tolist()
+
+    def test_old_transformers_runs_uncompiled(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Transformers without ``cumulative_length``: a WARNING that says so, and right output."""
+
+        def cuda_with_triton(requested: Any, device: torch.device) -> CompileDecision:  # noqa: ANN401
+            return resolve_compile(requested, _CUDA, triton="3.1.0", check_triton=False)
+
+        monkeypatch.setattr(speculative, "resolve_compile", cuda_with_triton)
+        monkeypatch.setattr(speculative, "static_cache_supported", lambda: False)
+        with caplog.at_level(logging.INFO, logger=_LOGGER):
+            engine, target, _ = _engine("auto")
+        lines = _decision_lines(caplog)
+        assert len(lines) == 1
+        assert lines[0].levelno == logging.WARNING
+        assert "needs transformers 5.4 or later" in lines[0].getMessage()
+        assert not engine.compiled
+        assert isinstance(target._inc, KvSession)
+        assert engine.generate(torch.tensor([[3, 4, 5, 6]])).n_tokens_generated == 12
+
+    def test_session_disables_itself_on_old_transformers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A session made directly turns itself off instead of failing on the first call."""
+        monkeypatch.setattr(static_cache, "static_cache_supported", lambda: False)
+        session = StaticKvSession(_llama(1), 32)
+        session.reserve(32)
+        assert not session.enabled
 
     def test_false_logs_off(self, caplog: pytest.LogCaptureFixture) -> None:
         """compile=False logs one INFO line."""
