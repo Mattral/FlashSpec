@@ -101,6 +101,8 @@ class StaticKvSession:
         self.compile_requested = compile_forward
         self._max_graph_tokens = max_graph_tokens
         self._cache: Any = None  # noqa: ANN401
+        # Whether a forward has been seen to write to the current cache.
+        self._cache_used = False
         self._compiled: Any = None  # noqa: ANN401
         self._length = 0
         self._pending: torch.Tensor | None = None
@@ -146,6 +148,7 @@ class StaticKvSession:
         from transformers.cache_utils import StaticLayer
 
         self._cache = StaticCache(config=self._model.config, max_cache_len=self._max_len)
+        self._cache_used = False
         # The session moves each layer's length itself, which only a plain
         # full-attention layer allows; sliding-window and linear-attention
         # layers keep their own state. Such models run without this cache:
@@ -289,6 +292,8 @@ class StaticKvSession:
                     kwargs["cache_position"] = cache_position
             if output is None:
                 output = self._model(token_ids, **kwargs)
+        if not self._cache_used:
+            self._check_cache_used(self._length + n)
         logits: torch.Tensor = output.logits
         if int(logits.shape[1]) != keep_rows:
             logits = logits[:, -keep_rows:, :]
@@ -301,6 +306,19 @@ class StaticKvSession:
             logits = logits[:, real - keep : real, :]
         # .float() copies out of the graph's output buffer before the next replay.
         return logits.float()
+
+    def _check_cache_used(self, expected: int) -> None:
+        """After the first forward on a new cache, check that the model wrote to it.
+
+        A model can accept ``past_key_values`` and ignore it (Mamba does on
+        transformers 5.4.0). Every later forward would then miss the context
+        and give wrong logits without an error. This reads the device once
+        per allocation.
+        """
+        if any(int(layer.cumulative_length) != expected for layer in self._cache.layers):
+            self.disable()
+            raise CacheUnavailableError("the model did not write to the static cache")
+        self._cache_used = True
 
     def start(self, prompt: torch.Tensor, *, hold_last: bool = True) -> torch.Tensor | None:
         """Prefill ``prompt`` eagerly. See :meth:`KvSession.start`."""
