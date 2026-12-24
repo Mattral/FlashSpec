@@ -403,7 +403,7 @@ runs it on a Modal GPU.
 
 `sglang_engine(engine)` adapts a ready `sglang.Engine`, plain or with a
 `speculative_algorithm`, and draws each case in one `generate` call with
-token-id prompts. It is not in a release yet. SGLang 1.0.1 did not start in
+token-id prompts. It needs flashspec 0.6.0 or later. SGLang 1.0.1 did not start in
 float32 on the GPU we used (its `rmsnorm` kernel and FlashInfer's attention have
 no float32 version), so round the oracle to float16 before saving it and use
 the same rounded weights as the reference:
