@@ -32,7 +32,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts.ingest_gpu_bundle import _replace_block  # noqa: E402
+from scripts.ingest_gpu_bundle import _replace_block, mean_speedup_interval  # noqa: E402
 
 MODAL_ROOT = Path("benchmarks/results/gpu_modal")
 COLAB_ROOT = Path("benchmarks/results/gpu")
@@ -335,6 +335,17 @@ def host(folder: Path) -> dict[str, Any]:
     }
 
 
+def mean_intervals(docs: Docs) -> dict[str, list[float] | None]:
+    """Informational: per cell, the mean per-prompt speedup and its 95% interval."""
+    out: dict[str, list[float] | None] = {}
+    for cell in _cells():
+        plain = "hf_greedy" if cell[1] == "greedy" else "hf_sample"
+        doc = docs.get((cell[0], cell[1], "flashspec_compiled")) or {}
+        found = mean_speedup_interval(doc, f"speedup_vs_{plain}_compiled")
+        out[_cell_name(cell)] = None if found is None else list(found)
+    return out
+
+
 def ratio_of_medians(docs: Docs) -> dict[str, Any]:
     """Informational, outside Rule A: compiled FlashSpec median tok/s over compiled HF's.
 
@@ -429,6 +440,7 @@ def evaluate(modal_root: Path = MODAL_ROOT, colab_root: Path = COLAB_ROOT) -> di
         "pending": [label for label in (*CONTROLS, *OTHERS) if label not in runs],
         "informational": {
             "ratio_of_medians": {label: ratio_of_medians(docs) for label, docs in runs.items()},
+            "mean_speedup_intervals": {label: mean_intervals(docs) for label, docs in runs.items()},
             "cross_gpu_vs_t4_control_2": {
                 label: cross_gpu(runs[INFO_BASELINE], runs[label])
                 for label in OTHERS
@@ -625,6 +637,32 @@ def _mhz(row: dict[str, Any]) -> str:
         return str(mhz)
 
 
+def _interval_note(intervals: dict[str, Any], labels: list[str]) -> list[str]:
+    """One paragraph naming the cells whose 95% interval includes 1."""
+    known = [
+        (label, name, value)
+        for label in labels
+        for name, value in (intervals.get(label) or {}).items()
+        if value is not None
+    ]
+    if not known:
+        return []
+    unclear = [
+        f"{label} {name} ({low:.2f} to {high:.2f})"
+        for label, name, (_, low, high) in known
+        if low <= 1 <= high
+    ]
+    text = "The 95% t-interval of the mean per-prompt speedup "
+    if unclear:
+        text += (
+            f"includes 1 in {len(unclear)} of {len(known)} cells, which therefore show no clear "
+            f"difference: {'; '.join(unclear)}."
+        )
+    else:
+        text += f"excludes 1 in all {len(known)} cells."
+    return ["", text]
+
+
 def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None) -> str:
     """README block: a short lead, the Rule A table, hosts, Rule B and the figure.
 
@@ -679,6 +717,7 @@ def render_summary(report: dict[str, Any], figure: dict[str, Any] | None = None)
                 disagreements.append((label, name, row))
         invalid = "" if result["valid"] else ", invalid run"
         lines.append(f"| {label} ({result['gpu']}{invalid}) | " + " | ".join(cells) + " |")
+    lines += _interval_note(info.get("mean_speedup_intervals") or {}, labels)
     lines += [
         "",
         "Hosts (the sandbox masks the CPU model name):",

@@ -13,6 +13,7 @@ from typing import Any
 import torch
 from transformers import AutoModelForCausalLM
 
+from flashspec.engine.drafter import reported_vocab_size
 from flashspec.engine.kv_cache import CacheUnavailableError, KvSession
 from flashspec.utils.logging import get_logger
 
@@ -88,7 +89,7 @@ class TargetModel:
             try:
                 self._model = AutoModelForCausalLM.from_pretrained(
                     model_name_or_path,
-                    torch_dtype=dtype,
+                    dtype=dtype,
                     device_map=str(device),
                 )
                 self._model.eval()
@@ -463,19 +464,17 @@ class TargetModel:
 
         Notes
         -----
-        Used by the engine to validate that draft and target models share the
-        same vocabulary before running speculative decoding.
+        The engine passes it to drafters that offer ``match_vocab``, so a
+        drafter whose embedding table has another size still returns
+        distributions of the target's width.
 
         Examples
         --------
         >>> target.vocab_size
         32000
         """
-        config = getattr(self._model, "config", None)
-        size = getattr(config, "vocab_size", None) if config is not None else None
-        if not isinstance(size, int):
-            size = getattr(self._model, "vocab_size", None)
-        if not isinstance(size, int):
+        size = reported_vocab_size(self._model)
+        if size is None:
             raise RuntimeError(
                 f"Target model '{self._name}' does not expose an integer vocab_size."
             )

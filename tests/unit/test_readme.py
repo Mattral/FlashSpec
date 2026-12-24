@@ -112,11 +112,11 @@ def tiny_hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     loaded: list[str] = []
     cache: dict[str, LlamaForCausalLM] = {}
 
-    def model(name: str, *args: Any, torch_dtype: Any = None, **kwargs: Any) -> Any:  # noqa: ANN401
+    def model(name: str, *args: Any, dtype: Any = None, **kwargs: Any) -> Any:  # noqa: ANN401
         loaded.append(name)
         if name not in cache:
             cache[name] = _tiny(len(cache) + 1)
-        return cache[name].to(torch_dtype or torch.float32)
+        return cache[name].to(dtype or torch.float32)
 
     monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", model)
     monkeypatch.setattr(

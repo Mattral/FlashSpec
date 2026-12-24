@@ -65,6 +65,7 @@ from flashspec.advisor.trace import (
     plain_generation_config,
     resolve_eos,
 )
+from flashspec.engine.drafter import reported_vocab_size
 
 __all__ = ["Costs", "assisted_generate", "measure_costs", "predict_seconds", "synchronize"]
 
@@ -562,6 +563,13 @@ def measure_costs(
         CPUs with mixed core types or aggressive power management, speed
         can drift by more than 10% between phases of a run.
     """
+    sizes = [reported_vocab_size(model) for model in (target, draft)]
+    if None not in sizes and sizes[0] != sizes[1]:
+        raise ValueError(
+            f"The target has {sizes[0]} token ids and the draft {sizes[1]}. The advisor replays "
+            "transformers' assisted generation, which needs equal sizes unless it is given both "
+            "tokenizers. FlashSpec's own engine accepts such a pair."
+        )
     eos_token_id = resolve_eos(target, eos_token_id)
     with neutral_generation_configs(target, draft):
         return _measure_costs(

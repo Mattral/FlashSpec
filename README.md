@@ -13,7 +13,7 @@ Lossless speculative decoding for HuggingFace causal language models, with a sta
 
 FlashSpec wraps an existing HuggingFace causal LM and a smaller drafter that shares its tokenizer: the drafter proposes tokens, your model checks them in one forward pass, and the output is your model's own. Sampling keeps your model's distribution, and greedy mode gives the same tokens up to fp16 ties ([correctness](https://github.com/Mattral/FlashSpec#correctness)).
 
-The measured scope is one Colab Tesla T4 running `Qwen/Qwen2.5-1.5B-Instruct` verified by `Qwen/Qwen2.5-0.5B-Instruct` at batch 1, where FlashSpec with default settings was faster than HuggingFace `generate` compiled the same way in every measured cell ([results](https://github.com/Mattral/FlashSpec#results)). The same config also ran as single runs on Modal T4, A100 and H100 GPUs, each on a different host; those are not general results for any GPU ([other GPUs](https://github.com/Mattral/FlashSpec#other-gpus-on-modal)). No other model pair has been measured. FlashSpec is a single-device library with a small HTTP server, not a serving stack.
+The measured scope is one Colab Tesla T4 running `Qwen/Qwen2.5-1.5B-Instruct` verified by `Qwen/Qwen2.5-0.5B-Instruct` at batch 1, where FlashSpec with default settings was faster than HuggingFace `generate` compiled the same way in every measured cell ([results](https://github.com/Mattral/FlashSpec#results)). The same config also ran as single runs on Modal T4, A100 and H100 GPUs, each on a different host; those are not general results for any GPU ([other GPUs](https://github.com/Mattral/FlashSpec#other-gpus-on-modal)). No other model pair has been timed. FlashSpec is a single-device library with a small HTTP server, not a serving stack.
 
 Which part do you need?
 
@@ -36,7 +36,7 @@ Not yet:
 - **CPU.** The recorded CPU end-to-end runs were slower than plain decoding ([history](https://github.com/Mattral/FlashSpec/blob/main/docs/benchmarks.md#historical-and-microbenchmark-results)). On CPU, the [advisor](https://github.com/Mattral/FlashSpec#two-tools-that-work-without-the-engine) tells you whether `transformers`' own assisted generation is faster for your models and prompts.
 - **Batch > 1.** Larger batches use a generic loop that reads the device several times per step and has not been measured.
 - **First-call latency.** On CUDA the first `generate` compiles and captures CUDA graphs, which can take minutes. `compile=False` skips that, but in the release run the eager path was slower than compiled HuggingFace ([every method](https://github.com/Mattral/FlashSpec/blob/main/docs/benchmarks.md#release-run-every-method)).
-- **Other model pairs.** Not measured. Other GPUs have only the single Modal runs above.
+- **Speed on other model pairs.** Not measured. Other GPUs have only the single Modal runs above.
 
 ## Install
 
@@ -50,13 +50,13 @@ pip install flashspec
 | `flashspec[serve]` | FastAPI, uvicorn, httpx, accelerate | The OpenAI-compatible server. |
 | `flashspec[asm]` | `flashspec-asm-kernel` (Linux x86-64) | An experimental CPU kernel; no end-to-end speedup. |
 
-You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.40 or later (the advisor and the conformance kit: transformers 5.x). Source installs, Windows and macOS: [docs/install.md](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md).
+You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.57.1 or later (the compiled path: 5.4 or later; the advisor and the conformance kit: 5.x). Source installs, Windows and macOS: [docs/install.md](https://github.com/Mattral/FlashSpec/blob/main/docs/install.md).
 
 **Container image.** Each release is also a server image on GitHub Container Registry, built from the PyPI release on CUDA 13.0 and run as a non-root user. It needs an NVIDIA GPU and the NVIDIA Container Toolkit, and by default serves the measured pair in fp16 on port 8000.
 
 ```bash
-docker pull ghcr.io/mattral/flashspec:0.5.0
-docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.5.0
+docker pull ghcr.io/mattral/flashspec:0.6.0
+docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.6.0
 ```
 
 ## Quickstart
@@ -71,7 +71,7 @@ from flashspec.engine import HuggingFaceDrafter, TargetModel
 target_id, drafter_id = "Qwen/Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-0.5B-Instruct"  # same tokenizer
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 dtype = torch.float16 if device.type == "cuda" else torch.float32
-load = lambda name: AutoModelForCausalLM.from_pretrained(name, torch_dtype=dtype).to(device)
+load = lambda name: AutoModelForCausalLM.from_pretrained(name, dtype=dtype).to(device)
 target = TargetModel(target_id, device, dtype, model=load(target_id))
 drafter = HuggingFaceDrafter(drafter_id, device, dtype, model=load(drafter_id))
 config = FlashSpecConfig(device=str(device), sampling=SamplingConfig(temperature=0.0))  # greedy
@@ -124,7 +124,7 @@ The default was picked by a rule fixed before its run, and which drafter is fast
 ### Greedy or sampling
 
 ```python
-greedy = SamplingConfig(temperature=0.0)            # same tokens as model.generate(do_sample=False)
+greedy = SamplingConfig(temperature=0.0)            # same tokens as generate's plain greedy (see Correctness)
 sampled = SamplingConfig(temperature=0.7, seed=0)   # Algorithm 1: same distribution as the target
 drafter.set_temperature(0.7)                        # draft at the target's temperature
 config = FlashSpecConfig(device=str(device), sampling=sampled)
@@ -142,7 +142,7 @@ engine = SpeculativeEngine(config, [drafter], target)
 print(engine.compiled, "|", engine.compile_decision.reason)
 ```
 
-The default `compile="auto"` turns the compiled path on when the device is CUDA and Triton is installed. The engine logs one line saying which path runs and why. Set `compile=False` before a compiled engine has run on the same `TargetModel` and drafter: the compiled path moves those wrappers onto static caches, and they stay there. The server takes `--compile off`.
+The default `compile="auto"` turns the compiled path on when the device is CUDA, Triton is installed and transformers is 5.4 or later. The engine logs one line saying which path runs and why. Set `compile=False` before a compiled engine has run on the same `TargetModel` and drafter: the compiled path moves those wrappers onto static caches, and they stay there. The server takes `--compile off`.
 
 ### Run the OpenAI-compatible server
 
@@ -156,7 +156,7 @@ The server has `POST /v1/chat/completions`, `POST /v1/completions`, `GET /health
 
 ### Use your own drafter
 
-Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`. Anything else implements the `DraftModel` protocol; a worked example, the rules it must follow and the registry are in [docs/examples.md](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md#use-your-own-drafter).
+Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`, also when its embedding table has another size than the target's (Qwen2.5-7B and Qwen2.5-0.5B differ this way). Anything else implements the `DraftModel` protocol; a worked example, the rules it must follow and the registry are in [docs/examples.md](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md#use-your-own-drafter).
 
 ## Two tools that work without the engine
 
@@ -169,7 +169,7 @@ python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct \
     --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat
 ```
 
-**Conformance kit: is your speculative decoder lossless?** A statistical test that a sampler draws from the same distribution as its target model: tiny oracle models, an exact reference, chi-square tests with bins fixed in advance, and controls that check the test itself ([docs/conformance.md](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md)). It checks `transformers` assisted generation, FlashSpec, vLLM (through `vllm_engine`), or any callable you pass it. An adapter for SGLang (`sglang_engine`) is on the main branch.
+**Conformance kit: is your speculative decoder lossless?** A statistical test that a sampler draws from the same distribution as its target model: tiny oracle models, an exact reference, chi-square tests with bins fixed in advance, and controls that check the test itself ([docs/conformance.md](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md)). It checks `transformers` assisted generation, FlashSpec, vLLM (through `vllm_engine`), SGLang (through `sglang_engine`), or any callable you pass it.
 
 ```bash
 python -m flashspec.conformance run --suite transformers --out report.json
@@ -203,7 +203,7 @@ Generated from the code by `scripts/readme_api.py`; a test fails when it is stal
 
 Defaults that change behaviour:
 
-- `compile="auto"`: the compiled path (static KV cache, CUDA graphs) runs when the device is CUDA and Triton is installed.
+- `compile="auto"`: the compiled path (static KV cache, CUDA graphs) runs when the device is CUDA, Triton is installed and transformers is 5.4 or later.
 - `temperature=1.0`: the default samples (`variant="rejection"`); `temperature=0.0` is greedy.
 - `drafter_strategy="auto"`: one model drafter runs `"composite-g6-f2"`; otherwise one arm per drafter at `gamma=4`.
 - `BanditConfig(n_arms=2)`: a `BanditConfig` you pass must match the number of arms.
@@ -221,12 +221,12 @@ Measured at git `3c43e08` on one Tesla T4: `Qwen/Qwen2.5-1.5B-Instruct` verified
 
 | dataset | mode | FlashSpec tok/s | compiled HF tok/s | vs compiled HF | greedy match |
 |---|---|---|---|---|---|
-| humaneval | greedy | 84.2 | 50.8 | **1.67** | 9/10 |
-| humaneval | T=0.7 | 75.7 | 50.4 | **1.50** | n/a |
-| mt_bench | greedy | 65.6 | 51.6 | **1.27** | 8/10 |
-| mt_bench | T=0.7 | 63.1 | 50.2 | **1.26** | n/a |
+| humaneval | greedy | 84.2 | 50.8 | **1.67** (1.46 to 1.79) | 9/10 |
+| humaneval | T=0.7 | 75.7 | 50.4 | **1.50** (1.33 to 1.70) | n/a |
+| mt_bench | greedy | 65.6 | 51.6 | **1.27** (1.19 to 1.38) | 8/10 |
+| mt_bench | T=0.7 | 63.1 | 50.2 | **1.26** (1.14 to 1.51) | n/a |
 
-**vs compiled HF** is the median of per-prompt speedups over HuggingFace `generate` on a static cache compiled the same way (CUDA graphs); above 1 means FlashSpec was faster. **Greedy match** counts prompts whose tokens equal compiled HuggingFace's, token for token; sampled rows have none to count.
+**vs compiled HF** is the median of per-prompt speedups over HuggingFace `generate` on a static cache compiled the same way (CUDA graphs); above 1 means FlashSpec was faster. In brackets: the 95% t-interval for the mean of the same per-prompt speedups, with each prompt timed once. **Greedy match** counts prompts whose tokens equal compiled HuggingFace's, token for token; sampled rows have none to count.
 
 Cold start: the first compiled call in this run took 3 min 43 s (compilation and CUDA-graph capture); the table excludes it.
 
@@ -246,6 +246,8 @@ The 0.3.0 release config ran unchanged on Modal at git `ed20144`: 2 runs on Tesl
 | t4-control-2 (Tesla T4) | 1.69 (1.68) | 1.53 (1.52) | 1.28 (1.28) | 1.27 (1.26) |
 | a100 (NVIDIA A100-SXM4-40GB) | 1.43 (1.43) | 1.42 (1.43) | 1.09 (1.10) | 1.08 (1.08) |
 | h100 (NVIDIA H100 80GB HBM3) | 1.18 (1.14) | 1.14 (1.14) | 1.04 (0.985) | 1.03 (1.03) |
+
+The 95% t-interval of the mean per-prompt speedup includes 1 in 3 of 16 cells, which therefore show no clear difference: a100 mt_bench T=0.7 (1.00 to 1.17); h100 mt_bench greedy (0.91 to 1.11); h100 mt_bench T=0.7 (0.92 to 1.11).
 
 Hosts (the sandbox masks the CPU model name):
 
@@ -281,15 +283,15 @@ With `compile` on, both models run on static KV caches and the fixed-shape decod
 ## Correctness
 
 - **Sampling is lossless.** Rejection sampling follows Algorithm 1 of Leviathan et al. (2023): a draft token `x` is kept with probability `min(1, p(x)/q(x))`, and a rejection samples from `max(0, p - q)`, normalised, so the output follows your model's distribution for any drafter. CI checks this with chi-squared tests: [model drafters](https://github.com/Mattral/FlashSpec/blob/main/tests/integration/test_output_distribution.py) and [prompt lookup](https://github.com/Mattral/FlashSpec/blob/main/tests/integration/test_output_distribution_ngram.py), which also show the checks fail on deliberately wrong residuals.
-- **Greedy equals HuggingFace.** At temperature 0 the output is `model.generate(do_sample=False)` token for token; CI checks it in float32 on CPU ([test_greedy_gold.py](https://github.com/Mattral/FlashSpec/blob/main/tests/unit/test_greedy_gold.py)).
+- **Greedy equals HuggingFace's plain greedy.** At temperature 0 the output is what `model.generate(do_sample=False)` returns once the checkpoint's own generation settings are cleared (`model.generation_config = GenerationConfig()`), token for token. `generate` applies those settings in greedy mode too (Qwen2.5-Instruct ships `repetition_penalty=1.1`); FlashSpec does not read them. It also stops at an end token only if you name one, with `eos_token_ids` in `FlashSpecConfig` or in the `generate` call. CI checks the equality in float32 on CPU ([test_greedy_gold.py](https://github.com/Mattral/FlashSpec/blob/main/tests/unit/test_greedy_gold.py)).
 - **The fp16 caveat.** On a GPU in fp16, kernels of different shapes can round an exact tie between the top two tokens differently, so greedy output can differ from HuggingFace at such a tie. A T4 diagnostic found every path token-exact in fp32 and every fp16 divergence at an exact top-2 tie ([diagnostic JSON](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/diagnostics/width_gpu_t4_125d1a1.json)). The greedy-match column above counts matching prompts; the release run's mismatches are such ties ([details](https://github.com/Mattral/FlashSpec/blob/main/docs/benchmarks.md#the-030-release-measurement)).
 - `variant="typical"` is lossy. `"rejection"` and `"greedy"` are the lossless variants.
 
 ## Status and limitations
 
-FlashSpec is alpha, version 0.5.0.
+FlashSpec is alpha, version 0.6.0.
 
-- **Measured scope.** The Colab T4 run in [Results](https://github.com/Mattral/FlashSpec#results): one model pair, fp16, batch 1, default settings. The Modal runs are single runs on different hosts, and Rule B failed, so they are not general results for their GPUs. Other model pairs and batch sizes are not measured; the Llama-3-8B H100 numbers in the docs are design targets.
+- **Measured scope.** The Colab T4 run in [Results](https://github.com/Mattral/FlashSpec#results): one model pair, fp16, batch 1, default settings. The Modal runs are single runs on different hosts, and Rule B failed, so they are not general results for their GPUs. Other model pairs and batch sizes are not timed; the Llama-3-8B H100 numbers in the docs are design targets. A separate check of correctness, not speed, passed with Qwen2.5-7B and Qwen2.5-0.5B on one NVIDIA A10 ([results](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/engine_gpu_check)).
 - **The first call compiles** (minutes on CUDA); later calls reuse the graphs, and the tables exclude that call.
 - **Batch > 1** uses a generic loop that forwards only the largest group of rows sharing a context length.
 - **Single device.** One process and one GPU or CPU; the server has no streaming, paged KV cache or continuous batching.

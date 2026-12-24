@@ -142,7 +142,7 @@ def render() -> str:
         "Defaults that change behaviour:",
         "",
         f"- `compile={_value(config.compile)}`: the compiled path (static KV cache, CUDA graphs) "
-        "runs when the device is CUDA and Triton is installed.",
+        "runs when the device is CUDA, Triton is installed and transformers is 5.4 or later.",
         f"- `temperature={_value(sampling.temperature)}`: the default samples "
         f"(`variant={_value(sampling.variant)}`); `temperature=0.0` is greedy.",
         f"- `drafter_strategy={_value(config.drafter_strategy)}`: one model drafter runs "

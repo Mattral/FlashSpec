@@ -248,7 +248,7 @@ def _readme_headline() -> dict[str, str]:
     for line in block.splitlines():
         parts = [part.strip() for part in line.strip().strip("|").split("|")]
         if len(parts) == 6 and parts[0] in report.DATASETS:
-            cells[f"{parts[0]} {parts[1]}"] = parts[4].strip("*")
+            cells[f"{parts[0]} {parts[1]}"] = parts[4].split()[0].strip("*")
     return cells
 
 

@@ -21,7 +21,7 @@ from flashspec.bandit.ucb import UCB1Selector
 from flashspec.engine.hf_drafter import HuggingFaceDrafter
 from flashspec.engine.kv_cache import CacheUnavailableError, KvSession
 from flashspec.engine.speculative import SpeculativeEngine
-from flashspec.engine.static_cache import StaticKvSession
+from flashspec.engine.static_cache import StaticKvSession, static_cache_supported
 from flashspec.engine.verifier import TargetModel
 from flashspec.metrics.instrument import ForwardRecorder
 from flashspec.utils.config import BanditConfig, FlashSpecConfig, MetricsConfig, SamplingConfig
@@ -108,6 +108,7 @@ def _quiet_single_arm_warning() -> Iterator[None]:
     logger.setLevel(previous)
 
 
+@pytest.mark.skipif(not static_cache_supported(), reason="needs transformers 5.4 or later")
 class TestSession:
     """StaticKvSession gives the dynamic session's logits for the same operations."""
 
@@ -138,6 +139,25 @@ class TestSession:
         assert recorder.lengths == []
         assert session.pending_length == 1
         assert session.advance(None, keep=1).shape == (1, 1, _VOCAB)
+
+    def test_a_model_that_ignores_the_cache_is_refused(self) -> None:
+        """Wrong logits without an error become an error on the first forward."""
+
+        class Ignores(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.inner = _llama(1, 4)
+                self.config = self.inner.config
+
+            def forward(self, input_ids: torch.Tensor, **_: object) -> object:
+                return self.inner(input_ids, use_cache=False)
+
+        for prompt in (torch.tensor([[1, 2, 3]]), torch.tensor([[1]])):
+            session = StaticKvSession(Ignores(), 16)
+            with pytest.raises(CacheUnavailableError, match="did not write"):
+                session.start(prompt)
+                session.advance(None, keep=1)  # a one-token prompt forwards nothing before
+            assert not session.enabled
 
     def test_guards_reserve_and_reset(self) -> None:
         """Full cache raises; reserve grows it; reset rewinds without reallocation."""
@@ -213,6 +233,7 @@ class TestEngineOnStaticCache:
         free._drafters[0]._kv.disable()  # type: ignore[attr-defined]
         assert torch.equal(static.generate(prompt).output_ids, free.generate(prompt).output_ids)
 
+    @pytest.mark.skipif(not static_cache_supported(), reason="needs transformers 5.4 or later")
     def test_forward_pattern_and_reuse_across_calls(self) -> None:
         """Same forward pattern as the dynamic cache, and a second call reuses the cache."""
         target_model, drafter_model = _llama(3, 30), _perturbed(30, 0.003)

@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-24 — SGLang adapter, engine fixes for mixed model pairs
+
 ### Added
 - Conformance kit: `sglang_engine(engine, seeded=True, flush_every=None)`, an
   adapter that samples from a ready `sglang.Engine` (plain or with a
@@ -33,6 +35,38 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   enabled. It detects no deviation at the stated power; docs/conformance.md
   lists the limits, among them that the share of batches run with a graph was
   not recorded.
+- `scripts/engine_gpu_check.py` and its Modal app check the engine's compiled
+  path against rules fixed in `benchmarks/configs/engine_gpu_check_1.yaml`. On an
+  NVIDIA A10 with Qwen2.5-7B and Qwen2.5-0.5B, and with tiny models of four
+  families, every rule held
+  (`benchmarks/results/engine_gpu_check/`).
+
+### Changed
+- The oldest supported transformers is 4.57.1 (was 4.40, on which the engine
+  fails its own tests). CI runs the engine tests on it. The compiled path needs
+  5.4; below that the engine logs a warning on CUDA and runs uncompiled. It
+  raised `AttributeError` before.
+- README: the text on greedy output names the generation settings `generate`
+  applies and FlashSpec does not, and the GPU tables state 95% intervals.
+- Models are loaded with `dtype=`; transformers 5 warns about `torch_dtype=`.
+- The advisor refuses a pair with different vocabulary sizes before it measures
+  anything. It failed partway before.
+
+### Fixed
+- Target and drafter with one tokenizer but embedding tables of different sizes,
+  such as Qwen2.5-7B with Qwen2.5-0.5B, no longer raise an error when sampling.
+  The engine tells the drafter the target's size (`HuggingFaceDrafter.match_vocab`),
+  and the drafter cuts or pads its distribution to it. A custom drafter that
+  returns another width gets an error naming both sizes.
+- A drafter without a usable cache, such as Mamba, no longer raises
+  `CacheUnavailableError` on the compiled path. It drafts without a cache.
+- The compiled path checks once that the model writes to the static cache it is
+  given, and runs without it otherwise. A Mamba target on transformers 5.4.0
+  ignored the cache and produced wrong tokens.
+- Models with a sliding attention window no longer raise `ValueError` on
+  transformers releases up to at least 5.4 when the text is longer than the window.
+- `TargetModel.vocab_size` and `HuggingFaceDrafter.vocab_size` read the size from
+  the text part of a multimodal config, as Gemma 3 has it.
 
 ## [0.5.0] — 2026-12-22 — Conformance kit: vLLM
 

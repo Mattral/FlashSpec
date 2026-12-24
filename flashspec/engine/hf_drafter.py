@@ -12,6 +12,7 @@ from typing import Any
 
 import torch
 
+from flashspec.engine.drafter import reported_vocab_size
 from flashspec.engine.kv_cache import CacheUnavailableError, KvSession
 from flashspec.utils.logging import get_logger
 
@@ -97,6 +98,9 @@ class HuggingFaceDrafter:
         self._temperature = temperature
         # Temperature 0 proposes the argmax; scores are reported unscaled.
         self._score_temperature = temperature if temperature > 0.0 else 1.0
+        # Set by match_vocab when the target's table has another size.
+        self._target_vocab: int | None = None
+        self._max_id: int | None = None
         if model is not None:
             self._model = model.to(self._device)
             self._model.eval()
@@ -139,7 +143,7 @@ class HuggingFaceDrafter:
         try:
             loaded = AutoModelForCausalLM.from_pretrained(
                 model_name_or_path,
-                torch_dtype=self._dtype,
+                dtype=self._dtype,
             )
         except Exception as exc:
             raise RuntimeError(f"Failed to load draft model '{model_name_or_path}': {exc}") from exc
@@ -191,13 +195,59 @@ class HuggingFaceDrafter:
         RuntimeError
             If neither attribute is an int.
         """
-        config = getattr(self._model, "config", None)
-        size = getattr(config, "vocab_size", None) if config is not None else None
-        if not isinstance(size, int):
-            size = getattr(self._model, "vocab_size", None)
-        if not isinstance(size, int):
+        size = reported_vocab_size(self._model)
+        if size is None:
             raise RuntimeError(f"Draft model '{self._name}' does not expose an integer vocab_size.")
         return size
+
+    def match_vocab(self, target_vocab_size: int | None) -> None:
+        """Draft for a target whose embedding table has ``target_vocab_size`` rows.
+
+        Models that share a tokenizer can still pad their tables to
+        different sizes: Qwen2.5-7B has 152,064 rows and Qwen2.5-0.5B has
+        151,936. After this call every distribution this drafter samples
+        from, and returns, has the target's width: ids the target does not
+        have are dropped before the softmax, and ids this model does not
+        have get probability zero. An id this model has no row for is read
+        as its last row. Rejection sampling is exact for any draft
+        distribution as long as the one it is given is the one that was
+        sampled, so the output still follows the target.
+
+        The engine calls this at the start of every ``generate``. Equal
+        sizes change nothing.
+
+        Parameters
+        ----------
+        target_vocab_size : int or None
+            Rows in the target's embedding table. ``None`` (not known)
+            returns to this model's own width.
+
+        Raises
+        ------
+        ValueError
+            If ``target_vocab_size < 1``.
+        """
+        if target_vocab_size is not None and target_vocab_size < 1:
+            raise ValueError(f"target_vocab_size must be >= 1; got {target_vocab_size}.")
+        self._target_vocab = target_vocab_size
+        own = reported_vocab_size(self._model)
+        narrower = target_vocab_size is not None and own is not None and own < target_vocab_size
+        self._max_id = own - 1 if narrower and own is not None else None
+
+    def _fit_logits(self, logits: torch.Tensor) -> torch.Tensor:
+        """Cut or pad (with ``-inf``) the last dimension to the target's vocabulary."""
+        width = int(logits.shape[-1])
+        if self._target_vocab is None or self._target_vocab == width:
+            return logits
+        if self._target_vocab < width:
+            return logits[..., : self._target_vocab]
+        missing = self._target_vocab - width
+        return torch.nn.functional.pad(logits, (0, missing), value=float("-inf"))
+
+    def _own_ids(self, token_ids: torch.Tensor) -> torch.Tensor:
+        """Move ids to the device; read ids past this model's table as its last row."""
+        token_ids = token_ids.to(self._device)
+        return token_ids if self._max_id is None else token_ids.clamp(max=self._max_id)
 
     def generate_draft(
         self,
@@ -235,14 +285,16 @@ class HuggingFaceDrafter:
             raise ValueError(
                 f"input_ids must be 2-D (batch, seq); got shape {tuple(input_ids.shape)}."
             )
-        context = input_ids.to(self._device)
+        context = self._own_ids(input_ids)
         if self._kv.supports(context):
+            # Some models only fail on the second forward: a state-space model
+            # returns a cache whose length does not grow. Its draft is dropped
+            # and sampled again without a cache.
             try:
                 next_logits = self._kv.sync(context)
+                return self._sample_cached(next_logits, gamma, generator)
             except CacheUnavailableError:
                 self._kv.disable()
-            else:
-                return self._sample_cached(next_logits, gamma, generator)
         return self._sample_uncached(context, gamma, generator)
 
     # ── Incremental batch-1 path (gamma forwards per step) ──────────────
@@ -311,7 +363,7 @@ class HuggingFaceDrafter:
             usable cache or the batch is not one; the caller then uses
             :meth:`generate_draft`.
         """
-        prompt = prompt.to(self._device)
+        prompt = self._own_ids(prompt)
         if not self._inc.supports(prompt):
             return False
         try:
@@ -371,7 +423,7 @@ class HuggingFaceDrafter:
         logprob_steps: list[torch.Tensor] = []
         next_ids: torch.Tensor | None = None
         for _ in range(gamma):
-            next_logits = self._inc.advance(next_ids, keep=1)[:, -1, :]
+            next_logits = self._fit_logits(self._inc.advance(next_ids, keep=1)[:, -1, :])
             if greedy:
                 next_ids = next_logits.argmax(dim=-1, keepdim=True)
             else:
@@ -406,7 +458,7 @@ class HuggingFaceDrafter:
         gamma = self._forwarded_drafts + 1
         if self._unforwarded is None or not 0 <= n_accepted <= gamma:
             raise ValueError(f"n_accepted must be in [0, {gamma}] after draft(); got {n_accepted}.")
-        next_token = next_token.to(self._device).view(1, -1)
+        next_token = self._own_ids(next_token).view(1, -1)
         if n_accepted == gamma:
             # Every draft token was accepted. The last one was never
             # forwarded, so it goes in front of the bonus token.
@@ -428,11 +480,11 @@ class HuggingFaceDrafter:
         token_ids : torch.Tensor
             Shape ``(1, n)``.
         """
-        self._inc.push_pending(token_ids.to(self._device).view(1, -1))
+        self._inc.push_pending(self._own_ids(token_ids).view(1, -1))
 
     def check_cache(self, context: torch.Tensor) -> None:
         """Assert the incremental cache matches ``context`` (``FLASHSPEC_DEBUG_CACHE=1`` only)."""
-        self._inc.check(context.to(self._device))
+        self._inc.check(self._own_ids(context))
 
     def roll_cache_to(self, token_ids: torch.Tensor) -> None:
         """Crop or extend the cache until it matches ``token_ids``.
@@ -446,7 +498,7 @@ class HuggingFaceDrafter:
         token_ids : torch.Tensor
             Accepted token ids. Shape ``(1, seq)`` or ``(batch, seq)``.
         """
-        token_ids = token_ids.to(self._device)
+        token_ids = self._own_ids(token_ids)
         if not self._kv.supports(token_ids):
             return
         try:
@@ -478,7 +530,9 @@ class HuggingFaceDrafter:
         token_steps: list[torch.Tensor] = []
         logprob_steps: list[torch.Tensor] = []
         for _ in range(gamma):
-            step_logprobs = scaled_log_softmax(next_logits, self._score_temperature)
+            step_logprobs = scaled_log_softmax(
+                self._fit_logits(next_logits), self._score_temperature
+            )
             next_id, step_logprobs = self._pick(step_logprobs, generator)
             token_steps.append(next_id)
             logprob_steps.append(step_logprobs.unsqueeze(1))
@@ -495,7 +549,7 @@ class HuggingFaceDrafter:
         token_steps: list[torch.Tensor] = []
         logprob_steps: list[torch.Tensor] = []
         for _ in range(gamma):
-            step_logits = self._next_logits(context)
+            step_logits = self._fit_logits(self._next_logits(context))
             step_logprobs = scaled_log_softmax(step_logits, self._score_temperature)
             next_id, step_logprobs = self._pick(step_logprobs, generator)
             token_steps.append(next_id)
@@ -522,8 +576,8 @@ class HuggingFaceDrafter:
         torch.Tensor
             Temperature-scaled log-probs. Shape ``(batch, gamma, vocab)``.
         """
-        input_ids = input_ids.to(self._device)
-        draft_token_ids = draft_token_ids.to(self._device)
+        input_ids = self._own_ids(input_ids)
+        draft_token_ids = self._own_ids(draft_token_ids)
         if self._kv.supports(input_ids):
             try:
                 first = self._kv.sync(input_ids)
@@ -535,14 +589,14 @@ class HuggingFaceDrafter:
                 # one position later, so its last row is not part of the
                 # gamma draft scores.
                 rows = torch.cat([first.unsqueeze(1), step[:, :-1, :]], dim=1)
-                return scaled_log_softmax(rows, self._score_temperature)
+                return scaled_log_softmax(self._fit_logits(rows), self._score_temperature)
         gamma = int(draft_token_ids.shape[1])
         full_ids = torch.cat([input_ids, draft_token_ids], dim=1)
         with torch.no_grad():
             logits = self._model(full_ids).logits
         context_len = input_ids.shape[1]
         draft_logits = logits[:, context_len - 1 : context_len + gamma - 1, :].float()
-        return scaled_log_softmax(draft_logits, self._score_temperature)
+        return scaled_log_softmax(self._fit_logits(draft_logits), self._score_temperature)
 
     def _next_logits(self, context: torch.Tensor) -> torch.Tensor:
         """Return next-token logits for ``context``.
