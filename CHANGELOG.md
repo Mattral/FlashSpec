@@ -50,6 +50,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   The engine tells the drafter the target's size (`HuggingFaceDrafter.match_vocab`),
   and the drafter cuts or pads its distribution to it. A custom drafter that
   returns another width gets an error naming both sizes.
+- A drafter without a usable cache, such as Mamba, no longer raises
+  `CacheUnavailableError` on the compiled path. It drafts without a cache.
+- The compiled path checks once that the model writes to the static cache it is
+  given, and runs without it otherwise. A Mamba target on transformers 5.4.0
+  ignored the cache and produced wrong tokens.
+- Models with a sliding attention window no longer raise `ValueError` on
+  transformers releases up to at least 5.4 when the text is longer than the window.
 - `TargetModel.vocab_size` and `HuggingFaceDrafter.vocab_size` read the size from
   the text part of a multimodal config, as Gemma 3 has it.
 

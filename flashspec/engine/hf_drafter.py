@@ -287,12 +287,14 @@ class HuggingFaceDrafter:
             )
         context = self._own_ids(input_ids)
         if self._kv.supports(context):
+            # Some models only fail on the second forward: a state-space model
+            # returns a cache whose length does not grow. Its draft is dropped
+            # and sampled again without a cache.
             try:
                 next_logits = self._kv.sync(context)
+                return self._sample_cached(next_logits, gamma, generator)
             except CacheUnavailableError:
                 self._kv.disable()
-            else:
-                return self._sample_cached(next_logits, gamma, generator)
         return self._sample_uncached(context, gamma, generator)
 
     # ── Incremental batch-1 path (gamma forwards per step) ──────────────

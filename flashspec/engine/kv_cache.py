@@ -473,9 +473,10 @@ class KvSession:
             return False
         try:
             crop(-extra)
-        except RuntimeError:
+        except (RuntimeError, ValueError):
             # Linear-attention layers, and sliding-window layers past their
-            # window, cannot roll back without recorded past states.
+            # window, cannot roll back without recorded past states. Older
+            # transformers releases raise ValueError for the latter.
             return False
         return _seq_length(self._past) == new_len
 

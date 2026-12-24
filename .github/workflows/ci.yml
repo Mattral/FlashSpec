@@ -64,7 +64,8 @@ jobs:
           python -m pytest --no-cov -q tests/unit/test_greedy_gold.py \
             tests/unit/test_static_cache.py tests/unit/test_kv_cache.py \
             tests/unit/test_incremental_cache.py tests/unit/test_fast_path.py \
-            tests/unit/test_compile_auto.py tests/unit/test_vocab_mismatch.py
+            tests/unit/test_compile_auto.py tests/unit/test_vocab_mismatch.py \
+            tests/unit/test_model_families.py
 
   # ── Job 3: test-chaos ────────────────────────────────────────────────────────
   test-chaos:

@@ -140,6 +140,25 @@ class TestSession:
         assert session.pending_length == 1
         assert session.advance(None, keep=1).shape == (1, 1, _VOCAB)
 
+    def test_a_model_that_ignores_the_cache_is_refused(self) -> None:
+        """Wrong logits without an error become an error on the first forward."""
+
+        class Ignores(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.inner = _llama(1, 4)
+                self.config = self.inner.config
+
+            def forward(self, input_ids: torch.Tensor, **_: object) -> object:
+                return self.inner(input_ids, use_cache=False)
+
+        for prompt in (torch.tensor([[1, 2, 3]]), torch.tensor([[1]])):
+            session = StaticKvSession(Ignores(), 16)
+            with pytest.raises(CacheUnavailableError, match="did not write"):
+                session.start(prompt)
+                session.advance(None, keep=1)  # a one-token prompt forwards nothing before
+            assert not session.enabled
+
     def test_guards_reserve_and_reset(self) -> None:
         """Full cache raises; reserve grows it; reset rewinds without reallocation."""
         model = _llama(1, 3)
