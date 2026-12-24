@@ -37,10 +37,10 @@ config = FlashSpecConfig(
 # which this package does not depend on. Load the weights here and inject
 # them, which is what benchmarks/harness.py does.
 drafter_module = AutoModelForCausalLM.from_pretrained(
-    drafter_id, torch_dtype=torch.float32
+    drafter_id, dtype=torch.float32
 ).to(config.device)
 target_module = AutoModelForCausalLM.from_pretrained(
-    target_id, torch_dtype=torch.float32
+    target_id, dtype=torch.float32
 ).to(config.device)
 drafter_module.eval()
 target_module.eval()

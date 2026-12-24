@@ -48,6 +48,7 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   raised `AttributeError` before.
 - README: the text on greedy output names the generation settings `generate`
   applies and FlashSpec does not, and the GPU tables state 95% intervals.
+- Models are loaded with `dtype=`; transformers 5 warns about `torch_dtype=`.
 - The advisor refuses a pair with different vocabulary sizes before it measures
   anything. It failed partway before.
 

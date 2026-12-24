@@ -89,7 +89,7 @@ class TargetModel:
             try:
                 self._model = AutoModelForCausalLM.from_pretrained(
                     model_name_or_path,
-                    torch_dtype=dtype,
+                    dtype=dtype,
                     device_map=str(device),
                 )
                 self._model.eval()

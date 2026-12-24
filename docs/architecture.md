@@ -166,7 +166,7 @@ runs inside the loop. `config.sampling.seed` seeds a per-call
 `torch.Generator`; `seed=None` keeps the global RNG.
 
 `FlashSpecConfig.compile` defaults to `"auto"`: the engine turns the
-compiled path on when its device is CUDA and Triton is installed, and
+compiled path on when its device is CUDA, Triton is installed and transformers is 5.4 or later, and
 leaves it off otherwise. It logs one line at construction with the
 decision and why (`flashspec.utils.device.resolve_compile`). `True`
 forces it on any CUDA device; `False` keeps the eager path.

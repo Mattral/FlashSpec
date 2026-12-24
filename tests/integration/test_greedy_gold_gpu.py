@@ -59,8 +59,8 @@ def _load(dtype: torch.dtype) -> tuple[Any, Any, list[torch.Tensor]]:
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     device = torch.device(_DEVICE)
-    target = AutoModelForCausalLM.from_pretrained(_TARGET, torch_dtype=dtype).to(device).eval()
-    drafter = AutoModelForCausalLM.from_pretrained(_DRAFTER, torch_dtype=dtype).to(device).eval()
+    target = AutoModelForCausalLM.from_pretrained(_TARGET, dtype=dtype).to(device).eval()
+    drafter = AutoModelForCausalLM.from_pretrained(_DRAFTER, dtype=dtype).to(device).eval()
     tokenizer = AutoTokenizer.from_pretrained(_TARGET)
     records = load_prompt_set("humaneval")[:_N_PROMPTS]
     if len(records) != _N_PROMPTS:
