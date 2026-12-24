@@ -15,7 +15,6 @@ import os
 import signal
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -60,8 +59,10 @@ def run_arm(config: dict[str, Any], arm: dict[str, Any], model: str) -> None:
     k = config["num_speculative_tokens"]
     llm = LLM(
         model=model,
+        skip_tokenizer_init=True,  # prompts are token ids
+        dtype=config["dtype"],
         max_model_len=256,
-        gpu_memory_utilization=0.25,
+        gpu_memory_utilization=0.5,
         enforce_eager=bool(arm.get("enforce_eager")),
         speculative_config={"method": "draft_model", "model": model, "num_speculative_tokens": k},
     )
@@ -153,7 +154,6 @@ def main() -> None:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--arm")
     parser.add_argument("--model", help="another model than the config's (local trials)")
-    parser.add_argument("--parallel", type=int, default=3)
     args = parser.parse_args()
     config = yaml.safe_load(Path(args.config).read_text())
     if args.arm:
@@ -161,9 +161,10 @@ def main() -> None:
         return
     args.out.mkdir(parents=True, exist_ok=True)
     arms = config["arms"]
-    with ThreadPoolExecutor(args.parallel) as pool:
-        ends = pool.map(lambda n: spawn(n, args, config["arm_timeout_s"], args.out), arms)
-        results = dict(zip(arms, ends, strict=True))
+    results = {}
+    for name in arms:
+        results[name] = spawn(name, args, config["arm_timeout_s"], args.out)
+        print(name, json.dumps(results[name]), flush=True)
     report = {"config": config["name"], "model": args.model or config["model"], "arms": results}
     report.update(judge(arms, results))
     (args.out / "result.json").write_text(json.dumps(report, indent=1) + "\n")

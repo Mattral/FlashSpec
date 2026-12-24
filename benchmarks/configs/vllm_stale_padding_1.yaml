@@ -1,6 +1,6 @@
 # Diagnosis of the crash in the trial a10g-3-smoke (20261223T123838Z): vLLM 0.35.0 stopped with
 # "index out of bounds" in a compiled kernel. Predictions written before the GPU run.
-# Script: scripts/vllm_stale_padding.py. GPU app: gpu_runs/modal_vllm_padding.py.
+# Script: scripts/vllm_stale_padding.py, run on a Colab T4 (notebooks/05_vllm_stale_padding.ipynb).
 #
 # Reading of the code (vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py):
 #   1. When every scheduled request is sure to finish, propose() drafts nothing and fills the
@@ -13,10 +13,11 @@
 
 name: vllm_stale_padding_1
 vllm: "0.35.0"
-gpu: A10G
+gpu: Tesla T4                        # Colab; the crash was seen on an A10G
 model: Qwen/Qwen2.5-0.5B-Instruct    # target and draft
+dtype: float16                       # a T4 has no bfloat16
 num_speculative_tokens: 3
-arm_timeout_s: 240
+arm_timeout_s: 600
 
 # first/second: requests per generate call. The first call asks for 1 token per request, so
 # vLLM drafts nothing; the second asks for 8. 3 requests are padded to 4, 4 requests are not padded.
