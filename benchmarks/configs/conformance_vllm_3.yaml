@@ -2,7 +2,9 @@
 # First version committed before any GPU run of these cases (1ca0fa2). Revised after a code review
 # and before any scored run: steps without tokens are not batches, request seeds, wording. The
 # trial of the first version (label a10g-3-smoke, 20261223T123838Z) crashed inside vLLM in its first
-# case, before any sample was scored.
+# case, before any sample was scored. vllm_stale_padding_2 confirms a cause for that error (draft
+# tokens left in padded rows), which this config can trigger. No scored run until vLLM has a fix or
+# a workaround is written here.
 # Never edited after its scored run.
 # Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-3.
 #
