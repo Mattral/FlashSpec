@@ -323,7 +323,8 @@ class _VllmSampler:
         # never repeat a seed. One block per call would not do: vLLM derives the seed of draft
         # step t as seed ^ (t << 32), which maps block b to block b ^ 256. A new sampler starts
         # again at the first seed: for distinct seeds across cases, reuse one sampler or let
-        # run_case use sample_many.
+        # run_case use sample_many. sample_many with seed 1 uses the same block, so do not
+        # pool its samples with single calls.
         self._calls += 1
         seed = VLLM_SEED_STRIDE + self._calls if self.seeded else None
         return self._draw(prompt_ids, new_tokens, settings, [seed])[0]
@@ -471,7 +472,7 @@ class _SglangSampler:
     def __call__(
         self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
     ) -> tuple[int, ...]:
-        self._calls += 1  # one seed block per call, as in the vLLM adapter
+        self._calls += 1  # one seed block per call
         return self.sample_many(prompt_ids, new_tokens, settings, 1, self._calls)[0]
 
 

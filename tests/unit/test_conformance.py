@@ -454,3 +454,28 @@ def test_alpha_outside_the_unit_interval_is_refused(pair: Pair, alpha: float) ->
     """A bad alpha raises instead of searching for a threshold that does not exist."""
     with pytest.raises(ValueError, match="alpha"):
         run_suite("x", [], pair[0], PROMPT, new_tokens=1, n=10, seed=0, alpha=alpha)
+
+
+def test_vllm_report_shows_graph_use() -> None:
+    """Batches are summed over a method's cases; a method without any must not break the page."""
+    from scripts.conformance_report import _vllm_methods
+
+    batches = {
+        "close/plain/seeded/T1": {"FULL": 5, "PIECEWISE": 2, "NONE": 1, "no_batch": 9},
+        "close/plain/seeded/freq1": {"FULL": 1, "PIECEWISE": 0, "NONE": 0},
+        "close/ngram/seeded/T1": {"no_batch": 2},
+    }
+    counters = {
+        name: {"accepted_tokens_per_pos": [4, 2], "batches_by_graph_mode": modes}
+        for name, modes in batches.items()
+    }
+    config = {
+        "engine": {"num_speculative_tokens": 2},
+        "methods": {"plain": {"spec": None}, "ngram": {"spec": {"method": "ngram"}}},
+        "min_graph_share": {"any": 0.99},
+    }
+    tests = [{"name": n, "verdict": "pass", "gof": {"p_value": 0.5}} for n in batches]
+    report = {"meta": {"n": 10}, "spec_counters": counters}
+    rows = [x for x in _vllm_methods(report, config, tests) if x.startswith("| `")]
+    assert rows[0].endswith("| no drafts | 88.88% | 6 / 2 / 1 |")
+    assert rows[1].endswith("| 0.4 / 0.2 | none recorded | 0 / 0 / 0 |")

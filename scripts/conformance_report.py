@@ -197,6 +197,8 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
 
 def _share(part: int, whole: int) -> str:
     """Return a percentage rounded down, so 100% means all."""
+    if whole == 0:
+        return "none recorded"
     return f"{10000 * part // whole / 100:g}%"
 
 

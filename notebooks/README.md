@@ -22,6 +22,12 @@ still downloads `flashspec_bring_back.zip`. Copy new JSON into
 The PyPI project `flashspec` at 0.1.2 was yanked. Do not install it.
 `flashspec-asm-kernel` 0.1.2 is a different package.
 
+`05_vllm_stale_padding.ipynb` runs `scripts/vllm_stale_padding.py` on a free
+Colab T4: does leftover data in padded rows crash vLLM 0.35.0? It writes the
+script and `benchmarks/configs/vllm_stale_padding_2.yaml` into the runtime
+unchanged and downloads the results as a zip. The stored results are in
+`benchmarks/results/vllm_stale_padding/`.
+
 `notebooks/colab_triton_tests.py` runs the Triton GPU parity tests and
 writes `colab_triton_tests.log`. Download that log. CI does not run
 those tests.

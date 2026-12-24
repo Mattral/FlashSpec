@@ -181,8 +181,8 @@ def check_flashinfer(label: str, stamp: str, extra: list[str], config: str) -> d
     )
 
 
-#: vLLM's main process logs this when its engine process ends on its own. The driver then waits
-#: for an answer that never comes: the trial a10g-3-smoke held its GPU for minutes that way.
+#: vLLM's main process logs this when its engine process ends on its own. The driver can
+#: then wait for an answer that never comes: the trial a10g-3-smoke held its GPU for minutes.
 ENGINE_DIED = "engine core exited unexpectedly"
 
 

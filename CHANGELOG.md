@@ -18,11 +18,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   graph mode and void a run in which too few used a graph
   (`benchmarks/configs/conformance_vllm_3.yaml`). There is no scored run of this
   config yet: its trial crashed inside vLLM 0.35.0.
-- `scripts/vllm_stale_padding.py` tests the cause of that crash on a Colab T4.
-  vLLM 0.35.0 with a draft model can stop with "index out of bounds" when a
-  batch is padded to a CUDA graph size right after a larger batch finished. The
-  second test (`benchmarks/configs/vllm_stale_padding_2.yaml`) confirms the
-  cause; the first used a batch size vLLM does not pad.
+- `scripts/vllm_stale_padding.py` tests one cause for the error of that crash on
+  a Colab T4 (`notebooks/05_vllm_stale_padding.ipynb`). vLLM 0.35.0 with a draft
+  model can stop with "index out of bounds" when a batch in which every request
+  finishes is followed by a smaller one that is padded to a CUDA graph size. The
+  second test (`benchmarks/configs/vllm_stale_padding_2.yaml`) confirms this;
+  the first used a batch size whose draft graphs vLLM does not pad. The crashed
+  trial logged no draft tokens, so its link to this cause is an inference.
 
 ### Fixed
 - Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed

@@ -548,5 +548,7 @@ def test_requests_per_call_keeps_the_seeds_and_the_samples(fake_vllm: None, pair
         PROMPT, 2, settings, 100, seed=3
     )
     assert groups == whole
+    assert [len(p) for _, p in llms[0].calls] == [100]  # type: ignore[attr-defined]
+    assert [len(p) for _, p in llms[1].calls] == [48, 48, 4]  # type: ignore[attr-defined]
     with pytest.raises(ValueError, match="at least 1"):
         vllm_engine(llms[0], requests_per_call=0)

@@ -66,6 +66,7 @@ benchmarks/results/*.json
 .ipynb_checkpoints/
 # This measurement notebook is source. Executed outputs should stay small.
 !notebooks/04_gpu_measurement.ipynb
+!notebooks/05_vllm_stale_padding.ipynb
 
 # Paper build artefacts
 paper/*.aux
