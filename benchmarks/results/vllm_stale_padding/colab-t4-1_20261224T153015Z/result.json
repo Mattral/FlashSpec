@@ -1,0 +1,82 @@
+{
+ "config": "vllm_stale_padding_1",
+ "model": "Qwen/Qwen2.5-0.5B-Instruct",
+ "arms": {
+  "user": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 0,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": null
+  },
+  "spy": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 3,
+    "padded": 3,
+    "rows": []
+   }
+  },
+  "cleared": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 3,
+    "padded": 3,
+    "rows": []
+   }
+  },
+  "exact": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 4,
+    "padded": 4,
+    "rows": []
+   }
+  },
+  "alone": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 3,
+    "padded": 3,
+    "rows": []
+   }
+  },
+  "eager": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 3,
+    "padded": 3,
+    "rows": []
+   }
+  }
+ },
+ "verdict": "NOT_CONFIRMED",
+ "reasons": [
+  "user: predicted crash, got ok",
+  "spy: predicted crash, got ok",
+  "spy: 0 padded drafts held -1",
+  "cleared: no draft decode was padded",
+  "alone: no draft decode was padded"
+ ]
+}
