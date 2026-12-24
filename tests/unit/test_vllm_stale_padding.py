@@ -15,7 +15,7 @@ _spec = importlib.util.spec_from_file_location("vsp", ROOT / "scripts" / "vllm_s
 assert _spec is not None and _spec.loader is not None
 vsp = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(vsp)
-ARMS = yaml.safe_load((ROOT / "benchmarks/configs/vllm_stale_padding_1.yaml").read_text())["arms"]
+ARMS = yaml.safe_load((ROOT / "benchmarks/configs/vllm_stale_padding_2.yaml").read_text())["arms"]
 
 
 def _row(requests: int, padded: int, rows: list[int]) -> str:
