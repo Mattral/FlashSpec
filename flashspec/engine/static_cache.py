@@ -50,6 +50,19 @@ __all__ = ["StaticKvSession"]
 logger = get_logger(__name__)
 
 
+def static_cache_supported() -> bool:
+    """Whether the installed transformers has the static cache this module needs.
+
+    The session moves ``StaticLayer.cumulative_length`` itself. transformers
+    has that attribute from 5.4.0; without it the engine runs uncompiled.
+    """
+    try:
+        from transformers.cache_utils import StaticLayer
+    except ImportError:
+        return False
+    return hasattr(StaticLayer(max_cache_len=1), "cumulative_length")
+
+
 class StaticKvSession:
     """Incremental batch-1 cache on a preallocated ``StaticCache``.
 
@@ -126,6 +139,9 @@ class StaticKvSession:
     # ── Setup ────────────────────────────────────────────────────────────
 
     def _allocate(self) -> None:
+        if not static_cache_supported():
+            self.disable()
+            return
         from transformers import StaticCache
         from transformers.cache_utils import StaticLayer
 

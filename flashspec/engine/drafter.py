@@ -26,6 +26,23 @@ __all__ = [
 
 logger = get_logger(__name__)
 
+
+def reported_vocab_size(model: object) -> int | None:
+    """Rows in ``model``'s embedding table as it reports them, or ``None``.
+
+    Reads ``config.vocab_size``, then the text part of a multimodal config
+    (Gemma 3 has the size only there), then ``model.vocab_size``.
+    """
+    config = getattr(model, "config", None)
+    text_config = getattr(config, "get_text_config", None)
+    sources = (config, text_config() if callable(text_config) else None, model)
+    for source in sources:
+        size = getattr(source, "vocab_size", None)
+        if isinstance(size, int):
+            return size
+    return None
+
+
 # ── Internal registry ─────────────────────────────────────────────────────────
 _REGISTRY: dict[str, type[DraftModel]] = {}
 

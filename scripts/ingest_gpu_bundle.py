@@ -607,6 +607,33 @@ def _status_docs(
     return commit, docs, others
 
 
+#: Student t, 97.5% point, by degrees of freedom (the runs time 10 prompts).
+_T_975 = {9: 2.262157}
+
+
+def mean_speedup_interval(doc: dict[str, Any], key: str) -> tuple[float, float, float] | None:
+    """Mean per-prompt speedup and its 95% t-interval, from the stored mean and std.
+
+    ``key`` is the metric without its suffix, such as
+    ``speedup_vs_hf_greedy_compiled``. The harness stores the population
+    standard deviation (divided by n), so the standard error is
+    ``std / sqrt(n - 1)``. ``None`` when a value is missing or the number of
+    prompts has no entry in the t table.
+    """
+    metrics = doc.get("metrics") or {}
+    mean, std = metrics.get(f"{key}_mean"), metrics.get(f"{key}_std")
+    freedom = int(doc.get("n_samples") or 0) - 1
+    if mean is None or std is None or freedom not in _T_975:
+        return None
+    half = _T_975[freedom] * std / freedom**0.5
+    return mean, mean - half, mean + half
+
+
+def _interval(doc: dict[str, Any], key: str) -> str:
+    found = mean_speedup_interval(doc, key)
+    return "" if found is None else f" ({found[1]:.2f} to {found[2]:.2f})"
+
+
 def render_readme_status(documents: list[dict[str, Any]]) -> str | None:
     """README headline: compiled FlashSpec against compiled HF, rounded, six columns.
 
@@ -646,7 +673,10 @@ def render_readme_status(documents: list[dict[str, Any]]) -> str | None:
                     "greedy" if mode == "greedy" else f"T={decoding.get('temperature')}",
                     round_sig(metrics.get("tokens_per_second_median")),
                     round_sig((baseline.get("metrics") or {}).get("tokens_per_second_median")),
-                    "**" + round_sig(metrics.get(f"speedup_vs_{plain}_compiled_median")) + "**",
+                    "**"
+                    + round_sig(metrics.get(f"speedup_vs_{plain}_compiled_median"))
+                    + "**"
+                    + _interval(doc, f"speedup_vs_{plain}_compiled"),
                     _fraction(doc.get("greedy_token_match_compiled")),
                 ]
             )
@@ -656,8 +686,9 @@ def render_readme_status(documents: list[dict[str, Any]]) -> str | None:
         "",
         "**vs compiled HF** is the median of per-prompt speedups over HuggingFace `generate` "
         "on a static cache compiled the same way (CUDA graphs); above 1 means FlashSpec was "
-        "faster. **Greedy match** counts prompts whose tokens equal compiled HuggingFace's, "
-        "token for token; sampled rows have none to count.",
+        "faster. In brackets: the 95% t-interval for the mean of the same per-prompt speedups, "
+        "with each prompt timed once. **Greedy match** counts prompts whose tokens equal compiled "
+        "HuggingFace's, token for token; sampled rows have none to count.",
     ]
     cold = [doc for doc in docs if isinstance(doc.get("cold_start"), dict)]
     if cold:

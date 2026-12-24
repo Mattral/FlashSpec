@@ -28,6 +28,7 @@ from flashspec.engine.arms import (
 from flashspec.engine.drafter import DraftModel
 from flashspec.engine.kv_cache import CacheUnavailableError, debug_cache_enabled
 from flashspec.engine.ngram import NgramDrafter, is_lookup_drafter
+from flashspec.engine.static_cache import static_cache_supported
 from flashspec.engine.verifier import TargetModel
 from flashspec.metrics.acceptance import AcceptanceTracker
 from flashspec.metrics.latency import LatencyTracker
@@ -473,6 +474,7 @@ class SpeculativeEngine:
         self._target = target
         self._bandit = bandit
         self._device = get_device(config.device)
+        self._target_vocab: int | None = None  # set per call by _match_vocabularies
 
         self._acceptance_tracker = AcceptanceTracker(gamma=self._gamma_max)
         self._throughput_tracker = ThroughputTracker()
@@ -483,6 +485,13 @@ class SpeculativeEngine:
             StepProfiler(self._device) if config.metrics.profile_steps else None
         )
         decision = resolve_compile(config.compile, self._device)
+        old_transformers = decision.enabled and not static_cache_supported()
+        if old_transformers:
+            decision = CompileDecision(
+                decision.requested,
+                False,
+                "the static cache needs transformers 5.4 or later; upgrade for the compiled path",
+            )
         if decision.enabled and not self._enable_compile():
             decision = CompileDecision(
                 decision.requested,
@@ -492,8 +501,8 @@ class SpeculativeEngine:
         self._compile_decision = decision
         self._compiled = decision.enabled
         # One line, always: which path runs and why.
-        forced_but_degraded = decision.requested is True and (
-            not decision.enabled or "may fail" in decision.reason
+        forced_but_degraded = old_transformers or (
+            decision.requested is True and (not decision.enabled or "may fail" in decision.reason)
         )
         log = logger.warning if forced_but_degraded else logger.info
         log(
@@ -525,6 +534,31 @@ class SpeculativeEngine:
             use_static(self._config.compile_max_cache_len, **kwargs)
             switched = True
         return switched
+
+    def _match_vocabularies(self) -> None:
+        """Tell drafters that can adapt how many ids the target has.
+
+        Per call, because drafters can be shared between engines. Drafters
+        without ``match_vocab`` must return the target's width themselves.
+        """
+        try:
+            size: int | None = self._target.vocab_size
+        except (AttributeError, RuntimeError):
+            size = None  # a duck-typed target that does not report its size
+        self._target_vocab = size
+        for drafter in self._drafters:
+            match = getattr(drafter, "match_vocab", None)
+            if callable(match):
+                match(size)
+
+    def _check_width(self, draft_logprobs: torch.Tensor) -> None:
+        """Refuse a draft distribution that does not cover the target's ids, before verifying."""
+        width = int(draft_logprobs.shape[-1])
+        if self._target_vocab is not None and width != self._target_vocab:
+            raise ValueError(
+                f"The drafter returned log-probs over {width} ids, but the target has "
+                f"{self._target_vocab}. A drafter must return the target's vocabulary."
+            )
 
     @property
     def arms(self) -> tuple[ArmSpec, ...]:
@@ -625,6 +659,7 @@ class SpeculativeEngine:
         stop_ids = self._config.eos_token_ids if eos_token_ids is None else eos_token_ids
         eos = frozenset(int(token) for token in stop_ids)
         generator = self._make_generator()
+        self._match_vocabularies()
         fast = self._config.sampling.variant in ("rejection", "greedy")
         batch = int(input_ids.shape[0])
         if self._auto_fallback is not None and (batch != 1 or not fast):
@@ -767,6 +802,7 @@ class SpeculativeEngine:
                     draft_token_ids, draft_logprobs = _draft_with_context(
                         drafter, context, gamma, generator
                     )
+                self._check_width(draft_logprobs)
                 if profiler is not None:
                     profiler.mark("draft")
 
@@ -1094,6 +1130,7 @@ class SpeculativeEngine:
                     )
                     if draft_logprobs is None:
                         raise RuntimeError("Drafter returned no log-probs for a sampling step.")
+                    self._check_width(draft_logprobs)
                     if profiler is not None:
                         profiler.mark("draft")
                     target_logprobs = incremental.verify(

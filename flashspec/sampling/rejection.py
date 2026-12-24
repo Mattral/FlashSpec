@@ -599,6 +599,11 @@ def rejection_step(
             f"got {tuple(target_logprobs.shape)}."
         )
     vocab = int(draft_logprobs.shape[-1])
+    if int(target_logprobs.shape[-1]) != vocab:
+        raise ValueError(
+            f"draft_logprobs cover {vocab} ids and target_logprobs "
+            f"{int(target_logprobs.shape[-1])}; the drafter must return the target's vocabulary."
+        )
     device = draft_logprobs.device
     ids = draft_token_ids.to(device).unsqueeze(-1)
     lp_q = draft_logprobs.gather(-1, ids).squeeze(-1).float()
