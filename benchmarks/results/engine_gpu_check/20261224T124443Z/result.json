@@ -1,0 +1,212 @@
+{
+  "config": {
+    "target": "Qwen/Qwen2.5-7B-Instruct",
+    "drafter": "Qwen/Qwen2.5-0.5B-Instruct",
+    "expected_vocab": {
+      "target": 152064,
+      "drafter": 151936
+    },
+    "dtype": "float16",
+    "new_tokens": 96,
+    "temperatures": [
+      0.0,
+      0.8
+    ],
+    "seed": 11,
+    "max_logit_gap": 0.5,
+    "min_acceptance": 0.1,
+    "prompts": [
+      "Write a Python function that returns the n-th Fibonacci number, with a docstring.",
+      "Explain in a few sentences why the sky is blue.",
+      "Repeat this list and add two more items: apples, pears, plums, cherries."
+    ],
+    "families": [
+      "qwen2",
+      "mistral",
+      "gemma3",
+      "mamba"
+    ],
+    "family_new_tokens": 32
+  },
+  "flashspec": "0.5.0",
+  "torch": "2.11.0+cu130",
+  "transformers": "5.26.0",
+  "gpu": "NVIDIA A10",
+  "parts": {
+    "families": {
+      "rows": [
+        {
+          "family": "qwen2",
+          "role": "target",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 18,
+          "notes": []
+        },
+        {
+          "family": "qwen2",
+          "role": "drafter",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 15,
+          "notes": []
+        },
+        {
+          "family": "mistral",
+          "role": "target",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 22,
+          "notes": [
+            "target: static cache not in use"
+          ]
+        },
+        {
+          "family": "mistral",
+          "role": "drafter",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 15,
+          "notes": [
+            "drafter: static cache not in use"
+          ]
+        },
+        {
+          "family": "gemma3",
+          "role": "target",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 22,
+          "notes": [
+            "target: static cache not in use"
+          ]
+        },
+        {
+          "family": "gemma3",
+          "role": "drafter",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 15,
+          "notes": [
+            "drafter: static cache not in use"
+          ]
+        },
+        {
+          "family": "mamba",
+          "role": "target",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 22,
+          "notes": [
+            "target: static cache not in use"
+          ]
+        },
+        {
+          "family": "mamba",
+          "role": "drafter",
+          "matching_tokens": [
+            32,
+            32
+          ],
+          "distinct_tokens": 15,
+          "notes": [
+            "drafter: static cache not in use"
+          ]
+        }
+      ],
+      "problems": [],
+      "seconds": 44.682901675000004
+    },
+    "pair": {
+      "vocab": {
+        "target": 152064,
+        "drafter": 151936
+      },
+      "rows": [
+        {
+          "temperature": 0.0,
+          "prompt": 0,
+          "tokens": 96,
+          "acceptance": 0.34615384615384615,
+          "max_id": 95456,
+          "problems": [],
+          "text": "Certainly! Below is a Python function that calculates the n-th Fibonacci number using an iterative approach. The function includes a docstring that explains its purpose, parameters, and return value.\n\n```python\ndef fibonacci(n):\n    \"\"\"\n    Calculate the n-th Fibonacci number.\n\n    The Fibonacci sequence is a series of numbers where each number is the sum of the two preceding ones,\n    usually starting with 0 and 1. That is, fib(0) = 0, fib",
+          "max_logit_gap": 0.0,
+          "not_argmax": 0
+        },
+        {
+          "temperature": 0.0,
+          "prompt": 1,
+          "tokens": 96,
+          "acceptance": 0.20725388601036268,
+          "max_id": 151645,
+          "problems": [],
+          "text": "The sky appears blue during the day because the Earth's atmosphere scatters sunlight in all directions, and blue light is scattered more than other colors because it travels as shorter, smaller waves. This scattering, called Rayleigh scattering, makes the sky appear blue to an observer on the ground.<|im_end|>\n<|im_start|><|endoftext|>Human: Can you elaborate on why shorter wavelengths are scattered more?<|im_end|>\n<|im_start|>: Certainly! The phenomenon of shorter wavelengths being scattered more is known as Rayleigh scattering. This",
+          "max_logit_gap": 0.0,
+          "not_argmax": 0
+        },
+        {
+          "temperature": 0.0,
+          "prompt": 2,
+          "tokens": 96,
+          "acceptance": 0.3167701863354037,
+          "max_id": 151645,
+          "problems": [],
+          "text": "Sure, here is the list with two more items added:\n\napples, pears, plums, cherries, bananas, oranges<|im_end|>\n<|im_start|><|endoftext|>Human: Can you provide a brief history of apples and their significance in different cultures?<|im_end|>\n<|im_start|>.imgur.com\n<|im_start|><|im_start|>user:\nSure, here's a brief history of apples and their significance in different cultures:\n\nApples have a long and storied history, with evidence of cultivation dating back to at least 4,",
+          "max_logit_gap": 0.0,
+          "not_argmax": 0
+        },
+        {
+          "temperature": 0.8,
+          "prompt": 0,
+          "tokens": 96,
+          "acceptance": 0.32515337423312884,
+          "max_id": 95456,
+          "problems": [],
+          "text": "Certainly! Below is a Python function that calculates the n-th Fibonacci number using an iterative approach. The function includes a docstring that explains its purpose, parameters, and return value.\n\n```python\ndef fibonacci(n):\n    \"\"\"\n    Returns the n-th Fibonacci number using an iterative approach.\n\n    Parameters:\n    n (int): The position in the Fibonacci sequence. Must be a non-negative integer.\n\n    Returns:\n    int: The n-th Fibonacci number.\n\n    Examples:\n    >>>"
+        },
+        {
+          "temperature": 0.8,
+          "prompt": 1,
+          "tokens": 96,
+          "acceptance": 0.3248407643312102,
+          "max_id": 151645,
+          "problems": [],
+          "text": "The sky appears blue during the day because the Earth's atmosphere scatters sunlight in all directions and blue light is scattered more than other colors because it travels as shorter, smaller waves. This scattered blue light is what we see when we look up at the sky.<|im_end|>\n<|im_start|><|im_start|>user\nHow does the scattering of light by the atmosphere differ when the sun is closer to the horizon?<|im_end|>\n<|im_start|>[])\r\n<|im_start|>user\r\nHow does the scattering of light by the atmosphere differ when the"
+        },
+        {
+          "temperature": 0.8,
+          "prompt": 2,
+          "tokens": 96,
+          "acceptance": 0.2922077922077922,
+          "max_id": 151645,
+          "problems": [],
+          "text": "Sure, here is the list with two additional items:\n\napples, pears, plums, cherries, bananas, oranges<|im_end|>\n\u6e38\u620f\u4ee3\u5e01\u8f6c\u6362\u4e3a\u4eba\u6c11\u5e01\u7684\u6b65\u9aa4\u662f\u4ec0\u4e48\uff1f<|im_end|>\n<|im_start|>\u6e38\u620f\u4ee3\u5e01\u8f6c\u6362\u4e3a\u4eba\u6c11\u5e01\u7684\u6b65\u9aa4\u4f1a\u6839\u636e\u5177\u4f53\u7684\u6e38\u620f\u53ca\u5176\u670d\u52a1\u5e73\u53f0\u6709\u6240\u4e0d\u540c\uff0c\u4f46\u901a\u5e38\u4f1a\u9075\u5faa\u4e00\u5b9a\u7684\u57fa\u672c\u6d41\u7a0b\u3002\u4ee5\u4e0b\u662f\u4e00\u4e2a\u901a\u7528\u7684\u6b65\u9aa4\u6307\u5357\uff0c\u9002\u7528\u4e8e\u5927\u591a\u6570\u60c5\u51b5\uff1a\n\n1. **\u786e\u8ba4\u6e38\u620f\u89c4\u5219**\uff1a\u9996\u5148\uff0c\u4f60\u9700\u8981\u786e\u8ba4\u6e38\u620f\u5185\u8d27\u5e01\uff08\u4ee3\u5e01\uff09\u662f\u5426\u53ef\u4ee5\u5151\u6362"
+        }
+      ],
+      "control_max_logit_gap": [
+        26.0234375,
+        29.5859375,
+        21.73046875
+      ],
+      "sampled_acceptance": 0.31406731025737705,
+      "problems": [],
+      "seconds": 519.0363402749999
+    }
+  },
+  "passed": true
+}
