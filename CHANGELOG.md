@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-24 — SGLang adapter, engine fixes for mixed model pairs
+
 ### Added
 - Conformance kit: `sglang_engine(engine, seeded=True, flush_every=None)`, an
   adapter that samples from a ready `sglang.Engine` (plain or with a
@@ -33,6 +35,11 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   enabled. It detects no deviation at the stated power; docs/conformance.md
   lists the limits, among them that the share of batches run with a graph was
   not recorded.
+- `scripts/engine_gpu_check.py` and its Modal app check the engine's compiled
+  path against rules fixed in `benchmarks/configs/engine_gpu_check_1.yaml`. On an
+  NVIDIA A10 with Qwen2.5-7B and Qwen2.5-0.5B, and with tiny models of four
+  families, every rule held
+  (`benchmarks/results/engine_gpu_check/`).
 
 ### Changed
 - The oldest supported transformers is 4.57.1 (was 4.40, on which the engine
@@ -41,6 +48,7 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   raised `AttributeError` before.
 - README: the text on greedy output names the generation settings `generate`
   applies and FlashSpec does not, and the GPU tables state 95% intervals.
+- Models are loaded with `dtype=`; transformers 5 warns about `torch_dtype=`.
 - The advisor refuses a pair with different vocabulary sizes before it measures
   anything. It failed partway before.
 

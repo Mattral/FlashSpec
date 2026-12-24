@@ -191,9 +191,10 @@ class FlashSpecConfig(BaseModel):
         Batch-1 fast path on a static KV cache with CUDA-graph capture
         (``torch.compile(mode="reduce-overhead")``) of the fixed-shape
         drafter decode and target verify calls. ``"auto"`` (the default)
-        turns it on when the device is CUDA and Triton is installed, and
-        off otherwise. ``True`` forces it on any CUDA device; on other
-        devices it is a no-op that logs a warning. ``False`` keeps the
+        turns it on when the device is CUDA, Triton is installed and
+        transformers is 5.4 or later, and off otherwise. ``True`` forces
+        it on any CUDA device; on other devices it is a no-op that logs a
+        warning. ``False`` keeps the
         eager dynamic-cache path. The engine logs one line with the
         decision and the reason (see
         :func:`flashspec.utils.device.resolve_compile`).

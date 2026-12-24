@@ -1,0 +1,37 @@
+# GPU check of the engine fixes in 0.6.0, on one NVIDIA A10 (Modal A10G).
+#
+# Written before the run. The unit tests show these properties on the CPU,
+# where graphs are never captured; this check repeats them on the compiled
+# path. It measures correctness only. Its speeds are not a benchmark.
+#
+# Rules. Every one must hold for "passed": true.
+#   pair      The two models report the sizes below, and those sizes differ.
+#             Every call is compiled, without a fallback, on static caches that
+#             the models wrote to. Every call returns `new_tokens` tokens, all
+#             below the target's size.
+#   greedy    Each greedy token is the target's own argmax, or within
+#             `max_logit_gap` of it, when the target scores the whole text in
+#             one forward without a cache. fp16 kernels of other shapes round
+#             differently, so near ties may swap.
+#   control   The same score with the answer placed after another prompt must
+#             exceed `max_logit_gap` somewhere. It shows that the score can fail.
+#   sampled   Sampling runs without an error, and at least `min_acceptance` of
+#             the drafts are accepted over all prompts. A drafter that reads
+#             wrong context would fall far below that.
+#   families  In float32, greedy output equals the target decoding alone, token
+#             for token, for tiny random models in both roles.
+target: Qwen/Qwen2.5-7B-Instruct
+drafter: Qwen/Qwen2.5-0.5B-Instruct
+expected_vocab: {target: 152064, drafter: 151936}
+dtype: float16
+new_tokens: 96
+temperatures: [0.0, 0.8]
+seed: 11
+max_logit_gap: 0.5
+min_acceptance: 0.1
+prompts:
+  - "Write a Python function that returns the n-th Fibonacci number, with a docstring."
+  - "Explain in a few sentences why the sky is blue."
+  - "Repeat this list and add two more items: apples, pears, plums, cherries."
+families: [qwen2, mistral, gemma3, mamba]
+family_new_tokens: 32

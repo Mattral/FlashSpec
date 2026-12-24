@@ -1,0 +1,12 @@
+{
+ "kind": "engine-gpu-check",
+ "config": "benchmarks/configs/engine_gpu_check_1.yaml",
+ "commit": "2354d6d64f2febcaf843bf3c70e7e4a23ac7c025",
+ "gpu_requested": "A10G",
+ "stamp": "20261224T124443Z",
+ "app_id": "ap-15O61BwzKE4N33yFh72kpQ",
+ "status": "ok",
+ "returncode": 0,
+ "container_seconds": 574.4,
+ "results": "benchmarks/results/engine_gpu_check/20261224T124443Z"
+}

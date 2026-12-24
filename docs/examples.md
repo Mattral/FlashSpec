@@ -37,10 +37,10 @@ config = FlashSpecConfig(
 # which this package does not depend on. Load the weights here and inject
 # them, which is what benchmarks/harness.py does.
 drafter_module = AutoModelForCausalLM.from_pretrained(
-    drafter_id, torch_dtype=torch.float32
+    drafter_id, dtype=torch.float32
 ).to(config.device)
 target_module = AutoModelForCausalLM.from_pretrained(
-    target_id, torch_dtype=torch.float32
+    target_id, dtype=torch.float32
 ).to(config.device)
 drafter_module.eval()
 target_module.eval()
@@ -102,7 +102,7 @@ volume keeps downloaded checkpoints between runs. The `curl` line sends one
 request:
 
 ```bash
-docker run --gpus all -p 8000:8000 -v flashspec-hf:/home/flashspec/.cache/huggingface ghcr.io/mattral/flashspec:0.5.0 \
+docker run --gpus all -p 8000:8000 -v flashspec-hf:/home/flashspec/.cache/huggingface ghcr.io/mattral/flashspec:0.6.0 \
     --target Qwen/Qwen2.5-1.5B-Instruct --drafter Qwen/Qwen2.5-0.5B-Instruct \
     --device cuda:0 --dtype float16 --temperature 0 --host 0.0.0.0
 ```

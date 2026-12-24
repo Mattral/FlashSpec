@@ -143,7 +143,7 @@ class HuggingFaceDrafter:
         try:
             loaded = AutoModelForCausalLM.from_pretrained(
                 model_name_or_path,
-                torch_dtype=self._dtype,
+                dtype=self._dtype,
             )
         except Exception as exc:
             raise RuntimeError(f"Failed to load draft model '{model_name_or_path}': {exc}") from exc
