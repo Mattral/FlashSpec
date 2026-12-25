@@ -456,6 +456,16 @@ def test_alpha_outside_the_unit_interval_is_refused(pair: Pair, alpha: float) ->
         run_suite("x", [], pair[0], PROMPT, new_tokens=1, n=10, seed=0, alpha=alpha)
 
 
+def test_vllm_docs_name_a_patched_vllm() -> None:
+    """Only the run on a patched vLLM is marked, so its result is not read as the release's."""
+    from scripts.conformance_report import render_vllm
+
+    runs = [x for x in render_vllm().splitlines() if x.startswith("**`conformance_vllm_")]
+    patched = [x.split("`")[1] for x in runs if "vLLM 0.35.0 (patched), torch" in x]
+    assert patched == ["conformance_vllm_3"]
+    assert len(runs) > 1
+
+
 def test_vllm_report_shows_graph_use() -> None:
     """Batches are summed over a method's cases; a method without any must not break the page."""
     from scripts.conformance_report import _vllm_methods

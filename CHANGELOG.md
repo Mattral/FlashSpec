@@ -15,9 +15,12 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   requests per `generate` call and waits for them before the next call. The
   request seeds stay the same.
 - `scripts/conformance_vllm.py` can count the target model's batches by CUDA
-  graph mode and void a run in which too few used a graph
-  (`benchmarks/configs/conformance_vllm_3.yaml`). There is no scored run of this
-  config yet: its trial crashed inside vLLM 0.35.0.
+  graph mode and void a run in which too few used a graph. The pre-registered
+  run `benchmarks/configs/conformance_vllm_3.yaml` detects no deviation in 22
+  test cases on a Colab T4, with vLLM 0.35.0 patched as the config states; its
+  first trial, without the patch, crashed inside vLLM.
+- `scripts/vllm_patch.py` applies the patch a config states and refuses any
+  other file, by hash. The driver does not run without the stated patch.
 - `scripts/vllm_stale_padding.py` tests one cause for the error of that crash on
   a Colab T4 (`notebooks/05_vllm_stale_padding.ipynb`). vLLM 0.35.0 with a draft
   model can stop with "index out of bounds" when a batch in which every request
