@@ -38,7 +38,6 @@ CONFIGS: dict[str, str] = {
     "a10g-2-smoke-2": "benchmarks/configs/conformance_vllm_2.yaml",
     "a10g-2": "benchmarks/configs/conformance_vllm_2.yaml",
     "a10g-3-smoke": "benchmarks/configs/conformance_vllm_3.yaml",
-    "a10g-3": "benchmarks/configs/conformance_vllm_3.yaml",
 }
 # Labels that run with FlashInfer's kernels and its fused sampler required.
 FLASHINFER = {"a10g-1b-smoke", "a10g-1b"}
@@ -115,9 +114,8 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
         ],
     ),
     "a10g-2": ("A10G", 3600, []),
-    # conformance_vllm_3 (batches on CUDA graphs): the whole plan with other seeds, then 27 cases.
+    # The first trial of conformance_vllm_3 (batches on CUDA graphs). Later runs used Colab.
     "a10g-3-smoke": ("A10G", 1800, ["--n", "1000", "--seed", "3400"]),
-    "a10g-3": ("A10G", 3600, []),
 }
 
 base = modal.Image.debian_slim(python_version="3.12").pip_install(

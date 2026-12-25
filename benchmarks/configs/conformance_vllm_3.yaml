@@ -5,10 +5,12 @@
 # case, before any sample was scored. vllm_stale_padding_2 confirms a cause for that error (draft
 # tokens left in padded rows), which this config can trigger. vLLM therefore runs with the change
 # its open pull request proposes (engine.patch); a pass says nothing about vLLM without it.
-# The next trial (other seeds, fewer samples, not scored) shows whether the plan runs to its end and
-# how many batches use a graph. min_graph_share may be changed after it, before the scored run.
+# A second trial (label colab-t4-3-trial, 20261225T175642Z: 2000 samples per case, other seeds, not
+# scored) ran all 27 cases to the end on a Colab T4. After it, and before the scored run, two
+# things changed: the GPU (A10G to T4) and the least FULL share (0.5 to 0.25). In the trial every
+# batch of the waves used a graph, but the FULL share was 0.44 to 0.58, so 0.5 voided the run.
 # Never edited after its scored run.
-# Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-3.
+# Driver: scripts/conformance_vllm.py, run by notebooks/06_vllm_graph_check.ipynb.
 #
 # Question: does vLLM 0.35.0 sample from the target model's exact distribution when the target
 # model's batches run on CUDA graphs? conformance_vllm_2 had graphs enabled but did not record
@@ -21,7 +23,7 @@
 # A graph covers the target model's forward pass; penalties, sampling and the verification of
 # drafts run outside it.
 # Two loads cover both kinds:
-#   - waves of 48 requests (480 prompt tokens): prompts first, then mostly steps without prompts;
+#   - waves of 48 requests (480 prompt tokens): prompts first, then steps without prompts;
 #   - the "mixed" methods: all requests at once with at most 48 running, so that new prompts
 #     join running verify steps. vLLM's largest captured size is then 384 tokens.
 
@@ -34,7 +36,7 @@ engine:
   max_model_len: 128
   max_logprobs: 0
   num_speculative_tokens: 3
-  gpu: A10G
+  gpu: Tesla T4              # Colab
   image: pip vllm==0.35.0, transformers==5.25.1 (the image of conformance_vllm_2, no FlashInfer kernels)
   patch:                     # scripts/vllm_patch.py applies it; the driver refuses to run without it
     source: https://github.com/vllm-project/vllm/pull/76906 at 09b8469e, code change only
@@ -135,8 +137,9 @@ expected_cases: {control: 3, test: 22, must_fail: 2}
 
 # Least share of a case's batches that ran on a graph of either kind (any), and of each kind.
 # In waves every batch fits a graph. vLLM starts a wave with the first requests it receives, so
-# the number of batches with prompts, and with it the FULL share, depends on timing.
-min_graph_share: {any: 0.99, FULL: 0.5, PIECEWISE: 0.05}
+# the number of batches with prompts, and with it the FULL share, depends on timing. The floors
+# of FULL and PIECEWISE only have to show that both kinds were exercised.
+min_graph_share: {any: 0.99, FULL: 0.25, PIECEWISE: 0.05}
 
 # Least share of requests with an accepted draft at positions 1, 2, 3, as in conformance_vllm_2.
 min_accept_share:
