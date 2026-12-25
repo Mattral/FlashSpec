@@ -195,6 +195,13 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
     return lines
 
 
+def _share(part: int, whole: int) -> str:
+    """Return a percentage rounded down, so 100% means all."""
+    if whole == 0:
+        return "none recorded"
+    return f"{10000 * part // whole / 100:g}%"
+
+
 def _vllm_methods(
     report: dict[str, Any], config: dict[str, Any], tests: list[dict[str, Any]]
 ) -> list[str]:
@@ -203,30 +210,51 @@ def _vllm_methods(
     for case in tests:
         pair, method = case["name"].split("/")[:2]
         groups[pair, method].append(case)
+    graphs = "min_graph_share" in config
     lines = [
         "",
-        "| method | draft model | tests | smallest p | accepted drafts per request, by position |",
-        "|---|---|---|---|---|",
+        "| method | draft model | tests | smallest p | accepted drafts per request, by position |"
+        + (" batches on a graph | full / piecewise / none |" if graphs else ""),
+        "|---|---|---|---|---|" + ("---|---|" if graphs else ""),
     ]
     for (pair, method), group in groups.items():
+        spec = config["methods"][method]["spec"]
         accepted = [
             sum(report["spec_counters"][c["name"]]["accepted_tokens_per_pos"][i] for c in group)
             / (len(group) * report["meta"]["n"])
-            for i in range(config["engine"]["num_speculative_tokens"])
+            for i in range(config["engine"]["num_speculative_tokens"] if spec else 0)
         ]
-        draft_model = config["methods"][method]["spec"].get("method") is None
+        draft_model = spec is not None and spec.get("method") is None
         lines.append(
             f"| `{method}` | {pair if draft_model else 'none'} | "
             f"{sum(c['verdict'] == 'pass' for c in group)} of {len(group)} pass | "
             f"{_sig(min(c['gof']['p_value'] for c in group))} | "
-            + " / ".join(_sig(x) for x in accepted)
+            + (" / ".join(_sig(x) for x in accepted) or "no drafts")
             + " |"
         )
+        if graphs:
+            modes = [
+                sum(
+                    report["spec_counters"][c["name"]]["batches_by_graph_mode"].get(mode, 0)
+                    for c in group
+                )
+                for mode in ("FULL", "PIECEWISE", "NONE")
+            ]
+            lines[-1] += (
+                f" {_share(modes[0] + modes[1], sum(modes))} | "
+                + " / ".join(f"{m:,}" for m in modes)
+                + " |"
+            )
     lines += [
         "",
         "Accepted drafts are vLLM's own count. It includes drafts accepted after a request had "
         "all its tokens, which are not in any output. Rows average over the settings each "
-        "method ran, so `suffix` (6 settings) and `suffix-local` (2) are not directly comparable.",
+        "method ran"
+        + (
+            ", so `suffix` (6 settings) and `suffix-local` (2) are not directly comparable."
+            if "suffix-local" in config["methods"]
+            else "."
+        ),
     ]
     return lines
 

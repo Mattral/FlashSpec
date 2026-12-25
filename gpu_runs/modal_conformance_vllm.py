@@ -16,9 +16,12 @@ Results land in ``benchmarks/results/conformance_vllm/<label>/<stamp>/``; the ru
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +37,8 @@ CONFIGS: dict[str, str] = {
     "a10g-2-smoke": "benchmarks/configs/conformance_vllm_2.yaml",
     "a10g-2-smoke-2": "benchmarks/configs/conformance_vllm_2.yaml",
     "a10g-2": "benchmarks/configs/conformance_vllm_2.yaml",
+    "a10g-3-smoke": "benchmarks/configs/conformance_vllm_3.yaml",
+    "a10g-3": "benchmarks/configs/conformance_vllm_3.yaml",
 }
 # Labels that run with FlashInfer's kernels and its fused sampler required.
 FLASHINFER = {"a10g-1b-smoke", "a10g-1b"}
@@ -110,6 +115,9 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
         ],
     ),
     "a10g-2": ("A10G", 3600, []),
+    # conformance_vllm_3 (batches on CUDA graphs): the whole plan with other seeds, then 27 cases.
+    "a10g-3-smoke": ("A10G", 1800, ["--n", "1000", "--seed", "3400"]),
+    "a10g-3": ("A10G", 3600, []),
 }
 
 base = modal.Image.debian_slim(python_version="3.12").pip_install(
@@ -173,11 +181,53 @@ def check_flashinfer(label: str, stamp: str, extra: list[str], config: str) -> d
     )
 
 
+#: vLLM's main process logs this when its engine process ends on its own. The driver can
+#: then wait for an answer that never comes: the trial a10g-3-smoke held its GPU for minutes.
+ENGINE_DIED = "engine core exited unexpectedly"
+
+
+def wait_or_stop(
+    proc: subprocess.Popen[Any],
+    log_path: Path,
+    on_tick: Callable[[], None],
+    poll: float = 5.0,
+    tick: float = 300.0,
+    grace: float = 30.0,
+) -> bool:
+    """Wait for the driver; stop its process group when its engine died. Return whether it was.
+
+    ``grace`` seconds are left for the driver to write its report and end by itself. ``on_tick``
+    runs every ``tick`` seconds.
+    """
+    next_tick, seen, tail = time.monotonic() + tick, 0, ""
+    deadline: float | None = None
+    while True:
+        try:
+            proc.wait(timeout=poll)
+            return False
+        except subprocess.TimeoutExpired:
+            pass
+        with open(log_path, errors="replace") as log:
+            log.seek(seen)
+            text = tail + log.read()
+            seen = log.tell()
+        tail = text[-len(ENGINE_DIED) :]  # the message may be split between two reads
+        now = time.monotonic()
+        if deadline is None and ENGINE_DIED in text:
+            deadline = now + grace
+        if deadline is not None and now >= deadline:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return True
+        if now >= next_tick:
+            on_tick()
+            next_tick = now + tick
+
+
 def _run(
     label: str, stamp: str, extra: list[str], config: str, env_extra: dict[str, str]
 ) -> dict[str, Any]:
     """Run the driver, keep its report and log on the volume, return a summary."""
-    import os
     import sys
 
     out = VOLUME_PATH / label / stamp
@@ -222,6 +272,7 @@ def _run(
             cwd="/root/repo",
             stdout=log,
             stderr=subprocess.STDOUT,
+            start_new_session=True,  # so that wait_or_stop can end vLLM's processes too
             env={
                 **os.environ,
                 # The driver touches CUDA before vLLM starts its engine core; forked workers
@@ -233,13 +284,8 @@ def _run(
                 **env_extra,
             },
         )
-        while True:  # publish every 5 minutes so a killed container keeps its partial report
-            try:
-                proc.wait(timeout=300)
-                break
-            except subprocess.TimeoutExpired:
-                log.flush()
-                publish()
+        # Publishing every 5 minutes keeps the partial report if the container is killed.
+        stopped = wait_or_stop(proc, log_path, publish)
     log_lines = log_path.read_text(errors="replace").splitlines()
     summary = {
         # Which top-k/top-p sampler vLLM chose (the FlashInfer path is a stated blind spot).
@@ -248,6 +294,7 @@ def _run(
         ],
         "graph_captures": sum("Graph capturing finished" in x for x in log_lines),
         "returncode": proc.returncode,
+        "stopped_after_engine_died": stopped,
         "container_seconds": round(time.time() - start, 1),
         "env": env_record,
     }

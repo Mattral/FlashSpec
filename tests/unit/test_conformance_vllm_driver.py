@@ -14,6 +14,7 @@ import pytest
 import torch
 import yaml
 
+from flashspec.conformance import VLLM_SEED_STRIDE
 from scripts import conformance_vllm as drv
 
 CONFIG = Path(__file__).resolve().parents[2] / "benchmarks" / "configs" / "conformance_vllm_1.yaml"
@@ -352,7 +353,7 @@ def _plan(path: Path) -> tuple[dict[str, Any], list[tuple[str, str, str, str]]]:
     return config, drv.plan_methods(config, list(config["oracle"]["pairs"]), *names)
 
 
-@pytest.mark.parametrize("name", ["1", "1a", "1b", "2"])
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3"])
 def test_plan_matches_the_counts_each_config_states(name: str) -> None:
     """The planned cases per family equal expected_cases, without duplicates."""
     config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
@@ -463,6 +464,7 @@ class _FakeLLM:
     broken = False
     rejects_third = False
     graph_mode = "FULL"
+    batch_modes: list[str] | None = None  # the modes one generate call reports, if not usual
     built: list[dict[str, Any]] = []
 
     def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
@@ -477,8 +479,11 @@ class _FakeLLM:
         self.requests = 0
         mode = types.SimpleNamespace(cudagraph_mode=self.graph_mode, cudagraph_capture_sizes=[1])
         self.llm_engine = types.SimpleNamespace(
-            vllm_config=types.SimpleNamespace(compilation_config=mode)
+            vllm_config=types.SimpleNamespace(compilation_config=mode),
+            logger_manager=types.SimpleNamespace(record=lambda **kw: None),
         )
+        self.eager = kwargs["enforce_eager"]
+        self.mixed = "max_num_seqs" in kwargs
         self.laws: dict[Any, Any] = {}
 
     def generate(self, prompts: Any, params: Any, use_tqdm: bool = True) -> list[Any]:  # noqa: ANN401
@@ -487,6 +492,10 @@ class _FakeLLM:
         from flashspec.conformance import exact_continuations
 
         self.requests += len(prompts)
+        usual = ["PIECEWISE"] * 4 if self.mixed else ["PIECEWISE", "FULL", "FULL", "FULL"]
+        for mode in ["NONE"] * 4 if self.eager else self.batch_modes or usual:
+            self._record(types.SimpleNamespace(runtime_mode=f"CUDAGraphMode.{mode}"))
+        self._record(None)  # vLLM ends a call with a step that runs no tokens
         params = params if isinstance(params, list) else [params]
         prompt, p = prompts[0].prompt_token_ids, params[0]
         if p.temperature == 0:
@@ -516,6 +525,10 @@ class _FakeLLM:
             for i in picks.tolist()
         ]
 
+    def _record(self, graph: Any) -> None:  # noqa: ANN401
+        stats = types.SimpleNamespace(cudagraph_stats=graph)
+        self.llm_engine.logger_manager.record(scheduler_stats=stats, iteration_stats=None)
+
     def get_metrics(self) -> list[Any]:
         if self.spec is None:
             return []
@@ -531,8 +544,10 @@ class _FakeLLM:
         ]
 
 
-def _install_fake_vllm(monkeypatch: pytest.MonkeyPatch, out: Path, *args: str) -> None:
-    """Put the fake vLLM in place and set the driver's command line for config 2."""
+def _install_fake_vllm(
+    monkeypatch: pytest.MonkeyPatch, out: Path, *args: str, config: Path = CONFIG_2
+) -> None:
+    """Put the fake vLLM in place and set the driver's command line."""
     vllm = types.ModuleType("vllm")
     inputs = types.ModuleType("vllm.inputs")
     vllm.__version__ = "0.35.0"  # type: ignore[attr-defined]
@@ -543,7 +558,7 @@ def _install_fake_vllm(monkeypatch: pytest.MonkeyPatch, out: Path, *args: str) -
     monkeypatch.setitem(sys.modules, "vllm", vllm)
     monkeypatch.setitem(sys.modules, "vllm.inputs", inputs)
     monkeypatch.setattr(_FakeLLM, "built", [])
-    argv = ["x", "--config", str(CONFIG_2), "--out", str(out), "--n", "2000", *args]
+    argv = ["x", "--config", str(config), "--out", str(out), "--n", "2000", *args]
     monkeypatch.setattr(sys, "argv", argv)
 
 
@@ -609,3 +624,73 @@ def test_the_whole_driver_with_config_2(
     assert methods == [*draft, None, "ngram", "ngram", "suffix", "suffix", *draft, None, "ngram"]
     assert len(report["engines"]) == 11
     assert _FakeLLM.built[0]["seed"] == 7005 and report["suite"]["plan"]["seed"] == 7
+
+
+@pytest.mark.skipif(
+    __import__("torch").backends.cpu.get_cpu_capability() != "AVX2",
+    reason="the pinned hashes hold under AVX2 dispatch (set ATEN_CPU_CAPABILITY=avx2)",
+)
+@pytest.mark.parametrize("used", [True, False])
+def test_config_3_counts_the_batches_that_ran_on_graphs(
+    used: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Graphs that are enabled but not used void the run; the eager control must use none."""
+    config = CONFIG.with_name("conformance_vllm_3.yaml")
+    monkeypatch.setattr(_FakeLLM, "batch_modes", None if used else ["NONE", "NONE", "NONE", "FULL"])
+    methods = "plain-eager,plain,ngram,ngram-mixed,ngram-fly"
+    args = ("--settings", "T1", "--pairs", "close", "--methods", methods)
+    _install_fake_vllm(monkeypatch, tmp_path, *args, config=config)
+    drv.main()
+    report = json.loads((tmp_path / "report.json").read_text())
+    modes = {
+        name.split("/")[1]: counters["batches_by_graph_mode"]
+        for name, counters in report["spec_counters"].items()
+    }
+    assert modes["plain-eager"] == {"NONE": 4 * 42, "no_batch": 42}  # 2000 requests in waves of 48
+    assert [b["enforce_eager"] for b in _FakeLLM.built] == [True, False, False, False, False]
+    assert all(b["cudagraph_metrics"] is True for b in _FakeLLM.built)
+    decision = report["decision"]
+    if used:
+        assert modes["ngram"] == {"PIECEWISE": 42, "FULL": 126, "no_batch": 42}
+        assert modes["ngram-mixed"] == {"PIECEWISE": 4, "no_batch": 1}  # one call, no waves
+        assert decision["verdict"] == "NO_DEVIATION_DETECTED", decision
+    else:
+        assert decision["verdict"] == "INVALID"
+        voided = [x.split(": ")[1].split("/")[1] for x in decision["invalid_reasons"]]
+        assert voided == ["ngram-fly", "ngram-mixed", "ngram", "plain"]
+
+
+@pytest.mark.parametrize(
+    ("batches", "floor", "valid"),
+    [
+        ({"FULL": 3, "PIECEWISE": 1}, {"any": 0.99, "FULL": 0.5}, True),
+        ({"FULL": 3, "PIECEWISE": 1, "NONE": 1}, {"any": 0.99}, False),
+        ({"FULL": 1, "PIECEWISE": 3}, {"any": 0.99, "FULL": 0.5}, False),
+        ({"FULL": 3, "PIECEWISE": 1, "no_batch": 9}, {"any": 0.99, "FULL": 0.5}, True),
+        ({"no_batch": 9}, {"any": 0.0}, False),
+        ({"NONE": 5, "no_batch": 2}, None, True),
+        ({"NONE": 5, "FULL": 1}, None, False),
+        ({}, None, False),
+        ({}, {"any": 0.0}, False),
+    ],
+)
+def test_graph_rule(batches: dict[str, int], floor: dict[str, float] | None, valid: bool) -> None:
+    """Shares are over batches, not empty steps; an engine without graphs must report none."""
+    suite = {"plan": {"cases": ["a"]}, "cases": [{"name": "a", "status": "ran"}]}
+    counters = {"a": {"batches_by_graph_mode": batches}}
+    decision = drv.decide(suite, [], counters, set(), True, graph_floor={"a": floor})
+    assert decision["verdict"] == ("NO_DEVIATION_DETECTED" if valid else "INVALID")
+
+
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3"])
+def test_no_two_requests_of_a_run_share_a_draft_step_seed(name: str) -> None:
+    """Mixing in draft step t as seed ^ (t << 32) must not map one case onto another."""
+    config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
+    first = config["statistics"]["seed"]
+    assert config["statistics"]["n_per_case"] <= VLLM_SEED_STRIDE
+    blocks = [
+        (seed * VLLM_SEED_STRIDE ^ (step << 32)) // VLLM_SEED_STRIDE
+        for seed in range(first, first + len(plan))
+        for step in range(config["engine"]["num_speculative_tokens"] + 1)
+    ]
+    assert len(set(blocks)) == len(blocks)

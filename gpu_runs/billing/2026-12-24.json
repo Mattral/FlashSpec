@@ -1,0 +1,34 @@
+[
+  {
+    "object_id": "ap-15O61BwzKE4N33yFh72kpQ",
+    "description": "flashspec-engine-check",
+    "environment": "main",
+    "interval_start": "2026-12-24T00:00:00",
+    "resource": "A10G",
+    "cost": "0.15858511"
+  },
+  {
+    "object_id": "ap-15O61BwzKE4N33yFh72kpQ",
+    "description": "flashspec-engine-check",
+    "environment": "main",
+    "interval_start": "2026-12-24T00:00:00",
+    "resource": "Network Egress",
+    "cost": "0.00254387"
+  },
+  {
+    "object_id": "ap-15O61BwzKE4N33yFh72kpQ",
+    "description": "flashspec-engine-check",
+    "environment": "main",
+    "interval_start": "2026-12-24T00:00:00",
+    "resource": "CPU",
+    "cost": "0.02056678"
+  },
+  {
+    "object_id": "ap-15O61BwzKE4N33yFh72kpQ",
+    "description": "flashspec-engine-check",
+    "environment": "main",
+    "interval_start": "2026-12-24T00:00:00",
+    "resource": "Memory",
+    "cost": "0.03095599"
+  }
+]

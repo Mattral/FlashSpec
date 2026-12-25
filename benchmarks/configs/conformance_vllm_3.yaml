@@ -1,0 +1,167 @@
+# Pre-registered conformance run: vLLM's speculative decoding when batches run on CUDA graphs.
+# First version committed before any GPU run of these cases (1ca0fa2). Revised after a code review
+# and before any scored run: steps without tokens are not batches, request seeds, wording. The
+# trial of the first version (label a10g-3-smoke, 20261223T123838Z) crashed inside vLLM in its first
+# case, before any sample was scored. vllm_stale_padding_2 confirms a cause for that error (draft
+# tokens left in padded rows), which this config can trigger. No scored run until vLLM has a fix or
+# a workaround is written here.
+# Never edited after its scored run.
+# Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-3.
+#
+# Question: does vLLM 0.35.0 sample from the target model's exact distribution when the target
+# model's batches run on CUDA graphs? conformance_vllm_2 had graphs enabled but did not record
+# how many batches used one. This run counts them and is INVALID below min_graph_share.
+# A pass means "no deviation detected at the stated power", never "lossless".
+#
+# vLLM has two kinds of graphs: FULL for batches of generation steps with the same number of
+# tokens per request, and PIECEWISE for other batches, such as prompts or prompts mixed with
+# drafts. Larger batches than the largest captured size (512 tokens by default) run without one.
+# A graph covers the target model's forward pass; penalties, sampling and the verification of
+# drafts run outside it.
+# Two loads cover both kinds:
+#   - waves of 48 requests (480 prompt tokens): prompts first, then mostly steps without prompts;
+#   - the "mixed" methods: all requests at once with at most 48 running, so that new prompts
+#     join running verify steps. vLLM's largest captured size is then 384 tokens.
+
+name: conformance_vllm_3
+engine:
+  vllm: "0.35.0"
+  dtype: float32
+  enforce_eager: false       # vLLM's default: torch.compile and CUDA graphs
+  cudagraph_metrics: true    # vLLM reports the graph mode of every batch of the target model
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 3
+  gpu: A10G
+  image: pip vllm==0.35.0, transformers==5.25.1 (the image of conformance_vllm_2, no FlashInfer kernels)
+
+oracle:                      # the weights of conformance_vllm_1
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    wide:
+      draft_noise: 0.5
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: [12, 7, 14, 14, 14, 14, 7, 7, 7, 7]   # the prompt of conformance_vllm_2
+new_tokens: 4                # one plain token, then all three draft positions of the first round
+wave: 48                     # requests per generate call; the next call starts when all finished
+
+settings:                    # as in conformance_vllm_2
+  T1: {}
+  freq1: {frequency_penalty: 1.0}
+  combo: {temperature: 0.8, top_p: 0.91, repetition_penalty: 1.1, presence_penalty: 0.5, frequency_penalty: 0.5}
+
+# Methods without a draft model use only the target, which both pairs share, so they run once.
+methods:
+  plain-eager:               # no graphs: a graph error cannot show here, any other error can
+    spec: null
+    engine_kwargs: {enforce_eager: true}
+    family: control
+    seed_modes: [seeded]
+    pairs: [close]
+  plain: {spec: null, family: test, seed_modes: [seeded], pairs: [close]}
+  ngram:
+    spec: {method: ngram, prompt_lookup_min: 1, prompt_lookup_max: 3}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  prob-standard:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
+    family: test
+    seed_modes: [seeded]
+  prob-block:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+  ngram-mixed:
+    spec: {method: ngram, prompt_lookup_min: 1, prompt_lookup_max: 3}
+    engine_kwargs: {max_num_seqs: 48}
+    wave: null
+    min_graph_share: {any: 0.95, PIECEWISE: 0.5}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, freq1]
+  prob-block-mixed:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    engine_kwargs: {max_num_seqs: 48}
+    wave: null
+    min_graph_share: {any: 0.95, PIECEWISE: 0.5}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, freq1]
+  ngram-fly:                 # a lossy verification method of vLLM on n-gram drafts
+    spec: {method: ngram, prompt_lookup_min: 1, prompt_lookup_max: 3, rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, freq1]
+
+# controls 3; tests 3 (plain) + 3 (ngram) + 2 pairs x 2 methods x 3 + 2 x 2 (mixed); must-fail 2.
+expected_cases: {control: 3, test: 22, must_fail: 2}
+
+# Least share of a case's batches that ran on a graph of either kind (any), and of each kind.
+# In waves every batch fits a graph. vLLM starts a wave with the first requests it receives, so
+# the number of batches with prompts, and with it the FULL share, depends on timing.
+min_graph_share: {any: 0.99, FULL: 0.5, PIECEWISE: 0.05}
+
+# Least share of requests with an accepted draft at positions 1, 2, 3, as in conformance_vllm_2.
+min_accept_share:
+  close: [0.002, 0.002, 0.002]
+  wide: [0.002, 0.0, 0.0]
+
+statistics:
+  n_per_case: 50000
+  seed: 3200                 # case i uses 3200 + i; engine seeds are 1000 * 3200 + index
+  # Used before: below 2100 and 2900 to 3154 (earlier runs). Trials of this config use 3400 up.
+  # Waves use the request seeds one call would use: seed * 2^24 + i for request i.
+  alpha_familywise: 0.01
+  test: >-
+    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
+    (expected count >= 5 per bin, the rest pooled into one bin).
+  correction: >-
+    Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged
+    at alpha divided by the number of tests that ran.
+  impossible_sample: Any sample with exact probability 0 fails its case outright.
+  delta_per_setting:         # binned TV rejected with about 90% power at alpha 0.01/22, n = 50000
+    T1: {bins: 183, delta: 0.0230, pooled: 0.0139}
+    freq1: {bins: 283, delta: 0.0252, pooled: 0.0171}
+    combo: {bins: 46, delta: 0.0175, pooled: 0.0}
+
+greedy_check:
+  near_tie_gap: 1.0e-4       # the reference's gaps on this prompt are 0.70 or more
+  controls: A control (plain-eager) greedy result other than an exact match makes the run INVALID.
+
+graph_check: >-
+  vLLM reports the graph mode of every batch of the target model (cudagraph_metrics). A case
+  with graphs enabled whose shares are below min_graph_share makes the run INVALID. So does a
+  plain-eager case with any batch on a graph, or a case with no recorded batch. Steps that run
+  no tokens are not batches. The draft model's own graphs are captured but not in these counts.
+
+speculation_check: >-
+  A speculative case that proposed no draft tokens makes the run INVALID. So does a test case
+  with fewer accepted drafts at some position than min_accept_share allows.
+
+decision_rule:
+  INVALID: >-
+    No decision block in the report; any control fails (chi-square or greedy); any must-fail
+    control passes; any planned case is missing or did not run; a graph or speculation check
+    fails.
+  FINDING: >-
+    Any failing test case, or a greedy mismatch at a gap of at least near_tie_gap. Before
+    anything is made public: repeat with other seeds and with enforce_eager, reduce to a
+    minimal script, find the cause in vLLM's code and search the tracker for a report of it.
+  KNOWN_BUG_REPRODUCTION: Decided by hand if every failing case matches an upstream issue exactly.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise. Reported with the deltas and what is not covered: deviations below delta or
+    inside the pooled bin, batches that ran without a graph, the share of the draft model's
+    batches on graphs, other models, GPUs, dtypes, graph settings and vLLM versions.

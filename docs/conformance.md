@@ -393,6 +393,17 @@ as the reference defines them are reported as unsupported: temperature 0
 above 2, and `min_p` together with `top_p` (vLLM applies `min_p` first). On a
 GPU, start vLLM's workers with `VLLM_WORKER_MULTIPROC_METHOD=spawn`.
 
+`requests_per_call=k` (needs a flashspec later than 0.6.0) sends at most `k`
+requests per `generate` call.
+
+With a draft model and CUDA graphs, vLLM 0.35.0 can stop with "index out of
+bounds" when a batch in which every request finishes is followed by a smaller
+one that is padded to a graph size: the padded rows can hold leftover draft
+tokens. Two `generate` calls are enough, and small `requests_per_call` values
+make it more likely. `enforce_eager=True` avoids it.
+[vllm-project/vllm#76906](https://github.com/vllm-project/vllm/pull/76906)
+proposes a fix, and `benchmarks/results/vllm_stale_padding/` has our test.
+
 `scripts/conformance_vllm.py` runs a whole pre-registered check from a config
 (`benchmarks/configs/conformance_vllm_1.yaml`): must-fail controls, a greedy
 check per engine, and vLLM's speculative-decoding counters per case, which

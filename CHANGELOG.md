@@ -10,6 +10,31 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Conformance kit: `vllm_engine(llm, requests_per_call=k)` sends at most `k`
+  requests per `generate` call and waits for them before the next call. The
+  request seeds stay the same.
+- `scripts/conformance_vllm.py` can count the target model's batches by CUDA
+  graph mode and void a run in which too few used a graph
+  (`benchmarks/configs/conformance_vllm_3.yaml`). There is no scored run of this
+  config yet: its trial crashed inside vLLM 0.35.0.
+- `scripts/vllm_stale_padding.py` tests one cause for the error of that crash on
+  a Colab T4 (`notebooks/05_vllm_stale_padding.ipynb`). vLLM 0.35.0 with a draft
+  model can stop with "index out of bounds" when a batch in which every request
+  finishes is followed by a smaller one that is padded to a CUDA graph size. The
+  second test (`benchmarks/configs/vllm_stale_padding_2.yaml`) confirms this;
+  the first used a batch size whose draft graphs vLLM does not pad. The crashed
+  trial logged no draft tokens, so its link to this cause is an inference.
+
+### Fixed
+- Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed
+  block per call. vLLM derives draft seeds in a way that maps some blocks onto
+  each other, so calls far apart could share draft seeds. They now take
+  consecutive seeds from one block. `run_case` uses `sample_many` and was not
+  affected.
+- `gpu_runs/modal_conformance_vllm.py` stops a run whose vLLM engine process
+  died instead of holding the GPU until the time limit.
+
 ## [0.6.0] — 2026-12-24 — SGLang adapter, engine fixes for mixed model pairs
 
 ### Added

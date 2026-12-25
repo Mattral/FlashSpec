@@ -1,0 +1,82 @@
+{
+ "config": "vllm_stale_padding_2",
+ "model": "Qwen/Qwen2.5-0.5B-Instruct",
+ "arms": {
+  "user": {
+   "end": "crash",
+   "returncode": 1,
+   "drafts": 0,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": null
+  },
+  "spy": {
+   "end": "crash",
+   "returncode": -6,
+   "drafts": 1,
+   "padded_drafts": 1,
+   "stale_drafts": 1,
+   "last_draft": {
+    "requests": 7,
+    "padded": 8,
+    "rows": [
+     -1
+    ]
+   }
+  },
+  "cleared": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 4,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 7,
+    "padded": 8,
+    "rows": [
+     0
+    ]
+   }
+  },
+  "exact": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 8,
+    "padded": 8,
+    "rows": []
+   }
+  },
+  "alone": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 4,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 7,
+    "padded": 8,
+    "rows": [
+     11
+    ]
+   }
+  },
+  "eager": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 7,
+    "padded": 7,
+    "rows": []
+   }
+  }
+ },
+ "verdict": "CONFIRMED",
+ "reasons": []
+}

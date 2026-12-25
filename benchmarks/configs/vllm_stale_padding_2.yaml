@@ -1,0 +1,43 @@
+# Diagnosis of the crash in the trial a10g-3-smoke (20261223T123838Z): vLLM 0.35.0 stopped with
+# "index out of bounds" in a compiled kernel. Predictions written before the GPU run.
+# Script: scripts/vllm_stale_padding.py, run on a Colab T4 (notebooks/05_vllm_stale_padding.ipynb).
+#
+# Reading of the code (vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py):
+#   1. When every scheduled request is sure to finish, propose() drafts nothing and fills the
+#      first num_reqs rows of the speculator's draft_tokens with -1.
+#   2. The next draft decode on a CUDA graph is padded to a captured number of requests.
+#      _prepare_decode_inputs copies draft_tokens for the padded rows too, so a row left at -1
+#      goes to the draft model's embedding.
+#
+# vllm_stale_padding_1 could not test this: vLLM has a graph for every count up to 6, so its 3
+# requests were never padded. The sizes here come from vLLM's own list (1 to 6, 8, 10, 12, 14,
+# 16, 20, ...): 7 requests are padded to 8. On CPU, where nothing is padded, the row that would
+# be padding holds -1 for 7 requests after 16 (checked before this file was written). The same
+# bug is described in an open pull request of vLLM, found while the first test ran:
+# https://github.com/vllm-project/vllm/pull/76906
+
+name: vllm_stale_padding_2
+vllm: "0.35.0"
+gpu: Tesla T4                        # Colab; the crash was seen on an A10G
+model: Qwen/Qwen2.5-0.5B-Instruct    # target and draft
+dtype: float16                       # a T4 has no bfloat16
+num_speculative_tokens: 3
+arm_timeout_s: 600
+
+# first/second: requests per generate call. The first call asks for 1 token per request, so
+# vLLM drafts nothing; the second asks for 8. 7 requests are padded to 8, 8 requests are not padded.
+arms:
+  user:    {first: 16, second: 7, predict: crash}   # vLLM as installed, engine in its own process
+  spy:     {first: 16, second: 7, predict: crash, in_process: true, spy: true}
+  cleared: {first: 16, second: 7, predict: ok, in_process: true, spy: true, clear_padding: true}
+  exact:   {first: 16, second: 8, predict: ok, in_process: true, spy: true}
+  alone:   {first: 0, second: 7, predict: ok, in_process: true, spy: true}
+  eager:   {first: 16, second: 7, predict: ok, in_process: true, spy: true, enforce_eager: true}
+
+# crash: the log has "index out of bounds" and the second call did not return.
+# ok: both calls returned all their tokens and the process ended with code 0.
+# The spy arm must also log a padded row with -1 before the crash; the arms "cleared", "exact"
+# and "alone" must log none.
+decision_rule: >-
+  CONFIRMED if every arm ends as predicted and the logged rows are as stated. Otherwise
+  NOT_CONFIRMED, and the arms that differ are reported.

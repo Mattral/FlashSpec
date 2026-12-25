@@ -350,13 +350,13 @@ def test_settings_vllm_samples_differently_are_unsupported(
 
 
 def test_single_calls_never_repeat_a_seed(fake_vllm: None, pair: Pair) -> None:
-    """Repeated non-batched calls each get a fresh seed block."""
+    """Repeated single calls differ in their seeds, also after vLLM mixes in the draft step."""
     llm = _FakeLLM(pair[0])
     sampler = vllm_engine(llm)
-    for _ in range(5):
+    for _ in range(300):
         sampler(PROMPT, 2, SamplingSettings())
-    seeds = [params[0].seed for _, params in llm.calls]
-    assert len(set(seeds)) == 5
+    seeds = [params[0].seed ^ (step << 32) for _, params in llm.calls for step in range(4)]
+    assert len(set(seeds)) == 1200
 
 
 @pytest.fixture(scope="module")
@@ -536,3 +536,19 @@ def test_other_adapters_refuse_output_penalties(pair: Pair) -> None:
     with pytest.raises(ValueError, match="frequency_penalty"):
         settings.as_generate_kwargs()
     assert "frequency_penalty" not in SamplingSettings().as_generate_kwargs()
+
+
+def test_requests_per_call_keeps_the_seeds_and_the_samples(fake_vllm: None, pair: Pair) -> None:
+    """Groups change how many requests run together, not which request gets which seed."""
+    target, _ = pair
+    settings = SamplingSettings()
+    llms = [_FakeLLM(target), _FakeLLM(target)]
+    whole = vllm_engine(llms[0]).sample_many(PROMPT, 2, settings, 100, seed=3)  # type: ignore[attr-defined]
+    groups = vllm_engine(llms[1], requests_per_call=48).sample_many(  # type: ignore[attr-defined]
+        PROMPT, 2, settings, 100, seed=3
+    )
+    assert groups == whole
+    assert [len(p) for _, p in llms[0].calls] == [100]  # type: ignore[attr-defined]
+    assert [len(p) for _, p in llms[1].calls] == [48, 48, 4]  # type: ignore[attr-defined]
+    with pytest.raises(ValueError, match="at least 1"):
+        vllm_engine(llms[0], requests_per_call=0)
