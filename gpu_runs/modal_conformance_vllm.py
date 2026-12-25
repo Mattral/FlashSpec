@@ -132,6 +132,7 @@ def _with_code(img: modal.Image) -> modal.Image:
         .add_local_file(
             str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
         )
+        .add_local_file(str(ROOT / "scripts" / "vllm_patch.py"), "/root/repo/scripts/vllm_patch.py")
         .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
     )
 
@@ -255,6 +256,10 @@ def _run(
             volume.commit()
         except Exception as exc:  # a failed commit must never end the run
             print(f"volume commit failed: {exc!r}", flush=True)
+
+    # Does nothing for a config without engine.patch.
+    patch_command = [sys.executable, "scripts/vllm_patch.py", "--config", config]
+    subprocess.run(patch_command, cwd="/root/repo", check=True)
 
     start = time.time()
     with open(log_path, "w") as log:

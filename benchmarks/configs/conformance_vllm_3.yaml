@@ -3,8 +3,10 @@
 # and before any scored run: steps without tokens are not batches, request seeds, wording. The
 # trial of the first version (label a10g-3-smoke, 20261223T123838Z) crashed inside vLLM in its first
 # case, before any sample was scored. vllm_stale_padding_2 confirms a cause for that error (draft
-# tokens left in padded rows), which this config can trigger. No scored run until vLLM has a fix or
-# a workaround is written here.
+# tokens left in padded rows), which this config can trigger. vLLM therefore runs with the change
+# its open pull request proposes (engine.patch); a pass says nothing about vLLM without it.
+# The next trial (other seeds, fewer samples, not scored) shows whether the plan runs to its end and
+# how many batches use a graph. min_graph_share may be changed after it, before the scored run.
 # Never edited after its scored run.
 # Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-3.
 #
@@ -34,6 +36,28 @@ engine:
   num_speculative_tokens: 3
   gpu: A10G
   image: pip vllm==0.35.0, transformers==5.25.1 (the image of conformance_vllm_2, no FlashInfer kernels)
+  patch:                     # scripts/vllm_patch.py applies it; the driver refuses to run without it
+    source: https://github.com/vllm-project/vllm/pull/76906 at 09b8469e, code change only
+    file: v1/worker/gpu/spec_decode/standalone_ar/speculator.py
+    sha256:
+      before: 4a2a61e2c04c4f40d45e771615ae4c817fe94e9f1a56559f67fd9ae0586b964b
+      after: 4681ff3866bab10dab7a2ef1e2a154d01b73546a3edca33093536caf95ff6e62
+    edits:
+      - old: |2
+                  self.input_buffers.input_ids[:num_reqs_padded].copy_(
+                      self.draft_tokens[:num_reqs_padded, 0].int()
+        new: |2
+                  self.input_buffers.input_ids[:num_reqs].copy_(
+                      self.draft_tokens[:num_reqs, 0].int()
+      - old: |2
+                  if num_reqs_padded > num_reqs:
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
+        new: |2
+                  if num_reqs_padded > num_reqs:
+                      # A previous skip_drafts step may have left -1 in inactive rows.
+                      # The draft embedding reads the full graph batch before attention.
+                      self.input_buffers.input_ids[num_reqs:num_reqs_padded].zero_()
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
 
 oracle:                      # the weights of conformance_vllm_1
   hidden_size: 256

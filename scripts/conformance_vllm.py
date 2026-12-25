@@ -46,6 +46,7 @@ from flashspec.conformance import (  # noqa: E402
     vllm_engine,
 )
 from flashspec.conformance.suites import DEFAULT_PROMPT  # noqa: E402
+from scripts.vllm_patch import require_patched  # noqa: E402
 
 
 def _log(msg: str) -> None:
@@ -492,6 +493,8 @@ def main() -> None:
         raise SystemExit(
             f"vLLM {vllm.__version__} installed, config names {config['engine']['vllm']}"
         )
+    patch = config["engine"].get("patch")
+    patched_file = require_patched(Path(vllm.__file__).parent, patch) if patch else None
     flashinfer_sampler = None
     if config["engine"].get("require_flashinfer_sampler"):
         # vLLM raises at engine start when this is "1" and the fused sampler cannot run;
@@ -655,6 +658,7 @@ def main() -> None:
         "frozen": frozen,
         "n": n,
         "vllm": vllm.__version__,
+        "vllm_patched_file_sha256": patched_file,
         "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch": torch.__version__,
         "cpu_capability": torch.backends.cpu.get_cpu_capability(),
