@@ -7,13 +7,14 @@
 # its open pull request proposes (engine.patch); a pass says nothing about vLLM without it.
 # A second trial (label colab-t4-3-trial, 20261225T175642Z: 2000 samples per case, other seeds, not
 # scored) ran all 27 cases to the end on a Colab T4. After it, and before the scored run, two
-# things changed: the GPU (A10G to T4) and the least FULL share (0.5 to 0.25). In the trial every
+# things changed: the GPU named here (A10G to the T4 the trial used) and the least FULL share (0.5
+# to 0.25). In the trial every
 # batch of the waves used a graph, but the FULL share was 0.44 to 0.58, so 0.5 voided the run.
 # Never edited after its scored run.
 # Driver: scripts/conformance_vllm.py, run by notebooks/06_vllm_graph_check.ipynb.
 #
-# Question: does vLLM 0.35.0 sample from the target model's exact distribution when the target
-# model's batches run on CUDA graphs? conformance_vllm_2 had graphs enabled but did not record
+# Question: does vLLM 0.35.0 with engine.patch sample from the target model's exact distribution
+# when the target model's batches run on CUDA graphs? conformance_vllm_2 had graphs enabled but did not record
 # how many batches used one. This run counts them and is INVALID below min_graph_share.
 # A pass means "no deviation detected at the stated power", never "lossless".
 #
@@ -149,7 +150,8 @@ min_accept_share:
 statistics:
   n_per_case: 50000
   seed: 3200                 # case i uses 3200 + i; engine seeds are 1000 * 3200 + index
-  # Used before: below 2100 and 2900 to 3154 (earlier runs). Trials of this config use 3400 up.
+  # Used before: below 2100, 2900 to 3154, 4000 to 4085 and 5000 to 5016 (earlier runs). Trials of
+  # this config use 3400 up. If the scored run is cut off, a new one uses 3300 up.
   # Waves use the request seeds one call would use: seed * 2^24 + i for request i.
   alpha_familywise: 0.01
   test: >-
@@ -191,4 +193,4 @@ decision_rule:
   NO_DEVIATION_DETECTED: >-
     Otherwise. Reported with the deltas and what is not covered: deviations below delta or
     inside the pooled bin, batches that ran without a graph, the share of the draft model's
-    batches on graphs, other models, GPUs, dtypes, graph settings and vLLM versions.
+    batches on graphs, vLLM without engine.patch, other models, GPUs, dtypes, graph settings and vLLM versions.
