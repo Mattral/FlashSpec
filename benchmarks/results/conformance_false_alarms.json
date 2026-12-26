@@ -1,0 +1,289 @@
+{
+ "seed": 20261226,
+ "draws": 1000000,
+ "numpy": "2.5.5",
+ "sets": [
+  {
+   "n": 50000,
+   "df": 322,
+   "smallest_expected_count": 5.036337196126445,
+   "rejections": [
+    {
+     "alpha": 0.00014285714285714287,
+     "count": 191
+    },
+    {
+     "alpha": 0.0008333333333333334,
+     "count": 1012
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 153,
+   "smallest_expected_count": 5.037287294103519,
+   "rejections": [
+    {
+     "alpha": 0.00014285714285714287,
+     "count": 198
+    },
+    {
+     "alpha": 0.0008333333333333334,
+     "count": 1061
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 288,
+   "smallest_expected_count": 5.036552938876422,
+   "rejections": [
+    {
+     "alpha": 0.00014285714285714287,
+     "count": 200
+    },
+    {
+     "alpha": 0.0008333333333333334,
+     "count": 1057
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 59,
+   "smallest_expected_count": 8.585472988445462,
+   "rejections": [
+    {
+     "alpha": 0.00014285714285714287,
+     "count": 149
+    },
+    {
+     "alpha": 0.0008333333333333334,
+     "count": 878
+    }
+   ]
+  },
+  {
+   "n": 200000,
+   "df": 354,
+   "smallest_expected_count": 5.1033290116802705,
+   "rejections": [
+    {
+     "alpha": 0.0025,
+     "count": 3023
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 98,
+   "smallest_expected_count": 5.018315794066332,
+   "rejections": [
+    {
+     "alpha": 0.0003333333333333333,
+     "count": 427
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 10,
+   "smallest_expected_count": 550.5937082382605,
+   "rejections": [
+    {
+     "alpha": 0.0003333333333333333,
+     "count": 343
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 182,
+   "smallest_expected_count": 5.115410920424703,
+   "rejections": [
+    {
+     "alpha": 0.00022727272727272727,
+     "count": 307
+    },
+    {
+     "alpha": 0.00045454545454545455,
+     "count": 587
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 10,
+   "smallest_expected_count": 20.1059126982525,
+   "rejections": [
+    {
+     "alpha": 0.00022727272727272727,
+     "count": 260
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 530,
+   "smallest_expected_count": 5.001417920727856,
+   "rejections": [
+    {
+     "alpha": 0.00022727272727272727,
+     "count": 301
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 271,
+   "smallest_expected_count": 5.038202701400147,
+   "rejections": [
+    {
+     "alpha": 0.00022727272727272727,
+     "count": 315
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 282,
+   "smallest_expected_count": 5.065570439768266,
+   "rejections": [
+    {
+     "alpha": 0.00022727272727272727,
+     "count": 315
+    },
+    {
+     "alpha": 0.00045454545454545455,
+     "count": 610
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 45,
+   "smallest_expected_count": 15.576697218581995,
+   "rejections": [
+    {
+     "alpha": 0.00022727272727272727,
+     "count": 257
+    },
+    {
+     "alpha": 0.00045454545454545455,
+     "count": 516
+    }
+   ]
+  },
+  {
+   "n": 500000,
+   "df": 506,
+   "smallest_expected_count": 5.009783240014629,
+   "rejections": [
+    {
+     "alpha": 0.01,
+     "count": 11189
+    }
+   ]
+  }
+ ],
+ "runs": [
+  {
+   "report": "benchmarks/results/conformance_vllm/a10g-1a/20261221T152054Z/report.json",
+   "config": "conformance_vllm_1a",
+   "started_utc": "2026-12-21T15:21:04Z",
+   "tests": 4,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "4": 4
+   },
+   "any_test": 0.012037279245579957,
+   "standard_error": 0.00021760909996088412
+  },
+  {
+   "report": "benchmarks/results/conformance_vllm/a10g-1b/20261221T160411Z/report.json",
+   "config": "conformance_vllm_1b",
+   "started_utc": "2026-12-21T16:04:27Z",
+   "tests": 30,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "5": 10,
+    "6": 10
+   },
+   "any_test": 0.007671919717789022,
+   "standard_error": 0.00027541352070212087
+  },
+  {
+   "report": "benchmarks/results/conformance_sglang/a10g-main/20261222T143042Z/report.json",
+   "config": "conformance_sglang_1b",
+   "started_utc": "2026-12-22T14:31:46Z",
+   "tests": 70,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "0": 14,
+    "1": 14,
+    "2": 14,
+    "3": 14
+   },
+   "any_test": 0.010279763638740724,
+   "standard_error": 0.0003764516819485466
+  },
+  {
+   "report": "benchmarks/results/conformance_sglang/a10g-1c/20261222T170021Z/report.json",
+   "config": "conformance_sglang_1c",
+   "started_utc": "2026-12-22T17:41:50Z",
+   "tests": 12,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "0": 3,
+    "1": 3,
+    "2": 3,
+    "3": 3
+   },
+   "any_test": 0.011957989203044694,
+   "standard_error": 0.00018774976663742644
+  },
+  {
+   "report": "benchmarks/results/conformance_vllm/a10g-2/20261223T054343Z/report.json",
+   "config": "conformance_vllm_2",
+   "started_utc": "2026-12-23T05:43:52Z",
+   "tests": 44,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "7": 8,
+    "8": 7,
+    "9": 7,
+    "10": 7,
+    "11": 8,
+    "12": 7
+   },
+   "any_test": 0.012825943872598722,
+   "standard_error": 0.00030483263680393407
+  },
+  {
+   "report": "benchmarks/results/conformance_vllm/colab-t4-3/20261225T185312Z/report.json",
+   "config": "conformance_vllm_3",
+   "started_utc": "2026-12-25T18:07:49Z",
+   "tests": 22,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "7": 8,
+    "11": 8,
+    "12": 6
+   },
+   "any_test": 0.012595668964467843,
+   "standard_error": 0.00030472181454373415
+  },
+  {
+   "report": "benchmarks/results/conformance_vllm/colab-t4-3a/20261226T081044Z/report.json",
+   "config": "conformance_vllm_3a",
+   "started_utc": "2026-12-26T07:30:10Z",
+   "tests": 1,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "13": 1
+   },
+   "any_test": 0.011189000000000004,
+   "standard_error": 0.00010518462948073734
+  }
+ ]
+}
