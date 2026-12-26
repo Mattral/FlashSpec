@@ -249,6 +249,7 @@ def _vllm_methods(
                 for got, want in zip(
                     report["spec_counters"][c["name"]]["accepted_tokens_per_pos"],
                     expected.get(method, {}).get(c["name"].split("/")[3], []),
+                    strict=False,  # no prediction: no gap
                 )
             ]
             lines[-1] += f" {_sig(max(gaps)) if gaps else 'none stated'} |"
