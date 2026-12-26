@@ -1,0 +1,136 @@
+# Pre-registered follow-up to conformance_vllm_3 (scored run 20261225T185312Z, 22 of 22 tests pass).
+# Written after that run and before any run of this config. Never edited after its scored run.
+#
+# Why: the smallest of that run's 22 p-values was 0.0069, for close/prob-block at T=1. Under its
+# rule this is no finding, and the smallest of 22 is that low in about 14% of runs without any
+# deviation. The same case also had a low p-value in the trial before it (0.021). This run tests
+# that case alone, with fresh seeds and ten times the samples.
+#
+# Same oracle, vLLM, patch, prompt, horizon and waves as conformance_vllm_3. What differs: the
+# cases, n, the seeds, the threshold (0.01 for one test; there 0.01/22 at the first Holm step), and
+# the must-fail control, which here uses the draft model, so that it runs the patched file (the
+# must-fail controls of conformance_vllm_3 have no draft model).
+# Driver: scripts/conformance_vllm.py, run by notebooks/07_vllm_graph_repeat.ipynb.
+# A trial (2000 samples per case, seeds 3650 up) runs first; its samples are not scored.
+
+name: conformance_vllm_3a
+engine:
+  vllm: "0.35.0"
+  dtype: float32
+  enforce_eager: false       # vLLM's default: torch.compile and CUDA graphs
+  cudagraph_metrics: true    # vLLM reports the graph mode of every batch of the target model
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 3
+  gpu: Tesla T4              # Colab
+  image: pip vllm==0.35.0, transformers==5.25.1 (as in conformance_vllm_3, no FlashInfer kernels)
+  patch:                     # scripts/vllm_patch.py applies it; the driver refuses to run without it
+    source: https://github.com/vllm-project/vllm/pull/76906 at 09b8469e, code change only
+    file: v1/worker/gpu/spec_decode/standalone_ar/speculator.py
+    sha256:
+      before: 4a2a61e2c04c4f40d45e771615ae4c817fe94e9f1a56559f67fd9ae0586b964b
+      after: 4681ff3866bab10dab7a2ef1e2a154d01b73546a3edca33093536caf95ff6e62
+    edits:
+      - old: |2
+                  self.input_buffers.input_ids[:num_reqs_padded].copy_(
+                      self.draft_tokens[:num_reqs_padded, 0].int()
+        new: |2
+                  self.input_buffers.input_ids[:num_reqs].copy_(
+                      self.draft_tokens[:num_reqs, 0].int()
+      - old: |2
+                  if num_reqs_padded > num_reqs:
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
+        new: |2
+                  if num_reqs_padded > num_reqs:
+                      # A previous skip_drafts step may have left -1 in inactive rows.
+                      # The draft embedding reads the full graph batch before attention.
+                      self.input_buffers.input_ids[num_reqs:num_reqs_padded].zero_()
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
+
+oracle:                      # the weights of conformance_vllm_1
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: [12, 7, 14, 14, 14, 14, 7, 7, 7, 7]
+new_tokens: 4
+wave: 48
+
+settings:
+  T1: {}
+
+methods:
+  plain-eager:               # no draft model and no graphs
+    spec: null
+    engine_kwargs: {enforce_eager: true}
+    family: control
+    seed_modes: [seeded]
+  prob-block:                # the case this run is about
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+  prob-fly:                  # a lossy verification method of vLLM, on drafts of the same model
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: fly, fly_window_size: 1, fly_entropy_threshold: 0.0}
+    family: must_fail
+    seed_modes: [seeded]
+
+expected_cases: {control: 1, test: 1, must_fail: 1}
+
+min_graph_share: {any: 0.99, FULL: 0.25, PIECEWISE: 0.05}   # as in conformance_vllm_3
+min_accept_share:
+  close: [0.002, 0.002, 0.002]
+
+statistics:
+  n_per_case: 500000
+  seed: 3600                 # case i uses 3600 + i; engine seeds are 1000 * 3600 + index
+  # No stored run used 3600 to 3799. The trial uses 3650 up. See decision_rule.rerun for 3700.
+  alpha_familywise: 0.01
+  test: >-
+    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
+    (expected count >= 5 per bin, the rest pooled into one bin).
+  correction: None needed, one test. It fails at p <= 0.01, so 1 in 100 runs of a correct sampler fails.
+  impossible_sample: Any sample with exact probability 0 fails its case outright.
+  power: >-
+    About 90% against a binned TV of delta. If half of the scored run's chi-square excess
+    (statistic 232.3 at 182 degrees of freedom) came from a real deviation, this run would
+    reject with a probability above 99%; for a quarter of it, about 90%.
+  delta_per_setting:
+    T1: {bins: 507, delta: 0.0080, pooled: 0.0027}
+
+greedy_check:
+  near_tie_gap: 1.0e-4
+  controls: A control (plain-eager) greedy result other than an exact match makes the run INVALID.
+
+graph_check: >-
+  prob-block and prob-fly need the shares of min_graph_share; plain-eager must have no batch on a
+  graph; a case without a recorded batch makes the run INVALID. Batches are counted as in
+  conformance_vllm_3.
+speculation_check: >-
+  A speculative case that proposed no draft tokens, or prob-block below min_accept_share, makes the
+  run INVALID.
+
+decision_rule:
+  INVALID: >-
+    No decision block in the report; the control fails (chi-square or greedy); the must-fail
+    control passes; any planned case is missing or did not run; a graph or speculation check
+    fails.
+  FINDING: >-
+    The test case fails, or a greedy mismatch at a gap of at least near_tie_gap. Before anything
+    is made public: repeat with other seeds and with enforce_eager, reduce to a minimal script,
+    find the cause in vLLM's code and search the tracker for a report of it.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise. The low p-value of conformance_vllm_3 is then reported as consistent with chance
+    at this power. It does not show that there is no deviation: one with a binned TV below 0.0080,
+    or inside the pooled bin, can pass. The other limits are those of conformance_vllm_3.
+  rerun: >-
+    If the scored run stops before prob-block has a p-value, a new one uses seed 3700, set by a
+    commit that changes only the seed. If it stops later or is INVALID, its report is kept and
+    published with the reason, and any new run is reported next to it.
+  not_used: >-
+    The samples of conformance_vllm_3 and of the trials are not pooled with these. The verdict of
+    conformance_vllm_3 stands on its own rule.

@@ -224,6 +224,7 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
         CONFIG.with_name("conformance_vllm_1a.yaml"),
         CONFIG.with_name("conformance_vllm_1b.yaml"),
         CONFIG.with_name("conformance_vllm_2.yaml"),
+        CONFIG.with_name("conformance_vllm_3a.yaml"),
     ],
 )
 def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
@@ -353,7 +354,7 @@ def _plan(path: Path) -> tuple[dict[str, Any], list[tuple[str, str, str, str]]]:
     return config, drv.plan_methods(config, list(config["oracle"]["pairs"]), *names)
 
 
-@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3"])
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3", "3a"])
 def test_plan_matches_the_counts_each_config_states(name: str) -> None:
     """The planned cases per family equal expected_cases, without duplicates."""
     config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
@@ -362,6 +363,23 @@ def test_plan_matches_the_counts_each_config_states(name: str) -> None:
     for _, method, _, _ in plan:
         counts[config["methods"][method]["family"]] += 1
     assert counts == config["expected_cases"]
+
+
+def test_the_graph_repeat_changes_only_what_it_says() -> None:
+    """conformance_vllm_3a keeps the engine, patch, oracle and load of conformance_vllm_3."""
+    first, _ = _plan(CONFIG.with_name("conformance_vllm_3.yaml"))
+    repeat, plan = _plan(CONFIG.with_name("conformance_vllm_3a.yaml"))
+    for config in (first, repeat):
+        del config["engine"]["image"]  # a comment on the environment
+    for key in ("engine", "prompt", "new_tokens", "wave", "min_graph_share"):
+        assert repeat[key] == first[key], key
+    assert repeat["oracle"]["pairs"] == {"close": first["oracle"]["pairs"]["close"]}
+    assert repeat["methods"]["prob-block"] == first["methods"]["prob-block"]
+    assert [m for _, m, _, _ in plan] == ["plain-eager", "prob-block", "prob-fly"]
+    built = drv.speculative_config(
+        repeat["methods"]["prob-fly"]["spec"], repeat["engine"], Path("/o")
+    )
+    assert (built["method"], built["rejection_sample_method"]) == ("draft_model", "fly")
 
 
 def test_stored_vllm_runs_have_the_plan_built_today() -> None:
@@ -684,7 +702,7 @@ def test_graph_rule(batches: dict[str, int], floor: dict[str, float] | None, val
     assert decision["verdict"] == ("NO_DEVIATION_DETECTED" if valid else "INVALID")
 
 
-@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3"])
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3", "3a"])
 def test_no_two_requests_of_a_run_share_a_draft_step_seed(name: str) -> None:
     """Mixing in draft step t as seed ^ (t << 32) must not map one case onto another."""
     config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))

@@ -28,6 +28,12 @@ script and `benchmarks/configs/vllm_stale_padding_2.yaml` into the runtime
 unchanged and downloads the results as a zip. The stored results are in
 `benchmarks/results/vllm_stale_padding/`.
 
+`06_vllm_graph_check.ipynb` and `07_vllm_graph_repeat.ipynb` run
+`scripts/conformance_vllm.py` on a free Colab T4 with
+`benchmarks/configs/conformance_vllm_3.yaml` and `conformance_vllm_3a.yaml`.
+Each pins the commit it runs. The stored results are in
+`benchmarks/results/conformance_vllm/`.
+
 `notebooks/colab_triton_tests.py` runs the Triton GPU parity tests and
 writes `colab_triton_tests.log`. Download that log. CI does not run
 those tests.

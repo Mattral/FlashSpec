@@ -18,7 +18,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   graph mode and void a run in which too few used a graph. The pre-registered
   run `benchmarks/configs/conformance_vllm_3.yaml` detects no deviation in 22
   test cases on a Colab T4, with vLLM 0.35.0 patched as the config states; its
-  first trial, without the patch, crashed inside vLLM.
+  first trial, without the patch, crashed inside vLLM. A second pre-registered
+  run (`conformance_vllm_3a.yaml`) repeats the case with the smallest p-value,
+  with fresh seeds and ten times the samples, and detects no deviation.
 - `scripts/vllm_patch.py` applies the patch a config states and refuses any
   other file, by hash. The driver does not run without the stated patch.
 - `scripts/vllm_stale_padding.py` tests one cause for the error of that crash on
