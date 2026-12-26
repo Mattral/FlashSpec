@@ -457,13 +457,13 @@ def test_alpha_outside_the_unit_interval_is_refused(pair: Pair, alpha: float) ->
 
 
 def test_vllm_docs_name_a_patched_vllm() -> None:
-    """Only the run on a patched vLLM is marked, so its result is not read as the release's."""
+    """Only runs on a patched vLLM are marked, so their results are not read as the release's."""
     from scripts.conformance_report import render_vllm
 
     runs = [x for x in render_vllm().splitlines() if x.startswith("**`conformance_vllm_")]
     patched = [x.split("`")[1] for x in runs if "vLLM 0.35.0 (patched), torch" in x]
-    assert patched == ["conformance_vllm_3"]
-    assert len(runs) > 1
+    assert patched == ["conformance_vllm_3", "conformance_vllm_3a"]
+    assert len(runs) > len(patched)
 
 
 def test_vllm_report_shows_graph_use() -> None:
