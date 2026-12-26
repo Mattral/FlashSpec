@@ -5,11 +5,15 @@
 #
 # Two arms of vllm_stale_padding_2, with vLLM as installed: 7 requests are padded to 8 after a
 # call of 16 that drafts nothing; 8 requests are not padded.
+#
+# The first attempt used the model of vllm_stale_padding_2 and tested nothing: both engines stopped
+# at start-up, because vLLM 0.36.0 found no memory for the KV cache within the half of the GPU the
+# script allows. Hence the smaller model; the prediction and the rule are unchanged.
 
 name: vllm_stale_padding_3
 vllm: "0.36.0"
 gpu: Tesla T4
-model: Qwen/Qwen2.5-0.5B-Instruct    # target and draft
+model: HuggingFaceTB/SmolLM2-135M-Instruct   # target and draft
 dtype: float16
 num_speculative_tokens: 3
 arm_timeout_s: 600
