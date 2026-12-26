@@ -456,6 +456,19 @@ def test_alpha_outside_the_unit_interval_is_refused(pair: Pair, alpha: float) ->
         run_suite("x", [], pair[0], PROMPT, new_tokens=1, n=10, seed=0, alpha=alpha)
 
 
+def test_false_alarm_docs_match_the_stored_simulation() -> None:
+    """The table is what the script renders from the stored result."""
+    from scripts.conformance_report import (
+        FALSE_ALARMS_BEGIN,
+        FALSE_ALARMS_END,
+        render_false_alarms,
+    )
+
+    text = (Path(__file__).parents[2] / "docs" / "conformance.md").read_text(encoding="utf-8")
+    block = text.split(FALSE_ALARMS_BEGIN)[1].split(FALSE_ALARMS_END)[0]
+    assert block == render_false_alarms(), "run: python scripts/conformance_report.py"
+
+
 def test_vllm_docs_name_a_patched_vllm() -> None:
     """Only runs on a patched vLLM are marked, so their results are not read as the release's."""
     from scripts.conformance_report import render_vllm

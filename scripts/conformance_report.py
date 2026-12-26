@@ -34,14 +34,21 @@ SGLANG_RESULTS = ROOT / "benchmarks" / "results" / "conformance_sglang"
 SGLANG_BEGIN = "<!-- BEGIN GENERATED: conformance-sglang (scripts/conformance_report.py) -->"
 SGLANG_END = "<!-- END GENERATED: conformance-sglang -->"
 
+FALSE_ALARMS = ROOT / "benchmarks" / "results" / "conformance_false_alarms.json"
+FALSE_ALARMS_BEGIN = "<!-- BEGIN GENERATED: false-alarms (scripts/conformance_report.py) -->"
+FALSE_ALARMS_END = "<!-- END GENERATED: false-alarms -->"
+
 __all__ = [
     "BEGIN",
     "END",
+    "FALSE_ALARMS_BEGIN",
+    "FALSE_ALARMS_END",
     "SGLANG_BEGIN",
     "SGLANG_END",
     "VLLM_BEGIN",
     "VLLM_END",
     "render",
+    "render_false_alarms",
     "render_sglang",
     "render_vllm",
     "replace_block",
@@ -401,6 +408,30 @@ def render_vllm() -> str:
     return "\n".join(out)
 
 
+def render_false_alarms() -> str:
+    """Return the block on the simulated rate of false findings, one row per run."""
+    result = json.loads(FALSE_ALARMS.read_text(encoding="utf-8"))
+    lines = [
+        "",
+        "",
+        "| run | tests | a correct sampler gets a finding | nominal |",
+        "|---|---|---|---|",
+    ]
+    for run in result["runs"]:
+        lines.append(
+            f"| `{run['config']}` | {run['tests']} | {run['any_test']:.2%} "
+            f"(standard error {run['standard_error']:.2%}) | {run['alpha_familywise']:.0%} |"
+        )
+    lines += [
+        "",
+        f"Simulated with {result['draws']:,} draws per set of bins "
+        f"([`{FALSE_ALARMS.relative_to(ROOT)}`]({_link(FALSE_ALARMS)}), written by "
+        "`scripts/conformance_false_alarms.py`).",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def replace_block(text: str, body: str, begin: str = BEGIN, end_marker: str = END) -> str:
     """Replace the text between the markers with ``body``."""
     start = text.index(begin) + len(begin)
@@ -419,6 +450,10 @@ def main() -> int:
         updated = replace_block(updated, render_vllm(), VLLM_BEGIN, VLLM_END)
     if SGLANG_BEGIN in updated:
         updated = replace_block(updated, render_sglang(), SGLANG_BEGIN, SGLANG_END)
+    if FALSE_ALARMS_BEGIN in updated:
+        updated = replace_block(
+            updated, render_false_alarms(), FALSE_ALARMS_BEGIN, FALSE_ALARMS_END
+        )
     if args.check:
         if updated != text:
             print("docs/conformance.md is stale: run python scripts/conformance_report.py")

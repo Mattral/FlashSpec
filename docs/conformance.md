@@ -72,6 +72,32 @@ go unnoticed, and so can changes among the continuations that share the pooled
 bin (`pooled_prob` is their total probability). A case with one bin has no
 delta and only checks for impossible samples.
 
+**False findings.** A correct sampler can fail by chance. With exact p-values,
+Holm keeps the probability that a run reports at least one such finding at 1%
+or less. The p-values come from the chi-square distribution, which is an
+approximation when bins expect only a few samples, so the real probability
+differs a little. The table gives it for the frozen runs that stored their bins
+(the report of `conformance_vllm_1` has none). Tests with one bin cannot fail
+this way; `conformance_vllm_1b` has many of them, so its rate is below 1%. No
+verdict changes: a rate above 1% means that a
+finding is slightly easier to get by chance, which is one reason to repeat a
+finding with new seeds before calling it a bug.
+
+<!-- BEGIN GENERATED: false-alarms (scripts/conformance_report.py) -->
+
+| run | tests | a correct sampler gets a finding | nominal |
+|---|---|---|---|
+| `conformance_vllm_1a` | 4 | 1.20% (standard error 0.02%) | 1% |
+| `conformance_vllm_1b` | 30 | 0.77% (standard error 0.03%) | 1% |
+| `conformance_sglang_1b` | 70 | 1.03% (standard error 0.04%) | 1% |
+| `conformance_sglang_1c` | 12 | 1.20% (standard error 0.02%) | 1% |
+| `conformance_vllm_2` | 44 | 1.28% (standard error 0.03%) | 1% |
+| `conformance_vllm_3` | 22 | 1.26% (standard error 0.03%) | 1% |
+| `conformance_vllm_3a` | 1 | 1.12% (standard error 0.01%) | 1% |
+
+Simulated with 1,000,000 draws per set of bins ([`benchmarks/results/conformance_false_alarms.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_false_alarms.json), written by `scripts/conformance_false_alarms.py`).
+<!-- END GENERATED: false-alarms -->
+
 ## Suites
 
 | suite | what it runs |
