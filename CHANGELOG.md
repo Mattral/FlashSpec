@@ -32,7 +32,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   finishes is followed by a smaller one that is padded to a CUDA graph size. The
   second test (`benchmarks/configs/vllm_stale_padding_2.yaml`) confirms this;
   the first used a batch size whose draft graphs vLLM does not pad. The crashed
-  trial logged no draft tokens, so its link to this cause is an inference.
+  trial logged no draft tokens, so its link to this cause is an inference. A third
+  test (`vllm_stale_padding_3.yaml`) finds the same crash in vLLM 0.36.0.
 
 ### Fixed
 - Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed
@@ -40,6 +41,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   each other, so calls far apart could share draft seeds. They now take
   consecutive seeds from one block. `run_case` uses `sample_many` and was not
   affected.
+- `scripts/vllm_patch.py` no longer patches the copy in an installer's cache.
+  uv hard-links packages, so a reinstall brought the patched file back.
 - `gpu_runs/modal_conformance_vllm.py` stops a run whose vLLM engine process
   died instead of holding the GPU until the time limit.
 
