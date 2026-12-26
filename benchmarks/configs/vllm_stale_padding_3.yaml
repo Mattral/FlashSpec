@@ -9,6 +9,12 @@
 # The first attempt used the model of vllm_stale_padding_2 and tested nothing: both engines stopped
 # at start-up, because vLLM 0.36.0 found no memory for the KV cache within the half of the GPU the
 # script allows. Hence the smaller model; the prediction and the rule are unchanged.
+#
+# The second attempt ended "ok" in both arms, but it did not run vLLM as installed: the patch of
+# conformance_vllm_4 was still in place after a reinstall, because the package cache held the
+# patched file. The next attempt first checks the sha256 of
+# v1/worker/gpu/spec_decode/standalone_ar/speculator.py (23a77f47..., engine.patch.sha256.before
+# of conformance_vllm_4).
 
 name: vllm_stale_padding_3
 vllm: "0.36.0"
