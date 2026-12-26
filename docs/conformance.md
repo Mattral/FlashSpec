@@ -214,12 +214,13 @@ keeps the draft temperature per request slot. To read the result:
   are about twice as high.
 - The must-fail controls run vLLM with a built-in mistake
   (`scripts/vllm_mistakes.py`): drafts drawn at the target's temperature, or at
-  the draft temperature of the next slot, and verified with the right one.
+  the draft temperature of the neighbouring slot, and verified with the right one.
 - vLLM is patched as in `conformance_vllm_3`. Without the patch, 0.36.0 still
   has that crash (`benchmarks/configs/vllm_stale_padding_3.yaml`).
-- The plan was revised after a code review and before the scored run. A trial
-  ran the first version, a second trial the methods that changed. The plan did
-  not change after the second trial.
+- The plan was revised after a code review, while a first trial was running, and
+  before the scored run. The predicted counts come from a simulation
+  (`scripts/draft_temperature_effect.py`), not from the trial. A second trial ran
+  the methods that changed, and the plan did not change after it.
 
 <!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->
 **`conformance_vllm_1` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 1. Tests: 56 of 56 pass after Holm, 8 of them checked for impossible samples only (smallest uncorrected p 0.0244). Controls: 28 of 28 pass. Must-fail controls: 24 of 24 fail (smallest TV 0.0411). Greedy checks: 10 of 10 match. [`benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json).
@@ -537,7 +538,7 @@ With a draft model and CUDA graphs, vLLM 0.35.0 and 0.36.0 can stop with "index 
 bounds" when a batch in which every request finishes is followed by a smaller
 one that is padded to a graph size: the padded rows can hold leftover draft
 tokens. Two `generate` calls are enough, and small `requests_per_call` values
-make it more likely. `enforce_eager=True` avoids it.
+make it more likely. `enforce_eager=True` avoided it in our test of 0.35.0.
 [vllm-project/vllm#76906](https://github.com/vllm-project/vllm/pull/76906)
 proposes a fix, and `benchmarks/results/vllm_stale_padding/` has our tests.
 

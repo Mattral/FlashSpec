@@ -24,7 +24,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - A pre-registered check of `draft_temperature_scale`, new in vLLM 0.36.0
   (`benchmarks/configs/conformance_vllm_4.yaml`,
   `notebooks/08_vllm_draft_temperature.ipynb`), detects no deviation in 41 test
-  cases on a Colab T4, with vLLM patched as in `conformance_vllm_3`. The config
+  cases, 32 of them with a scale, on a Colab T4, with vLLM patched as in
+  `conformance_vllm_3`. The config
   predicts how many drafts each case accepts (`scripts/draft_temperature_effect.py`),
   and the controls run vLLM with a wrong draft temperature
   (`scripts/vllm_mistakes.py`), which the test detects.

@@ -37,10 +37,10 @@ class _Speculator:
 
 
 def _worker(scaled: bool = True) -> WrongDraftTemperature:
-    """Return a worker whose two request slots have temperatures 1 and 2 and scale 0.5."""
+    """Return a worker whose three request slots have temperatures 1, 2 and 4 and scale 0.5."""
     worker = WrongDraftTemperature()
-    own = types.SimpleNamespace(gpu=torch.tensor([1.0, 2.0]))
-    draft = types.SimpleNamespace(gpu=torch.tensor([0.5, 1.0])) if scaled else own
+    own = types.SimpleNamespace(gpu=torch.tensor([1.0, 2.0, 4.0]))
+    draft = types.SimpleNamespace(gpu=torch.tensor([0.5, 1.0, 2.0])) if scaled else own
     states = types.SimpleNamespace(temperature=own, draft_temperature=draft)
     worker.model_runner = types.SimpleNamespace(
         sampler=types.SimpleNamespace(sampling_states=states), speculator=_Speculator()
@@ -48,16 +48,20 @@ def _worker(scaled: bool = True) -> WrongDraftTemperature:
     return worker
 
 
-@pytest.mark.parametrize(("kind", "seen"), [("target", [1.0, 2.0]), ("next_slot", [1.0, 0.5])])
+@pytest.mark.parametrize(
+    ("kind", "seen"),
+    # "next_slot": each slot gets the value of the slot before it, the first that of the last
+    [("target", [1.0, 2.0, 4.0]), ("next_slot", [2.0, 0.5, 1.0])],
+)
 def test_a_mistake_changes_only_the_temperature_of_the_drafts(kind: str, seen: list[float]) -> None:
     """``propose`` gets the wrong temperature; the sampler's own state stays right."""
     worker = _worker()
     states = worker.model_runner.sampler.sampling_states
     right = states.draft_temperature.gpu
-    assert worker.model_runner.speculator.propose("b", right, 7) == ("b", [0.5, 1.0], 7)
+    assert worker.model_runner.speculator.propose("b", right, 7) == ("b", [0.5, 1.0, 2.0], 7)
     assert worker.draft_at_wrong_temperature(kind) == kind
     assert worker.model_runner.speculator.propose("b", right, seeds=7) == ("b", seen, 7)
-    assert states.draft_temperature.gpu.tolist() == [0.5, 1.0]
+    assert states.draft_temperature.gpu.tolist() == [0.5, 1.0, 2.0]
     states.temperature.gpu, states.draft_temperature.gpu = torch.ones(2), torch.tensor([0.5, 0.25])
     after = {"target": [1.0, 1.0], "next_slot": [0.25, 0.5]}[kind]  # vLLM swaps the buffers
     assert worker.model_runner.speculator.propose("b", right)[1] == after
@@ -219,9 +223,27 @@ def test_mixed_batches_alternate_and_keep_the_seeds_of_the_case(
 def test_the_driver_runs_the_mistakes_and_checks_the_scale(
     scale_kept: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """End to end on a fake vLLM: the mistake reaches the worker, a lost scale voids the run."""
+    """End to end on a fake vLLM: the mistake reaches the worker, a lost scale voids the run.
+
+    So does a count outside its band. Only the hot case sends requests at temperature 2.
+    """
     monkeypatch.setattr(drv, "require_patched", lambda root, patch: patch["sha256"]["after"])
-    monkeypatch.setattr(drv, "band_reasons", lambda *args: [])  # the fake does not verify drafts
+    judged: list[tuple[Any, ...]] = []
+
+    def bands(*args: Any) -> list[str]:  # noqa: ANN401
+        judged.append(args)  # the fake does not verify drafts, so its counts mean nothing
+        return [] if scale_kept else ["a count outside its band"]
+
+    monkeypatch.setattr(drv, "band_reasons", bands)
+    sent: dict[int, list[float]] = {}  # temperatures of each engine's sampled requests
+    generate = _FakeLLM.generate
+
+    def spy(self: _FakeLLM, prompts: Any, params: Any, use_tqdm: bool = True) -> list[Any]:  # noqa: ANN401
+        if isinstance(params, list) and len(params) > 1:
+            sent.setdefault(id(self.spec), []).extend(p.temperature for p in params)
+        return generate(self, prompts, params, use_tqdm)
+
+    monkeypatch.setattr(_FakeLLM, "generate", spy)
     monkeypatch.setattr(_FakeLLM, "keeps_scale", scale_kept)
     methods = "plain-eager,standard-half,standard-half-hot,target-standard-half"
     args = ("--settings", "T1", "--pairs", "close", "--methods", methods)
@@ -233,6 +255,13 @@ def test_the_driver_runs_the_mistakes_and_checks_the_scale(
         (b.get("speculative_config") or {}).get("draft_temperature_scale") for b in _FakeLLM.built
     ]
     assert scales == [None, 0.5, 0.5, 0.5]
+    hot = [sent[id(b.get("speculative_config"))].count(2.0) for b in _FakeLLM.built]
+    n = report["meta"]["n"]
+    assert hot[0] == hot[1] == hot[3] == 0
+    assert hot[2] >= n
+    config, suite, counters, samples = judged[-1]
+    assert (config["accept_tolerance"], samples) == (0.03, n)
+    assert {c["name"] for c in suite["cases"]} >= set(counters) > set()
     decision = report["decision"]
     if scale_kept:
         assert decision["verdict"] == "NO_DEVIATION_DETECTED", decision
@@ -241,6 +270,7 @@ def test_the_driver_runs_the_mistakes_and_checks_the_scale(
         assert cases["standard-half-hot"] == "pass"
     else:
         assert decision["verdict"] == "INVALID"
+        assert "a count outside its band" in decision["invalid_reasons"]
         assert (
             sum(x.startswith("draft temperature scale") for x in decision["invalid_reasons"]) == 3
         )
