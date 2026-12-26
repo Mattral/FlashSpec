@@ -502,3 +502,7 @@ def test_vllm_report_shows_graph_use() -> None:
     rows = [x for x in _vllm_methods(report, config, tests) if x.startswith("| `")]
     assert rows[0].endswith("| no drafts | 88.88% | 6 / 2 / 1 |")
     assert rows[1].endswith("| 0.4 / 0.2 | none recorded | 0 / 0 / 0 |")
+    config.update(accept_tolerance=0.03, expected_accept={"ngram": {"T1": [0.39, 0.22]}})
+    rows = [x for x in _vllm_methods(report, config, tests) if x.startswith("| `")]
+    assert rows[0].endswith("| no drafts | none stated | 88.88% | 6 / 2 / 1 |")
+    assert rows[1].endswith("| 0.4 / 0.2 | 0.02 | none recorded | 0 / 0 / 0 |")

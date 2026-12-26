@@ -219,11 +219,13 @@ def _vllm_methods(
         pair, method = case["name"].split("/")[:2]
         groups[pair, method].append(case)
     graphs = "min_graph_share" in config
+    expected = config.get("expected_accept", {})
     lines = [
         "",
         "| method | draft model | tests | smallest p | accepted drafts per request, by position |"
+        + (" largest difference from the prediction |" if expected else "")
         + (" batches on a graph | full / piecewise / none |" if graphs else ""),
-        "|---|---|---|---|---|" + ("---|---|" if graphs else ""),
+        "|---|---|---|---|---|" + ("---|" if expected else "") + ("---|---|" if graphs else ""),
     ]
     for (pair, method), group in groups.items():
         spec = config["methods"][method]["spec"]
@@ -240,6 +242,16 @@ def _vllm_methods(
             + (" / ".join(_sig(x) for x in accepted) or "no drafts")
             + " |"
         )
+        if expected:
+            gaps = [
+                abs(got / report["meta"]["n"] - want)
+                for c in group
+                for got, want in zip(
+                    report["spec_counters"][c["name"]]["accepted_tokens_per_pos"],
+                    expected.get(method, {}).get(c["name"].split("/")[3], []),
+                )
+            ]
+            lines[-1] += f" {_sig(max(gaps)) if gaps else 'none stated'} |"
         if graphs:
             modes = [
                 sum(
@@ -262,6 +274,12 @@ def _vllm_methods(
             ", so `suffix` (6 settings) and `suffix-local` (2) are not directly comparable."
             if "suffix-local" in config["methods"]
             else "."
+        )
+        + (
+            " The prediction is the config's, from a simulation of vLLM's verification; a "
+            f"difference above {config['accept_tolerance']} in any setting voids the run."
+            if expected
+            else ""
         ),
     ]
     return lines
