@@ -13,7 +13,13 @@ import yaml
 
 from flashspec.conformance.engines import VLLM_SEED_STRIDE, vllm_engine
 from scripts import conformance_vllm as drv
-from scripts.draft_temperature_effect import effects, output_law, verified
+from scripts.draft_temperature_effect import (
+    effects,
+    output_law,
+    predict,
+    simulate,
+    verified,
+)
 from scripts.vllm_mistakes import EXTENSION, WrongDraftTemperature
 from tests.unit.test_conformance_vllm_driver import _FakeLLM, _install_fake_vllm
 
@@ -92,17 +98,65 @@ def test_the_law_of_two_tokens_worked_out_by_hand() -> None:
 
 @pytest.mark.parametrize(("pair", "setting"), [("close", "combo"), ("wide", "combo")])
 def test_the_config_states_the_effects_the_script_computes(pair: str, setting: str) -> None:
-    """predicted_effect equals a fresh computation, and the floors stay below the predictions."""
+    """predicted_effect equals a fresh computation."""
     config = _config()
     stated = config["statistics"]["predicted_effect"][pair][setting]
     got = effects(config, pair, setting, list(stated))
     assert {s: {k: row[k] for k in ("target", "reverse")} for s, row in got.items()} == stated
-    scales = [2.0] if pair == "wide" else list(stated)
-    for scale in scales:
-        first, reached = got[scale]["accept"], 1.0
-        for rate, floor in zip(first, config["min_accept_share"][pair], strict=True):
-            reached *= rate
-            assert floor < 0.9 * reached
+
+
+@pytest.mark.parametrize("block", [False, True])
+@pytest.mark.parametrize(("draw", "verify"), [(1.0, 1.0), (2.0, 2.0), (0.0, 0.0), (1.0, 2.0)])
+def test_the_simulation_is_exact_only_with_one_temperature(
+    block: bool, draw: float, verify: float
+) -> None:
+    """On a fixed three-token law the simulated output is p, unless the temperatures differ."""
+    p, q = torch.tensor([0.5, 0.3, 0.2]).double(), torch.tensor([0.2, 0.1, 0.7]).double()
+
+    def scores(law: torch.Tensor) -> Any:  # noqa: ANN401
+        return lambda new: law.log().expand(len(new), -1)
+
+    n = 100_000
+    out, counts = simulate(scores(p), scores(q), 3, draw, verify, block=block, n=n)
+    share = torch.stack([(out == token).double().mean(0) for token in range(3)], 1)
+    error = (share - p).abs().max(-1).values
+    assert error[0] < 0.008  # five standard errors; the first token is plain
+    if draw == verify:
+        assert error.max() < 0.008
+    else:
+        assert error[1:].min() > 0.02
+    if (draw, verify, block) == (1.0, 1.0, False):  # first round: sum of min(p, q) = 0.5
+        rounds = 1 + 0.5  # a second round needs a rejected first draft
+        assert counts[0] == pytest.approx(0.5 * rounds, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("method", "setting"),
+    [("standard-half", "combo"), ("block-double", "combo"), ("block-half-greedy", "combo")],
+)
+def test_the_config_states_the_counts_the_script_predicts(method: str, setting: str) -> None:
+    """expected_accept holds what a smaller simulation gives, within its noise."""
+    config = _config()
+    got = predict(config, "close", method, setting, 20_000)
+    assert got == pytest.approx(config["expected_accept"][method][setting], abs=0.03)
+
+
+def test_every_speculative_case_has_a_prediction_that_tells_the_scales_apart() -> None:
+    """A scale that is ignored would miss the stated counts by more than the tolerance."""
+    config = _config()
+    expected = config["expected_accept"]
+    for name, method in config["methods"].items():
+        settings = set(method.get("settings", config["settings"]))
+        if method["family"] == "test" and method["spec"]:
+            assert set(expected[name]) == settings, name
+        if method.get("mistake") == "target":
+            assert set(config["expected_tv"][name]) == settings, name
+    for kind in ("standard", "block"):
+        for scale in ("half", "double", "tiny", "zero"):
+            for setting, counts in expected[f"{kind}-{scale}"].items():
+                unscaled = expected[kind][setting]
+                gap = max(abs(a - b) for a, b in zip(counts, unscaled, strict=True))
+                assert gap > 2 * config["accept_tolerance"], (kind, scale, setting)
 
 
 def test_the_tested_cases_can_show_the_mistake() -> None:
@@ -118,14 +172,14 @@ def test_the_tested_cases_can_show_the_mistake() -> None:
             effect = stats["predicted_effect"][method["pairs"][0]][setting][scale]
             assert min(effect.values()) >= 2 * stats["delta_per_setting"][setting]["delta"], name
             checked += 1
-    assert checked == 24 + 6  # every test with a scale but "zero", and the must-fail controls
+    assert checked == 6 + 6 + 4 + 4 + 8 + 7  # every scale but 0, and the must-fail controls
 
 
 def test_the_mixed_cases_ask_for_other_temperatures() -> None:
     """Companions differ from the case, or reading their slot would change nothing."""
     config = _config()
     for name, method in config["methods"].items():
-        assert ("companions" in method) == name.endswith("-mixed")
+        assert ("companions" in method) == name.endswith(("-hot", "-greedy"))
         used = {config["settings"][s].get("temperature", 1.0) for s in method.get("settings", [])}
         assert not used & {c["temperature"] for c in method.get("companions", [])}
 
@@ -167,8 +221,9 @@ def test_the_driver_runs_the_mistakes_and_checks_the_scale(
 ) -> None:
     """End to end on a fake vLLM: the mistake reaches the worker, a lost scale voids the run."""
     monkeypatch.setattr(drv, "require_patched", lambda root, patch: patch["sha256"]["after"])
+    monkeypatch.setattr(drv, "band_reasons", lambda *args: [])  # the fake does not verify drafts
     monkeypatch.setattr(_FakeLLM, "keeps_scale", scale_kept)
-    methods = "plain-eager,standard-half,standard-half-mixed,target-standard-half"
+    methods = "plain-eager,standard-half,standard-half-hot,target-standard-half"
     args = ("--settings", "T1", "--pairs", "close", "--methods", methods)
     _install_fake_vllm(monkeypatch, tmp_path, *args, config=CONFIG)
     drv.main()
@@ -183,7 +238,7 @@ def test_the_driver_runs_the_mistakes_and_checks_the_scale(
         assert decision["verdict"] == "NO_DEVIATION_DETECTED", decision
         cases = {c["name"].split("/")[1]: c["verdict"] for c in report["suite"]["cases"]}
         assert cases["target-standard-half"] == "fail"
-        assert cases["standard-half-mixed"] == "pass"
+        assert cases["standard-half-hot"] == "pass"
     else:
         assert decision["verdict"] == "INVALID"
         assert (
@@ -201,3 +256,31 @@ def test_a_mistake_is_only_allowed_in_a_must_fail_control(
     engines = drv.Engines(config, {("close", "standard-half"): 1})
     with pytest.raises(ValueError, match="only a must-fail control"):
         engines.get(tmp_path / "close", "standard-half")
+
+
+@pytest.mark.parametrize(
+    ("counts", "tv", "n", "reason"),
+    [
+        ([1.10, 0.90, 0.67], 0.39, 50_000, None),
+        ([1.12, 0.76, 0.50], 0.39, 50_000, "accepted drafts not as predicted"),  # no scale
+        ([1.10, 0.90], 0.39, 50_000, "accepted drafts not as predicted"),
+        ([1.10, 0.90, 0.67], 0.05, 50_000, "deviation not as predicted"),
+        ([1.12, 0.95, 0.70], 0.45, 2_000, None),  # a small trial has more noise
+    ],
+)
+def test_counts_and_deviations_must_be_as_predicted(
+    counts: list[float], tv: float, n: int, reason: str | None
+) -> None:
+    """A wrong draft temperature in both steps shows in the counts, not in the output."""
+    names = ["close/standard-half/seeded/T1", "close/target-standard-half/seeded/T1"]
+    suite = {"cases": [{"name": names[0]}, {"name": names[1], "gof": {"tv_binned": tv}}]}
+    counters = {names[0]: {"accepted_tokens_per_pos": [round(c * n) for c in counts]}}
+    got = drv.band_reasons(_config(), suite, counters, n)
+    assert len(got) == (reason is not None)
+    assert reason is None or got[0].startswith(reason)
+    done = {
+        "plan": {"cases": names},
+        "cases": [{**c, "status": "ran"} for c in suite["cases"]],
+    }
+    verdict = drv.decide(done, [], {}, set(), True, bands=got)["verdict"]
+    assert verdict == ("INVALID" if reason else "NO_DEVIATION_DETECTED")

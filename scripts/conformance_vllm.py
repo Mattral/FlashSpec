@@ -272,7 +272,8 @@ def engine_info(
 ) -> dict[str, Any]:
     """Read the CUDA graph mode vLLM resolved for a built engine.
 
-    When ``spec`` sets ``draft_temperature_scale``, also read the scale the engine holds.
+    When ``spec`` sets ``draft_temperature_scale``, also read the scale in the engine's config.
+    That only shows that vLLM took the argument; ``expected_accept`` shows that it was used.
     """
     config = getattr(getattr(llm, "llm_engine", None), "vllm_config", None)
     compilation = getattr(config, "compilation_config", None)
@@ -464,6 +465,36 @@ def _version(distribution: str) -> str | None:
         return None
 
 
+def band_reasons(
+    config: dict[str, Any], suite: dict[str, Any], counters: dict[str, Any], n: int
+) -> list[str]:
+    """Say which cases miss their predicted draft counts or predicted deviation.
+
+    ``expected_accept`` gives the accepted drafts per sample at each position, ``expected_tv``
+    the binned total variation of a must-fail control. The tolerances hold at ``n_per_case``;
+    a smaller trial gets wider ones.
+    """
+    wider = max(1.0, (config["statistics"]["n_per_case"] / n) ** 0.5)
+    reasons = []
+    for case in suite["cases"]:
+        _, method, _, setting = case["name"].split("/")
+        accept = config.get("expected_accept", {}).get(method, {}).get(setting)
+        if accept is not None:
+            tolerance = config["accept_tolerance"] * wider
+            counts = counters.get(case["name"], {}).get("accepted_tokens_per_pos", [])
+            got = [round(c / n, 4) for c in counts]
+            if len(got) != len(accept) or any(
+                abs(a - b) > tolerance for a, b in zip(got, accept, strict=True)
+            ):
+                reasons.append(f"accepted drafts not as predicted: {case['name']} {got}, {accept}")
+        tv = config.get("expected_tv", {}).get(method, {}).get(setting)
+        if tv is not None:
+            seen = (case.get("gof") or case).get("tv_binned")
+            if seen is None or abs(seen - tv) > config["tv_tolerance"] * wider:
+                reasons.append(f"deviation not as predicted: {case['name']} {seen}, {tv}")
+    return reasons
+
+
 def decide(
     suite: dict[str, Any],
     greedy: list[dict[str, Any]],
@@ -474,6 +505,7 @@ def decide(
     accept_floor: dict[str, list[float]] | None = None,
     engines: dict[str, dict[str, Any]] | None = None,
     graph_floor: dict[str, dict[str, float] | None] | None = None,
+    bands: list[str] | None = None,
 ) -> dict[str, Any]:
     """Apply the config's decision rule; return verdict and reasons.
 
@@ -484,9 +516,9 @@ def decide(
     names to the least number of drafts that must have been accepted at each draft position.
     ``engines`` maps engines to their :func:`engine_info`; one that was built to use CUDA
     graphs (``enforce_eager`` false) must report a graph mode. ``graph_floor`` maps case
-    names to the rule :func:`graph_reasons` checks.
+    names to the rule :func:`graph_reasons` checks. ``bands`` are the :func:`band_reasons`.
     """
-    reasons = list(suite.get("invalid_reasons", []))
+    reasons = list(suite.get("invalid_reasons", [])) + list(bands or [])
     planned = suite["plan"]["cases"]
     done = {c["name"]: c for c in suite["cases"]}
     for name in planned:
@@ -748,6 +780,7 @@ def main() -> None:
             accept_floor,
             built_engines,
             graph_floor,
+            band_reasons(config, suite, counters, n),
         )
 
     def save(suite: dict[str, Any], finished: bool) -> None:
