@@ -156,7 +156,9 @@ is invalid when too few used one. It ran on a Colab T4 with a patched vLLM:
 the change proposed in
 [vllm-project/vllm#76906](https://github.com/vllm-project/vllm/pull/76906),
 without which a first trial crashed (see the vLLM adapter below). The patch
-clears padded rows of the draft model's input. After a second trial, and
+clears padded rows of the draft model's input. The must-fail controls, n-gram
+drafts with FLy verification, have no draft model and do not use the patched
+file. After a second trial, and
 before the scored run, the least share of batches on full graphs was lowered
 from 0.5 to 0.25; the trial had 0.44 to 0.58, and all of those batches used a
 graph. The smallest p-value belongs to `prob-block` at T=1. The same case had a
