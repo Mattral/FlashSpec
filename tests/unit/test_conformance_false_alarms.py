@@ -32,7 +32,8 @@ def test_the_rate_is_nominal_with_large_bins_and_not_with_tiny_ones() -> None:
 def test_every_draw_is_counted_once() -> None:
     """At alpha 1 every draw rejects, also in a last chunk shorter than the others."""
     draws = fa.CHUNK + 10
-    assert fa.count_rejections([0.25] * 4, 400, [1.0], draws, (1,)) == [draws]
+    n = 401  # not divisible by 4, so no draw fits the expected counts exactly
+    assert fa.count_rejections([0.25] * 4, n, [1.0], draws, (1,)) == [draws]
 
 
 def test_measure_uses_the_threshold_and_the_tests_of_each_run(
