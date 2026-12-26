@@ -135,11 +135,12 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
     def count(group: list[dict[str, Any]], verdict: str) -> str:
         return f"{sum(c['verdict'] == verdict for c in group)} of {len(group)}"
 
+    patched = " (patched)" if meta.get("vllm_patched_file_sha256") else ""
     p_values = [c["gof"]["p_value"] for c in tests if c["gof"]["df"] > 0]
     one_bin = sum(c["gof"]["df"] <= 0 for c in tests)
     lines = [
         f"**`{config['name']}` on {meta['cuda_device']}: {decision['verdict']}.** "
-        f"vLLM {meta['vllm']}, torch {meta['torch']}, N = {meta['n']:,} per case, seed "
+        f"vLLM {meta['vllm']}{patched}, torch {meta['torch']}, N = {meta['n']:,} per case, seed "
         f"{suite['plan']['seed']}. Tests: {count(tests, 'pass')} pass after Holm"
         + (f", {one_bin} of them checked for impossible samples only" if one_bin else "")
         + (f" (smallest uncorrected p {_sig(min(p_values))})" if p_values else "")

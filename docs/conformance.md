@@ -151,6 +151,20 @@ the scored run, after a code review and a small trial; its header lists the
 changes. A second small trial ran the revised config, which did not change
 after it.
 
+`conformance_vllm_3` counts the target model's batches by CUDA graph mode and
+is invalid when too few used one. It ran on a Colab T4 with a patched vLLM:
+the change proposed in
+[vllm-project/vllm#76906](https://github.com/vllm-project/vllm/pull/76906),
+without which a first trial crashed (see the vLLM adapter below). The patch
+clears padded rows of the draft model's input. The must-fail controls, n-gram
+drafts with FLy verification, have no draft model and do not use the patched
+file. After a second trial, and
+before the scored run, the least share of batches on full graphs was lowered
+from 0.5 to 0.25; the trial had 0.44 to 0.58, and all of those batches used a
+graph. The smallest p-value belongs to `prob-block` at T=1. The same case had a
+low p-value in the trial (0.021), but the two runs deviate in unrelated
+directions, and it passed on an A10G in runs 1 and 2 (0.88 and 0.72).
+
 <!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->
 **`conformance_vllm_1` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 1. Tests: 56 of 56 pass after Holm, 8 of them checked for impossible samples only (smallest uncorrected p 0.0244). Controls: 28 of 28 pass. Must-fail controls: 24 of 24 fail (smallest TV 0.0411). Greedy checks: 10 of 10 match. [`benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json).
 
@@ -202,6 +216,27 @@ after it.
 
 Accepted drafts are vLLM's own count. It includes drafts accepted after a request had all its tokens, which are not in any output. Rows average over the settings each method ran, so `suffix` (6 settings) and `suffix-local` (2) are not directly comparable.
 
+**`conformance_vllm_3` on Tesla T4: NO_DEVIATION_DETECTED.** vLLM 0.35.0 (patched), torch 2.14.0+cu130, N = 50,000 per case, seed 3200. Tests: 22 of 22 pass after Holm (smallest uncorrected p 0.0069). Controls: 3 of 3 pass. Must-fail controls: 2 of 2 fail (smallest TV 0.183). Greedy checks: 9 of 9 match. [`benchmarks/results/conformance_vllm/colab-t4-3/20261225T185312Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/colab-t4-3/20261225T185312Z/report.json).
+
+| setting | tests | smallest p | largest test TV | delta |
+|---|---|---|---|---|
+| T=1 | 8 of 8 pass | 0.0069 | 0.0138 | 0.023 |
+| T=1, frequency_penalty=1 | 8 of 8 pass | 0.0567 | 0.0226 | 0.0252 |
+| T=0.8, top_p=0.91, repetition_penalty=1.1, presence_penalty=0.5, frequency_penalty=0.5 | 6 of 6 pass | 0.0911 | 0.0106 | 0.0175 |
+
+| method | draft model | tests | smallest p | accepted drafts per request, by position | batches on a graph | full / piecewise / none |
+|---|---|---|---|---|---|---|
+| `prob-standard` | wide | 3 of 3 pass | 0.105 | 0.1 / 0.00608 / 0.000647 | 100% | 9,381 / 7,952 / 0 |
+| `prob-block` | wide | 3 of 3 pass | 0.146 | 0.0984 / 0.00971 / 0.00167 | 100% | 9,385 / 8,064 / 0 |
+| `plain` | none | 3 of 3 pass | 0.0806 | no drafts | 100% | 9,390 / 9,959 / 0 |
+| `ngram` | none | 3 of 3 pass | 0.0567 | 1.07 / 0.625 / 0.307 | 100% | 9,257 / 9,595 / 0 |
+| `prob-standard` | close | 3 of 3 pass | 0.637 | 1.13 / 0.809 / 0.522 | 100% | 9,210 / 7,739 / 0 |
+| `prob-block` | close | 3 of 3 pass | 0.0069 | 1.12 / 0.832 / 0.607 | 100% | 9,160 / 7,840 / 0 |
+| `ngram-mixed` | none | 2 of 2 pass | 0.423 | 1.03 / 0.631 / 0.366 | 99.98% | 7 / 7,607 / 1 |
+| `prob-block-mixed` | close | 2 of 2 pass | 0.513 | 1.11 / 0.836 / 0.63 | 99.98% | 8 / 7,266 / 1 |
+
+Accepted drafts are vLLM's own count. It includes drafts accepted after a request had all its tokens, which are not in any output. Rows average over the settings each method ran.
+
 Each row pools the test cases run under that setting, over every oracle pair and method; p-values are before the Holm correction. delta is the binned TV the test detects with about 90% power at the strictest Holm step. Fused rows are the draws made by FlashInfer's fused top-k/top-p sampler, out of all tokens drawn.
 <!-- END GENERATED: conformance-vllm -->
 
@@ -209,10 +244,12 @@ A pass here means that a deviation with a binned TV of at least the setting's
 delta would have been rejected with a probability of about 90% (lower for some
 shapes, see Delta above), and none was. It does not rule such a deviation out. These runs do not cover: deviations smaller than delta, or probability mass
 inside the pooled bin; combinations of settings other than the one in
-`conformance_vllm_2`; CUDA graphs in the other runs, which used
-`enforce_eager`, and an unknown share of `conformance_vllm_2`, because vLLM
-runs batches above the largest captured size (512 tokens there) without a
-graph and its log shows such batches; requests without a seed; other dtypes than
+`conformance_vllm_2` and `conformance_vllm_3`; CUDA graphs outside
+`conformance_vllm_3`, since the other runs used `enforce_eager`, except
+`conformance_vllm_2`, where the share is unknown because vLLM runs batches
+above the largest captured size (512 tokens there) without a graph and its log
+shows such batches; in `conformance_vllm_3`, vLLM without the patch and the
+share of the draft model's batches on graphs; requests without a seed; other dtypes than
 float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
 prompts and longer drafts, since the oracle has a small vocabulary and the
 runs use one prompt and a short horizon; FlashInfer's fused sampler inside

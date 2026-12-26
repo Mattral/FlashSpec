@@ -551,6 +551,7 @@ def _install_fake_vllm(
     vllm = types.ModuleType("vllm")
     inputs = types.ModuleType("vllm.inputs")
     vllm.__version__ = "0.35.0"  # type: ignore[attr-defined]
+    vllm.__file__ = str(out / "vllm" / "__init__.py")
     vllm.LLM = _FakeLLM  # type: ignore[attr-defined]
     vllm.SamplingParams = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
     inputs.TokensPrompt = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
@@ -636,6 +637,7 @@ def test_config_3_counts_the_batches_that_ran_on_graphs(
 ) -> None:
     """Graphs that are enabled but not used void the run; the eager control must use none."""
     config = CONFIG.with_name("conformance_vllm_3.yaml")
+    monkeypatch.setattr(drv, "require_patched", lambda root, patch: patch["sha256"]["after"])
     monkeypatch.setattr(_FakeLLM, "batch_modes", None if used else ["NONE", "NONE", "NONE", "FULL"])
     methods = "plain-eager,plain,ngram,ngram-mixed,ngram-fly"
     args = ("--settings", "T1", "--pairs", "close", "--methods", methods)

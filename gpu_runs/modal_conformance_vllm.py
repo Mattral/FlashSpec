@@ -38,7 +38,6 @@ CONFIGS: dict[str, str] = {
     "a10g-2-smoke-2": "benchmarks/configs/conformance_vllm_2.yaml",
     "a10g-2": "benchmarks/configs/conformance_vllm_2.yaml",
     "a10g-3-smoke": "benchmarks/configs/conformance_vllm_3.yaml",
-    "a10g-3": "benchmarks/configs/conformance_vllm_3.yaml",
 }
 # Labels that run with FlashInfer's kernels and its fused sampler required.
 FLASHINFER = {"a10g-1b-smoke", "a10g-1b"}
@@ -115,9 +114,8 @@ RUNS: dict[str, tuple[str, int, list[str]]] = {
         ],
     ),
     "a10g-2": ("A10G", 3600, []),
-    # conformance_vllm_3 (batches on CUDA graphs): the whole plan with other seeds, then 27 cases.
+    # The first trial of conformance_vllm_3 (batches on CUDA graphs). Later runs used Colab.
     "a10g-3-smoke": ("A10G", 1800, ["--n", "1000", "--seed", "3400"]),
-    "a10g-3": ("A10G", 3600, []),
 }
 
 base = modal.Image.debian_slim(python_version="3.12").pip_install(
@@ -132,6 +130,7 @@ def _with_code(img: modal.Image) -> modal.Image:
         .add_local_file(
             str(ROOT / "scripts" / "conformance_vllm.py"), "/root/repo/scripts/conformance_vllm.py"
         )
+        .add_local_file(str(ROOT / "scripts" / "vllm_patch.py"), "/root/repo/scripts/vllm_patch.py")
         .add_local_dir(str(ROOT / "benchmarks" / "configs"), "/root/repo/benchmarks/configs")
     )
 
@@ -255,6 +254,10 @@ def _run(
             volume.commit()
         except Exception as exc:  # a failed commit must never end the run
             print(f"volume commit failed: {exc!r}", flush=True)
+
+    # Does nothing for a config without engine.patch.
+    patch_command = [sys.executable, "scripts/vllm_patch.py", "--config", config]
+    subprocess.run(patch_command, cwd="/root/repo", check=True)
 
     start = time.time()
     with open(log_path, "w") as log:

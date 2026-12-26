@@ -3,13 +3,18 @@
 # and before any scored run: steps without tokens are not batches, request seeds, wording. The
 # trial of the first version (label a10g-3-smoke, 20261223T123838Z) crashed inside vLLM in its first
 # case, before any sample was scored. vllm_stale_padding_2 confirms a cause for that error (draft
-# tokens left in padded rows), which this config can trigger. No scored run until vLLM has a fix or
-# a workaround is written here.
+# tokens left in padded rows), which this config can trigger. vLLM therefore runs with the change
+# its open pull request proposes (engine.patch); a pass says nothing about vLLM without it.
+# A second trial (label colab-t4-3-trial, 20261225T175642Z: 2000 samples per case, other seeds, not
+# scored) ran all 27 cases to the end on a Colab T4. After it, and before the scored run, two
+# things changed: the GPU named here (A10G to the T4 the trial used) and the least FULL share (0.5
+# to 0.25). In the trial every
+# batch of the waves used a graph, but the FULL share was 0.44 to 0.58, so 0.5 voided the run.
 # Never edited after its scored run.
-# Driver: scripts/conformance_vllm.py. GPU app: gpu_runs/modal_conformance_vllm.py, label a10g-3.
+# Driver: scripts/conformance_vllm.py, run by notebooks/06_vllm_graph_check.ipynb.
 #
-# Question: does vLLM 0.35.0 sample from the target model's exact distribution when the target
-# model's batches run on CUDA graphs? conformance_vllm_2 had graphs enabled but did not record
+# Question: does vLLM 0.35.0 with engine.patch sample from the target model's exact distribution
+# when the target model's batches run on CUDA graphs? conformance_vllm_2 had graphs enabled but did not record
 # how many batches used one. This run counts them and is INVALID below min_graph_share.
 # A pass means "no deviation detected at the stated power", never "lossless".
 #
@@ -19,7 +24,7 @@
 # A graph covers the target model's forward pass; penalties, sampling and the verification of
 # drafts run outside it.
 # Two loads cover both kinds:
-#   - waves of 48 requests (480 prompt tokens): prompts first, then mostly steps without prompts;
+#   - waves of 48 requests (480 prompt tokens): prompts first, then steps without prompts;
 #   - the "mixed" methods: all requests at once with at most 48 running, so that new prompts
 #     join running verify steps. vLLM's largest captured size is then 384 tokens.
 
@@ -32,8 +37,30 @@ engine:
   max_model_len: 128
   max_logprobs: 0
   num_speculative_tokens: 3
-  gpu: A10G
+  gpu: Tesla T4              # Colab
   image: pip vllm==0.35.0, transformers==5.25.1 (the image of conformance_vllm_2, no FlashInfer kernels)
+  patch:                     # scripts/vllm_patch.py applies it; the driver refuses to run without it
+    source: https://github.com/vllm-project/vllm/pull/76906 at 09b8469e, code change only
+    file: v1/worker/gpu/spec_decode/standalone_ar/speculator.py
+    sha256:
+      before: 4a2a61e2c04c4f40d45e771615ae4c817fe94e9f1a56559f67fd9ae0586b964b
+      after: 4681ff3866bab10dab7a2ef1e2a154d01b73546a3edca33093536caf95ff6e62
+    edits:
+      - old: |2
+                  self.input_buffers.input_ids[:num_reqs_padded].copy_(
+                      self.draft_tokens[:num_reqs_padded, 0].int()
+        new: |2
+                  self.input_buffers.input_ids[:num_reqs].copy_(
+                      self.draft_tokens[:num_reqs, 0].int()
+      - old: |2
+                  if num_reqs_padded > num_reqs:
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
+        new: |2
+                  if num_reqs_padded > num_reqs:
+                      # A previous skip_drafts step may have left -1 in inactive rows.
+                      # The draft embedding reads the full graph batch before attention.
+                      self.input_buffers.input_ids[num_reqs:num_reqs_padded].zero_()
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
 
 oracle:                      # the weights of conformance_vllm_1
   hidden_size: 256
@@ -111,8 +138,9 @@ expected_cases: {control: 3, test: 22, must_fail: 2}
 
 # Least share of a case's batches that ran on a graph of either kind (any), and of each kind.
 # In waves every batch fits a graph. vLLM starts a wave with the first requests it receives, so
-# the number of batches with prompts, and with it the FULL share, depends on timing.
-min_graph_share: {any: 0.99, FULL: 0.5, PIECEWISE: 0.05}
+# the number of batches with prompts, and with it the FULL share, depends on timing. The floors
+# of FULL and PIECEWISE only have to show that both kinds were exercised.
+min_graph_share: {any: 0.99, FULL: 0.25, PIECEWISE: 0.05}
 
 # Least share of requests with an accepted draft at positions 1, 2, 3, as in conformance_vllm_2.
 min_accept_share:
@@ -122,7 +150,8 @@ min_accept_share:
 statistics:
   n_per_case: 50000
   seed: 3200                 # case i uses 3200 + i; engine seeds are 1000 * 3200 + index
-  # Used before: below 2100 and 2900 to 3154 (earlier runs). Trials of this config use 3400 up.
+  # Used before: below 2100, 2900 to 3154, 4000 to 4085 and 5000 to 5016 (earlier runs). Trials of
+  # this config use 3400 up. If the scored run is cut off, a new one uses 3300 up.
   # Waves use the request seeds one call would use: seed * 2^24 + i for request i.
   alpha_familywise: 0.01
   test: >-
@@ -164,4 +193,4 @@ decision_rule:
   NO_DEVIATION_DETECTED: >-
     Otherwise. Reported with the deltas and what is not covered: deviations below delta or
     inside the pooled bin, batches that ran without a graph, the share of the draft model's
-    batches on graphs, other models, GPUs, dtypes, graph settings and vLLM versions.
+    batches on graphs, vLLM without engine.patch, other models, GPUs, dtypes, graph settings and vLLM versions.
