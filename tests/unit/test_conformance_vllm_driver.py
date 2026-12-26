@@ -225,6 +225,7 @@ def test_spec_counters_and_counted_record_the_increase_per_case() -> None:
         CONFIG.with_name("conformance_vllm_1b.yaml"),
         CONFIG.with_name("conformance_vllm_2.yaml"),
         CONFIG.with_name("conformance_vllm_3a.yaml"),
+        CONFIG.with_name("conformance_vllm_4.yaml"),
     ],
 )
 def test_config_hashes_match_the_oracles_built_here(path: Path) -> None:
@@ -354,7 +355,7 @@ def _plan(path: Path) -> tuple[dict[str, Any], list[tuple[str, str, str, str]]]:
     return config, drv.plan_methods(config, list(config["oracle"]["pairs"]), *names)
 
 
-@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3", "3a"])
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3", "3a", "4"])
 def test_plan_matches_the_counts_each_config_states(name: str) -> None:
     """The planned cases per family equal expected_cases, without duplicates."""
     config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))
@@ -481,6 +482,7 @@ class _FakeLLM:
 
     broken = False
     rejects_third = False
+    keeps_scale = True
     graph_mode = "FULL"
     batch_modes: list[str] | None = None  # the modes one generate call reports, if not usual
     built: list[dict[str, Any]] = []
@@ -496,19 +498,32 @@ class _FakeLLM:
         ).eval()
         self.requests = 0
         mode = types.SimpleNamespace(cudagraph_mode=self.graph_mode, cudagraph_capture_sizes=[1])
+        scale = (self.spec or {}).get("draft_temperature_scale") if self.keeps_scale else None
+        held = types.SimpleNamespace(draft_temperature_scale=scale)
+        self.mistake: str | None = None
         self.llm_engine = types.SimpleNamespace(
-            vllm_config=types.SimpleNamespace(compilation_config=mode),
+            vllm_config=types.SimpleNamespace(compilation_config=mode, speculative_config=held),
             logger_manager=types.SimpleNamespace(record=lambda **kw: None),
         )
         self.eager = kwargs["enforce_eager"]
         self.mixed = "max_num_seqs" in kwargs
         self.laws: dict[Any, Any] = {}
 
+    def collective_rpc(self, method: str, args: tuple[str, ...]) -> list[str]:
+        assert method == "draft_at_wrong_temperature"
+        (self.mistake,) = args
+        return [args[0]]
+
     def generate(self, prompts: Any, params: Any, use_tqdm: bool = True) -> list[Any]:  # noqa: ANN401
         import torch
 
         from flashspec.conformance import exact_continuations
 
+        if isinstance(params, list) and len({p.temperature for p in params}) > 1:
+            own = self.generate(prompts[::2], params[::2])  # every second request is a companion
+            other = [types.SimpleNamespace(token_ids=[0] * p.max_tokens) for p in params[1::2]]
+            pairs = zip(own, other, strict=True)
+            return [x for a, b in pairs for x in (a, types.SimpleNamespace(outputs=[b]))]
         self.requests += len(prompts)
         usual = ["PIECEWISE"] * 4 if self.mixed else ["PIECEWISE", "FULL", "FULL", "FULL"]
         for mode in ["NONE"] * 4 if self.eager else self.batch_modes or usual:
@@ -522,7 +537,7 @@ class _FakeLLM:
         ignore = self.broken and self.spec is not None
         fly = (self.spec or {}).get("rejection_sample_method") == "fly"
         settings = drv.SamplingSettings(
-            temperature=5.0 if fly else p.temperature,
+            temperature=5.0 if fly or self.mistake else p.temperature,
             top_p=p.top_p,
             repetition_penalty=p.repetition_penalty,
             presence_penalty=0.0 if ignore else p.presence_penalty,
@@ -568,7 +583,8 @@ def _install_fake_vllm(
     """Put the fake vLLM in place and set the driver's command line."""
     vllm = types.ModuleType("vllm")
     inputs = types.ModuleType("vllm.inputs")
-    vllm.__version__ = "0.35.0"  # type: ignore[attr-defined]
+    version = yaml.safe_load(config.read_text())["engine"]["vllm"]
+    vllm.__version__ = version  # type: ignore[attr-defined]
     vllm.__file__ = str(out / "vllm" / "__init__.py")
     vllm.LLM = _FakeLLM  # type: ignore[attr-defined]
     vllm.SamplingParams = lambda **kw: types.SimpleNamespace(**kw)  # type: ignore[attr-defined]
@@ -702,7 +718,7 @@ def test_graph_rule(batches: dict[str, int], floor: dict[str, float] | None, val
     assert decision["verdict"] == ("NO_DEVIATION_DETECTED" if valid else "INVALID")
 
 
-@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3", "3a"])
+@pytest.mark.parametrize("name", ["1", "1a", "1b", "2", "3", "3a", "4"])
 def test_no_two_requests_of_a_run_share_a_draft_step_seed(name: str) -> None:
     """Mixing in draft step t as seed ^ (t << 32) must not map one case onto another."""
     config, plan = _plan(CONFIG.with_name(f"conformance_vllm_{name}.yaml"))

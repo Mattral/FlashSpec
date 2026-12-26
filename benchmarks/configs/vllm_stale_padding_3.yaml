@@ -1,0 +1,25 @@
+# Does vLLM 0.36.0 still stop with "index out of bounds" when a padded draft batch holds stale -1
+# draft tokens? vllm_stale_padding_2 confirmed the cause in 0.35.0. The lines the fix of
+# https://github.com/vllm-project/vllm/pull/76906 changes are the same in 0.36.0. Prediction
+# written before the GPU run. Script: scripts/vllm_stale_padding.py, run on a Colab T4.
+#
+# Two arms of vllm_stale_padding_2, with vLLM as installed: 7 requests are padded to 8 after a
+# call of 16 that drafts nothing; 8 requests are not padded.
+
+name: vllm_stale_padding_3
+vllm: "0.36.0"
+gpu: Tesla T4
+model: Qwen/Qwen2.5-0.5B-Instruct    # target and draft
+dtype: float16
+num_speculative_tokens: 3
+arm_timeout_s: 600
+
+arms:
+  user:  {first: 16, second: 7, predict: crash}
+  exact: {first: 16, second: 8, predict: ok, in_process: true, spy: true}
+
+# crash: the log has "index out of bounds" and the second call did not return.
+# ok: both calls returned all their tokens and the process ended with code 0.
+decision_rule: >-
+  CONFIRMED if both arms end as predicted and the exact arm logs no padded row with -1.
+  Otherwise NOT_CONFIRMED, and the arms that differ are reported.

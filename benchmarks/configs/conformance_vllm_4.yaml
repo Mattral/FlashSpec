@@ -1,0 +1,276 @@
+# Pre-registered conformance run: draft_temperature_scale, new in vLLM 0.36.0.
+# Committed before any GPU run of these cases. Never edited after its scored run.
+# Driver: scripts/conformance_vllm.py, run by notebooks/08_vllm_draft_temperature.ipynb.
+#
+# Question: does vLLM 0.36.0 with engine.patch sample from the target model's exact distribution
+# when the draft model samples at another temperature than the target (T_draft = scale * T)?
+# A pass means "no deviation detected at the stated power", never "lossless".
+#
+# The scale may change how many drafts are accepted, never the distribution of the output. That
+# holds only if the acceptance step uses the draft probabilities at the temperature the drafts
+# were drawn with. vLLM 0.36.0 passes one tensor (SamplingStates.draft_temperature) to both.
+#
+# vLLM keeps the draft temperature per request slot. The "mixed" methods therefore put requests
+# with other temperatures into the same batches: after each request of the case comes one at
+# temperature 2 or 0, whose output is dropped.
+#
+# Three must-fail controls repeat a mistake this check looks for (scripts/vllm_mistakes.py): the
+# drafts are drawn at the target's temperature, or at the draft temperature of the next slot, and
+# verified with the right one. predicted_effect gives the exact size of the first mistake.
+#
+# engine.patch is the change of vLLM's open pull request 76906, as in conformance_vllm_3. The
+# lines it changes are the same in 0.36.0 (vllm_stale_padding_3 runs 0.36.0 without it).
+
+name: conformance_vllm_4
+engine:
+  vllm: "0.36.0"
+  dtype: float32
+  enforce_eager: false       # vLLM's default: torch.compile and CUDA graphs
+  cudagraph_metrics: true    # vLLM reports the graph mode of every batch of the target model
+  max_model_len: 128
+  max_logprobs: 0
+  num_speculative_tokens: 3
+  gpu: Tesla T4              # Colab
+  image: pip vllm==0.36.0, transformers==5.25.1
+  patch:                     # scripts/vllm_patch.py applies it; the driver refuses to run without it
+    source: https://github.com/vllm-project/vllm/pull/76906 at 09b8469e, code change only
+    file: v1/worker/gpu/spec_decode/standalone_ar/speculator.py
+    sha256:
+      before: 23a77f47289d30ca5d4c417123959842497f63f33c5e830a8e16ce4dd97213a4
+      after: 5b277ce775ecca38c1d3f1cb84c6e6557b6e956bb53509cfbb553a8097fce2a6
+    edits:
+      - old: |2
+                  self.input_buffers.input_ids[:num_reqs_padded].copy_(
+                      self.draft_tokens[:num_reqs_padded, 0].int()
+        new: |2
+                  self.input_buffers.input_ids[:num_reqs].copy_(
+                      self.draft_tokens[:num_reqs, 0].int()
+      - old: |2
+                  if num_reqs_padded > num_reqs:
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
+        new: |2
+                  if num_reqs_padded > num_reqs:
+                      # A previous skip_drafts step may have left -1 in inactive rows.
+                      # The draft embedding reads the full graph batch before attention.
+                      self.input_buffers.input_ids[num_reqs:num_reqs_padded].zero_()
+                      self.input_buffers.seq_lens[num_reqs:num_reqs_padded].zero_()
+
+oracle:                      # the weights of conformance_vllm_1
+  hidden_size: 256
+  intermediate_size: 512
+  seed: 0
+  pairs:
+    wide:
+      draft_noise: 0.5
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: 3183beee362ade02c2aa374047713c985cd3dc4dd188938e7f2a4e22d7fffe32
+    close:
+      draft_noise: 0.1
+      sha256:
+        target: bcb6fee579edacd8afba33f3b59dc04534374b9ea9ad60676065adc4dc2e439e
+        draft: c6cd31156000d7344040d809b97a09d84581faa5e251d17416b8a694ad54a973
+prompt: [12, 7, 14, 14, 14, 14, 7, 7, 7, 7]   # the prompt of conformance_vllm_2
+new_tokens: 4                # one plain token, then all three draft positions of the first round
+wave: 48                     # requests per generate call; the next call starts when all finished
+
+settings:                    # the target's; the draft model uses only the temperature
+  T1: {}
+  cool: {temperature: 0.6}
+  combo: {temperature: 0.8, top_p: 0.91, repetition_penalty: 1.1, presence_penalty: 0.5, frequency_penalty: 0.5}
+
+methods:
+  plain-eager:
+    spec: null
+    family: control
+    seed_modes: [seeded]
+    pairs: [close]
+    engine_kwargs: {enforce_eager: true}   # no graphs: a graph error cannot show here
+  plain:
+    spec: null
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  standard:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  block:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  standard-half:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 0.5}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  block-half:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block, draft_temperature_scale: 0.5}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  standard-double:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 2.0}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  block-double:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block, draft_temperature_scale: 2.0}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+  # The wide pair only where predicted_effect is well above delta.
+  standard-double-wide:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 2.0}
+    family: test
+    seed_modes: [seeded]
+    pairs: [wide]
+    settings: [T1, combo]
+  block-double-wide:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block, draft_temperature_scale: 2.0}
+    family: test
+    seed_modes: [seeded]
+    pairs: [wide]
+    settings: [T1, combo]
+  # 0.001 * T is below 0.01, the least draft temperature vLLM uses, so T_draft is 0.01.
+  standard-tiny:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 0.001}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, combo]
+  block-tiny:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block, draft_temperature_scale: 0.001}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, combo]
+  # Scale 0 selects greedy drafts, which vLLM verifies without draft probabilities.
+  zero:
+    spec: {draft_temperature_scale: 0.0}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, combo]
+  standard-half-mixed:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 0.5}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, combo]
+    companions: [{temperature: 2.0}, {temperature: 0.0}]
+  block-half-mixed:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block, draft_temperature_scale: 0.5}
+    family: test
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, combo]
+    companions: [{temperature: 2.0}, {temperature: 0.0}]
+  target-standard-half:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 0.5}
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, cool]
+    mistake: target
+  target-block-half:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: block, draft_temperature_scale: 0.5}
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1, cool]
+    mistake: target
+  target-standard-double:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 2.0}
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [cool]
+    mistake: target   # the smallest effect of predicted_effect on the close pair
+  slot-standard-half-mixed:
+    spec: {draft_sample_method: probabilistic, rejection_sample_method: standard, draft_temperature_scale: 0.5}
+    family: must_fail
+    seed_modes: [seeded]
+    pairs: [close]
+    settings: [T1]
+    mistake: next_slot
+    companions: [{temperature: 2.0}, {temperature: 0.0}]
+
+# controls 3; tests 3 (plain) + 6 (no scale) + 6 (half) + 6 (double) + 4 (double, wide) + 4 (tiny)
+# + 2 (zero) + 4 (mixed); must-fail 2 + 2 + 1 + 1.
+expected_cases: {control: 3, test: 35, must_fail: 6}
+
+# As in conformance_vllm_3: least share of a case's batches on a graph of either kind (any), and
+# of each kind. The floors of FULL and PIECEWISE only have to show that both were exercised.
+min_graph_share: {any: 0.99, FULL: 0.25, PIECEWISE: 0.05}
+
+# Least accepted drafts at positions 1, 2, 3 per sample of the case. The first round of drafts
+# alone is predicted to accept at least about 0.48, 0.23, 0.12 on the close pair and 0.10, 0.009, 0.0007
+# on the wide one (standard verification, over the scales and settings above).
+min_accept_share:
+  close: [0.4, 0.2, 0.1]
+  wide: [0.08, 0.007, 0.0003]
+
+statistics:
+  n_per_case: 50000
+  seed: 3800                 # case i uses 3800 + i; engine seeds are 1000 * 3800 + index
+  # Used before: below 2100, 2900 to 3154, 3200 to 3226, 3500 to 3526, 3600 to 3652, 4000 to 4085, 5000 to 5016.
+  # Trials of this config use 3900 up. If the scored run is cut off by Colab before its report has
+  # a decision, a new one uses 4200 up. A finished run is not repeated under this config.
+  alpha_familywise: 0.01
+  test: >-
+    One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
+    (expected count >= 5 per bin, the rest pooled into one bin).
+  correction: >-
+    Holm-Bonferroni within each family (controls; tests). Must-fail controls are judged
+    at alpha divided by the number of tests that ran.
+  impossible_sample: Any sample with exact probability 0 fails its case outright.
+  delta_per_setting:         # binned TV rejected with about 90% power at alpha 0.01/35, n = 50000
+    T1: {bins: 183, delta: 0.0233, pooled: 0.0139}
+    cool: {bins: 38, delta: 0.0172, pooled: 0.0019}
+    combo: {bins: 46, delta: 0.0178, pooled: 0.0}
+  # Binned TV of the output if standard verification used another temperature than the drafts
+  # were drawn with. "target": drawn at T, verified at scale * T. "reverse": drawn at scale * T,
+  # verified at T. From scripts/draft_temperature_effect.py; tests/unit recomputes the table.
+  predicted_effect:
+    close:
+      T1: {0.5: {target: 0.3865, reverse: 0.2296}, 2.0: {target: 0.1378, reverse: 0.2687}, 0.001: {target: 0.5807, reverse: 0.3772}}
+      cool: {0.5: {target: 0.2104, reverse: 0.0541}, 2.0: {target: 0.0377, reverse: 0.1629}, 0.001: {target: 0.5877, reverse: 0.0685}}
+      combo: {0.5: {target: 0.2352, reverse: 0.2557}, 2.0: {target: 0.2445, reverse: 0.3163}, 0.001: {target: 0.3489, reverse: 0.4720}}
+    wide:
+      T1: {0.5: {target: 0.0186, reverse: 0.0157}, 2.0: {target: 0.0776, reverse: 0.0953}, 0.001: {target: 0.0297, reverse: 0.0236}}
+      cool: {0.5: {target: 0.0008, reverse: 0.0006}, 2.0: {target: 0.0074, reverse: 0.0111}, 0.001: {target: 0.0013, reverse: 0.0009}}
+      combo: {0.5: {target: 0.0128, reverse: 0.0141}, 2.0: {target: 0.0554, reverse: 0.0500}, 0.001: {target: 0.0137, reverse: 0.0154}}
+greedy_check:
+  near_tie_gap: 1.0e-4       # the reference's gaps on this prompt are 0.70 or more
+  controls: A control (plain-eager) greedy result other than an exact match makes the run INVALID.
+
+graph_check: >-
+  vLLM reports the graph mode of every batch of the target model (cudagraph_metrics). A case
+  with graphs enabled whose shares are below min_graph_share makes the run INVALID. So does a
+  plain-eager case with any batch on a graph, or a case with no recorded batch. Steps that run
+  no tokens are not batches. The draft model's own graphs are captured but not in these counts.
+
+speculation_check: >-
+  A speculative case that proposed no draft tokens makes the run INVALID. So does a test case
+  with fewer accepted drafts at some position than min_accept_share allows, and an engine whose
+  draft_temperature_scale differs from the one its method names. In the mixed cases the drafts of
+  the added requests are in the same counts.
+
+decision_rule:
+  INVALID: >-
+    No decision block in the report; any control fails (chi-square or greedy); any must-fail
+    control passes; any planned case is missing or did not run; a graph or speculation check
+    fails.
+  FINDING: >-
+    Any failing test case, or a greedy mismatch at a gap of at least near_tie_gap. Before
+    anything is made public: repeat with other seeds, without the scale and with enforce_eager,
+    reduce to a minimal script, find the cause in vLLM's code and search the tracker for a
+    report of it.
+  KNOWN_BUG_REPRODUCTION: Decided by hand if every failing case matches an upstream issue exactly.
+  NO_DEVIATION_DETECTED: >-
+    Otherwise. Reported with the deltas and what is not covered: deviations below delta or
+    inside the pooled bin, vLLM without engine.patch, other speculative methods that take the
+    scale (EAGLE, MTP, DFlash), other models, GPUs, dtypes, graph settings and vLLM versions.
