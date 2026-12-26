@@ -7,8 +7,9 @@
 # that case alone, with fresh seeds and ten times the samples.
 #
 # Same oracle, vLLM, patch, prompt, horizon and waves as conformance_vllm_3. What differs: the
-# cases, n, the seeds, and the must-fail control, which here uses the draft model, so that it
-# runs the patched file (the must-fail controls of conformance_vllm_3 have no draft model).
+# cases, n, the seeds, the threshold (0.01 for one test; there 0.01/22 at the first Holm step), and
+# the must-fail control, which here uses the draft model, so that it runs the patched file (the
+# must-fail controls of conformance_vllm_3 have no draft model).
 # Driver: scripts/conformance_vllm.py, run by notebooks/07_vllm_graph_repeat.ipynb.
 # A trial (2000 samples per case, seeds 3650 up) runs first; its samples are not scored.
 
@@ -87,8 +88,7 @@ min_accept_share:
 statistics:
   n_per_case: 500000
   seed: 3600                 # case i uses 3600 + i; engine seeds are 1000 * 3600 + index
-  # No stored run used 3600 to 3799. The trial uses 3650 up. If the scored run is cut off, a new
-  # one uses 3700 up.
+  # No stored run used 3600 to 3799. The trial uses 3650 up. See decision_rule.rerun for 3700.
   alpha_familywise: 0.01
   test: >-
     One-sample Pearson chi-square; bins fixed from the exact pmf and n before sampling
@@ -104,20 +104,33 @@ statistics:
 
 greedy_check:
   near_tie_gap: 1.0e-4
-  controls: As in conformance_vllm_3.
+  controls: A control (plain-eager) greedy result other than an exact match makes the run INVALID.
 
-graph_check: As in conformance_vllm_3.
-speculation_check: As in conformance_vllm_3.
+graph_check: >-
+  prob-block and prob-fly need the shares of min_graph_share; plain-eager must have no batch on a
+  graph; a case without a recorded batch makes the run INVALID. Batches are counted as in
+  conformance_vllm_3.
+speculation_check: >-
+  A speculative case that proposed no draft tokens, or prob-block below min_accept_share, makes the
+  run INVALID.
 
 decision_rule:
-  INVALID: As in conformance_vllm_3.
+  INVALID: >-
+    No decision block in the report; the control fails (chi-square or greedy); the must-fail
+    control passes; any planned case is missing or did not run; a graph or speculation check
+    fails.
   FINDING: >-
     The test case fails, or a greedy mismatch at a gap of at least near_tie_gap. Before anything
     is made public: repeat with other seeds and with enforce_eager, reduce to a minimal script,
     find the cause in vLLM's code and search the tracker for a report of it.
   NO_DEVIATION_DETECTED: >-
     Otherwise. The low p-value of conformance_vllm_3 is then reported as consistent with chance
-    at this power, with the same limits as that run.
+    at this power. It does not show that there is no deviation: one with a binned TV below 0.0080,
+    or inside the pooled bin, can pass. The other limits are those of conformance_vllm_3.
+  rerun: >-
+    If the scored run stops before prob-block has a p-value, a new one uses seed 3700, set by a
+    commit that changes only the seed. If it stops later or is INVALID, its report is kept and
+    published with the reason, and any new run is reported next to it.
   not_used: >-
     The samples of conformance_vllm_3 and of the trials are not pooled with these. The verdict of
     conformance_vllm_3 stands on its own rule.
