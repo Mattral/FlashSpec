@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter
 
 import pytest
 
@@ -28,13 +29,35 @@ def test_the_rate_is_nominal_with_large_bins_and_not_with_tiny_ones() -> None:
     assert fa.count_rejections(rare, 1_000, [0.01], draws, (1,))[0] / draws > 0.02
 
 
+def test_every_draw_is_counted_once() -> None:
+    """At alpha 1 every draw rejects, also in a last chunk shorter than the others."""
+    draws = fa.CHUNK + 10
+    assert fa.count_rejections([0.25] * 4, 400, [1.0], draws, (1,)) == [draws]
+
+
+def test_measure_uses_the_threshold_and_the_tests_of_each_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each run is judged at its alpha divided by its tests, with every test counted."""
+    sets = [(400, [0.25] * 4), (900, [0.5, 0.3, 0.2])]
+    runs = [
+        {"config": "a", "tests": 5, "alpha_familywise": 0.5, "used": Counter({0: 3, 1: 1})},
+        {"config": "b", "tests": 2, "alpha_familywise": 0.5, "used": Counter({1: 2})},
+    ]
+    monkeypatch.setattr(fa, "stored_runs", lambda: (runs, sets))
+    result = fa.measure(draws=20_000, workers=1)
+    assert [[x["alpha"] for x in s["rejections"]] for s in result["sets"]] == [[0.1], [0.1, 0.25]]
+    a, b = (run["any_test"] for run in result["runs"])
+    assert a == pytest.approx(1 - 0.9**4, abs=0.02)
+    assert b == pytest.approx(1 - 0.75**2, abs=0.02)
+
+
 def test_the_same_seed_gives_the_same_counts() -> None:
-    """A last chunk shorter than the others is drawn too."""
-    args = ([0.25] * 4, 400, [0.5], fa.CHUNK + 10)
+    """A result can be reproduced, and bin sets use different streams."""
+    args = ([0.25] * 4, 400, [0.5], fa.CHUNK)
     first = fa.count_rejections(*args, (7, 0))
     assert first == fa.count_rejections(*args, (7, 0))
     assert first != fa.count_rejections(*args, (7, 1))
-    assert first[0] > 0.4 * (fa.CHUNK + 10)
 
 
 def test_combine_treats_tests_as_independent() -> None:

@@ -22,8 +22,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   run (`conformance_vllm_3a.yaml`) repeats the case with the smallest p-value,
   with fresh seeds and ten times the samples, and detects no deviation.
 - `scripts/conformance_false_alarms.py` simulates how often a correct sampler
-  gets a finding in the stored vLLM and SGLang runs. `docs/conformance.md` lists
-  the rates next to the nominal 1%.
+  fails a sampling test in the finished vLLM and SGLang runs that stored their
+  bins. `docs/conformance.md` lists the rates next to the nominal 1%.
 - `scripts/vllm_patch.py` applies the patch a config states and refuses any
   other file, by hash. The driver does not run without the stated patch.
 - `scripts/vllm_stale_padding.py` tests one cause for the error of that crash on

@@ -76,16 +76,17 @@ delta and only checks for impossible samples.
 Holm keeps the probability that a run reports at least one such finding at 1%
 or less. The p-values come from the chi-square distribution, which is an
 approximation when bins expect only a few samples, so the real probability
-differs a little. The table gives it for the frozen runs that stored their bins
-(the report of `conformance_vllm_1` has none). Tests with one bin cannot fail
-this way; `conformance_vllm_1b` has many of them, so its rate is below 1%. No
-verdict changes: a rate above 1% means that a
-finding is slightly easier to get by chance, which is one reason to repeat a
-finding with new seeds before calling it a bug.
+differs a little. The table gives it for the finished, frozen vLLM and SGLang
+runs that stored their bins. Tests with one bin cannot fail this way, which
+lowers the rate: 10 of 30 tests in `conformance_vllm_1b` and 14 of 70 in
+`conformance_sglang_1b`. The greedy checks involve no sampling and are not
+included. No verdict changes. Where the rate is above 1%, a finding is slightly
+easier to get by chance, which is one reason to repeat a finding with new seeds
+before calling it a bug.
 
 <!-- BEGIN GENERATED: false-alarms (scripts/conformance_report.py) -->
 
-| run | tests | a correct sampler gets a finding | nominal |
+| run | tests | chance of a false finding from the sampling tests | nominal |
 |---|---|---|---|
 | `conformance_vllm_1a` | 4 | 1.20% (standard error 0.02%) | 1% |
 | `conformance_vllm_1b` | 30 | 0.77% (standard error 0.03%) | 1% |

@@ -414,7 +414,7 @@ def render_false_alarms() -> str:
     lines = [
         "",
         "",
-        "| run | tests | a correct sampler gets a finding | nominal |",
+        "| run | tests | chance of a false finding from the sampling tests | nominal |",
         "|---|---|---|---|",
     ]
     for run in result["runs"]:

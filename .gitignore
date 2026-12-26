@@ -48,6 +48,7 @@ models/
 
 # Benchmark results (committed selectively)
 benchmarks/results/*.json
+!benchmarks/results/conformance_false_alarms.json
 !benchmarks/results/baseline.json
 !benchmarks/results/flashspec_ucb_tiny_llama.json
 !benchmarks/results/residual_cpu.json
