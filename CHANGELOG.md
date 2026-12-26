@@ -21,6 +21,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   first trial, without the patch, crashed inside vLLM. A second pre-registered
   run (`conformance_vllm_3a.yaml`) repeats the case with the smallest p-value,
   with fresh seeds and ten times the samples, and detects no deviation.
+- A pre-registered check of `draft_temperature_scale`, new in vLLM 0.36.0
+  (`benchmarks/configs/conformance_vllm_4.yaml`,
+  `notebooks/08_vllm_draft_temperature.ipynb`), detects no deviation in 41 test
+  cases on a Colab T4, with vLLM patched as in `conformance_vllm_3`. The config
+  predicts how many drafts each case accepts (`scripts/draft_temperature_effect.py`),
+  and the controls run vLLM with a wrong draft temperature
+  (`scripts/vllm_mistakes.py`), which the test detects.
 - `scripts/conformance_false_alarms.py` simulates how often a correct sampler
   fails a sampling test in the finished vLLM and SGLang runs that stored their
   bins. `docs/conformance.md` lists the rates next to the nominal 1%.

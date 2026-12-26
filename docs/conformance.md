@@ -95,6 +95,7 @@ before calling it a bug.
 | `conformance_vllm_2` | 44 | 1.28% (standard error 0.03%) | 1% |
 | `conformance_vllm_3` | 22 | 1.26% (standard error 0.03%) | 1% |
 | `conformance_vllm_3a` | 1 | 1.12% (standard error 0.01%) | 1% |
+| `conformance_vllm_4` | 41 | 1.27% (standard error 0.04%) | 1% |
 
 Simulated with 1,000,000 draws per set of bins ([`benchmarks/results/conformance_false_alarms.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_false_alarms.json), written by `scripts/conformance_false_alarms.py`).
 <!-- END GENERATED: false-alarms -->
@@ -198,6 +199,28 @@ the samples. It passes with a p-value of 0.48, so the low value in
 control is FLy verification with the draft model, which runs the patched file,
 and it fails as it should.
 
+`conformance_vllm_4` checks `draft_temperature_scale`, new in vLLM 0.36.0: the
+draft model samples at the target's temperature times the scale. That changes
+how many drafts are accepted, and must not change the output. The run covers no
+scale, 0.5, 2, 0.001 (vLLM raises a draft temperature below 0.01 to 0.01) and 0
+(greedy drafts), each with standard and block verification. In the `hot` and
+`greedy` methods, requests at temperature 2 or 0 share the batches, because vLLM
+keeps the draft temperature per request slot. To read the result:
+
+- A draft temperature that is wrong both for drawing and for verifying leaves
+  the output exact. The config therefore predicts the accepted drafts of every
+  speculative test case, and a count too far from its prediction voids the run.
+  The counts of the `hot` and `greedy` methods include the added requests, so they
+  are about twice as high.
+- The must-fail controls run vLLM with a built-in mistake
+  (`scripts/vllm_mistakes.py`): drafts drawn at the target's temperature, or at
+  the draft temperature of the next slot, and verified with the right one.
+- vLLM is patched as in `conformance_vllm_3`. Without the patch, 0.36.0 still
+  has that crash (`benchmarks/configs/vllm_stale_padding_3.yaml`).
+- The plan was revised after a code review and before the scored run. A trial
+  ran the first version, a second trial the methods that changed. The plan did
+  not change after the second trial.
+
 <!-- BEGIN GENERATED: conformance-vllm (scripts/conformance_report.py) -->
 **`conformance_vllm_1` on NVIDIA A10: NO_DEVIATION_DETECTED.** vLLM 0.35.0, torch 2.14.0+cu130, N = 50,000 per case, seed 1. Tests: 56 of 56 pass after Holm, 8 of them checked for impossible samples only (smallest uncorrected p 0.0244). Controls: 28 of 28 pass. Must-fail controls: 24 of 24 fail (smallest TV 0.0411). Greedy checks: 10 of 10 match. [`benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/a10g-main/20261221T142622Z/report.json).
 
@@ -282,6 +305,36 @@ Accepted drafts are vLLM's own count. It includes drafts accepted after a reques
 
 Accepted drafts are vLLM's own count. It includes drafts accepted after a request had all its tokens, which are not in any output. Rows average over the settings each method ran.
 
+**`conformance_vllm_4` on Tesla T4: NO_DEVIATION_DETECTED.** vLLM 0.36.0 (patched), torch 2.14.0+cu130, N = 50,000 per case, seed 3800. Tests: 41 of 41 pass after Holm (smallest uncorrected p 0.0333). Controls: 3 of 3 pass. Must-fail controls: 7 of 7 fail (smallest TV 0.0389). Greedy checks: 18 of 18 match. [`benchmarks/results/conformance_vllm/colab-t4-4/20261226T152309Z/report.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_vllm/colab-t4-4/20261226T152309Z/report.json).
+
+| setting | tests | smallest p | largest test TV | delta |
+|---|---|---|---|---|
+| T=1 | 17 of 17 pass | 0.0756 | 0.0141 | 0.0234 |
+| T=0.6 | 7 of 7 pass | 0.409 | 0.00372 | 0.0173 |
+| T=0.8, top_p=0.91, repetition_penalty=1.1, presence_penalty=0.5, frequency_penalty=0.5 | 17 of 17 pass | 0.0333 | 0.0105 | 0.0179 |
+
+| method | draft model | tests | smallest p | accepted drafts per request, by position | largest difference from the prediction | batches on a graph | full / piecewise / none |
+|---|---|---|---|---|---|---|---|
+| `standard-double-wide` | wide | 2 of 2 pass | 0.684 | 0.339 / 0.0466 / 0.00742 | 0.00242 | 100% | 6,245 / 5,521 / 0 |
+| `block-double-wide` | wide | 2 of 2 pass | 0.448 | 0.338 / 0.0531 / 0.0128 | 0.00152 | 100% | 6,250 / 5,378 / 0 |
+| `plain` | none | 3 of 3 pass | 0.689 | no drafts | none stated | 100% | 9,391 / 10,068 / 0 |
+| `standard` | close | 3 of 3 pass | 0.225 | 1.13 / 0.796 / 0.495 | 0.00412 | 100% | 9,101 / 7,992 / 0 |
+| `block` | close | 3 of 3 pass | 0.0333 | 1.12 / 0.81 / 0.547 | 0.00294 | 100% | 9,140 / 7,937 / 0 |
+| `standard-half` | close | 3 of 3 pass | 0.774 | 1.1 / 0.872 / 0.592 | 0.0024 | 100% | 8,649 / 7,985 / 0 |
+| `block-half` | close | 3 of 3 pass | 0.0756 | 1.1 / 0.874 / 0.605 | 0.00162 | 100% | 8,628 / 7,989 / 0 |
+| `standard-double` | close | 3 of 3 pass | 0.239 | 1.03 / 0.569 / 0.316 | 0.0041 | 100% | 9,312 / 7,967 / 0 |
+| `block-double` | close | 3 of 3 pass | 0.0909 | 1.02 / 0.617 / 0.412 | 0.00458 | 100% | 9,303 / 7,940 / 0 |
+| `standard-tiny` | close | 2 of 2 pass | 0.596 | 1.14 / 0.747 / 0.444 | 0.00212 | 100% | 5,976 / 5,259 / 0 |
+| `block-tiny` | close | 2 of 2 pass | 0.536 | 1.14 / 0.747 / 0.445 | 0.00456 | 100% | 5,960 / 5,272 / 0 |
+| `standard-zero` | close | 2 of 2 pass | 0.099 | 1.14 / 0.746 / 0.445 | 0.00298 | 100% | 5,952 / 5,323 / 0 |
+| `block-zero` | close | 2 of 2 pass | 0.0817 | 1.14 / 0.744 / 0.44 | 0.00582 | 100% | 5,897 / 5,439 / 0 |
+| `standard-half-hot` | close | 2 of 2 pass | 0.354 | 2.25 / 1.66 / 1.13 | 0.00382 | 100% | 12,132 / 10,619 / 0 |
+| `block-half-hot` | close | 2 of 2 pass | 0.17 | 2.21 / 1.7 / 1.24 | 0.005 | 100% | 12,174 / 10,510 / 0 |
+| `standard-half-greedy` | close | 2 of 2 pass | 0.399 | 2.13 / 1.83 / 1.52 | 0.00282 | 100% | 11,432 / 10,608 / 0 |
+| `block-half-greedy` | close | 2 of 2 pass | 0.188 | 2.12 / 1.84 / 1.55 | 0.00472 | 100% | 11,512 / 10,515 / 0 |
+
+Accepted drafts are vLLM's own count. It includes drafts accepted after a request had all its tokens, which are not in any output. Rows average over the settings each method ran. The prediction is the config's, from a simulation of vLLM's verification; a difference above 0.03 in any setting voids the run.
+
 Each row pools the test cases run under that setting, over every oracle pair and method; p-values are before the Holm correction. delta is the binned TV the test detects with about 90% power at the strictest Holm step. Fused rows are the draws made by FlashInfer's fused top-k/top-p sampler, out of all tokens drawn.
 <!-- END GENERATED: conformance-vllm -->
 
@@ -289,12 +342,14 @@ A pass here means that a deviation with a binned TV of at least the setting's
 delta would have been rejected with a probability of about 90% (lower for some
 shapes, see Delta above), and none was. It does not rule such a deviation out. These runs do not cover: deviations smaller than delta, or probability mass
 inside the pooled bin; combinations of settings other than the one in
-`conformance_vllm_2` and `conformance_vllm_3`; CUDA graphs outside
-`conformance_vllm_3` and `conformance_vllm_3a`, since the other runs used `enforce_eager`, except
+`conformance_vllm_2`, `conformance_vllm_3` and `conformance_vllm_4`; CUDA graphs outside
+`conformance_vllm_3`, `conformance_vllm_3a` and `conformance_vllm_4`, since the other runs used
+`enforce_eager`, except
 `conformance_vllm_2`, where the share is unknown because vLLM runs batches
 above the largest captured size (512 tokens there) without a graph and its log
-shows such batches; in those two runs, vLLM without the patch and the
-share of the draft model's batches on graphs; requests without a seed; other dtypes than
+shows such batches; in those three runs, vLLM without the patch and the
+share of the draft model's batches on graphs; draft temperature scales other than those of
+`conformance_vllm_4`, which ran the `wide` pair only at scale 2; requests without a seed; other dtypes than
 float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
 prompts and longer drafts, since the oracle has a small vocabulary and the
 runs use one prompt and a short horizon; FlashInfer's fused sampler inside

@@ -198,7 +198,7 @@ def _vllm_run(report: dict[str, Any], path: Path) -> list[str]:
                 f" {fused([c for c in group if speculative(c)])} |"
             )
         lines.append(row)
-    if "min_accept_share" in config:
+    if "min_accept_share" in config or "expected_accept" in config:
         lines += _vllm_methods(report, config, tests)
     return lines
 
@@ -247,7 +247,7 @@ def _vllm_methods(
                 abs(got / report["meta"]["n"] - want)
                 for c in group
                 for got, want in zip(
-                    report["spec_counters"][c["name"]]["accepted_tokens_per_pos"],
+                    report["spec_counters"][c["name"]].get("accepted_tokens_per_pos", []),
                     expected.get(method, {}).get(c["name"].split("/")[3], []),
                     strict=False,  # no prediction: no gap
                 )
