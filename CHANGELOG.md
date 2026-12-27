@@ -11,6 +11,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Conformance kit: a second test compares the number of verification rounds with
+  its exact distribution, for draft models with standard verification. It finds
+  small errors in the acceptance step that the output test misses. Describe the
+  drafts with `Case(..., drafting=Drafting(...))`; the `transformers` suite does.
+  `run` now also exits nonzero if this test fails.
+- Conformance kit: a suite is invalid if a case marked `speculative` accepted no
+  draft, because its output test would not have tested speculative decoding.
 - Conformance kit: `vllm_engine(llm, requests_per_call=k)` sends at most `k`
   requests per `generate` call and waits for them before the next call. The
   request seeds stay the same.

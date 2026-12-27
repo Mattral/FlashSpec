@@ -88,13 +88,23 @@ def _run(args: argparse.Namespace) -> int:
                 if delta
                 else "  one bin: only an impossible sample can fail it"
             )
+        rounds = record.get("rounds")
+        if rounds:
+            rounds_p = f" p={rounds['p_value']:.3g}" if "p_value" in rounds else ""
+            p_text += f"  rounds: {rounds.get('verdict', rounds['status'])}{rounds_p}"
         print(f"{verdict:>15}  {record['name']:<32} {p_text}", file=sys.stderr)
     for reason in report.get("invalid_reasons", []):
         print(f"invalid: {reason}", file=sys.stderr)
     for name in report.get("must_fail_not_run", []):
         print(f"must-fail control not run: {name}", file=sys.stderr)
+    for name in report["rounds"]["failures"]:
+        print(
+            f"rounds differ from standard verification of the declared drafts: {name}",
+            file=sys.stderr,
+        )
     print(f"suite verdict: {report['verdict']}", file=sys.stderr)
-    return 0 if report["verdict"] == "pass" else 1
+    print(f"rounds verdict: {report['rounds']['verdict']}", file=sys.stderr)
+    return 0 if report["verdict"] == "pass" and report["rounds"]["verdict"] != "fail" else 1
 
 
 def _export(args: argparse.Namespace) -> int:

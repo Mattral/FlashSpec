@@ -29,6 +29,13 @@ from transformers import PreTrainedModel
 
 from flashspec.conformance.engines import Sampler, UnsupportedSettingError
 from flashspec.conformance.reference import Continuation, SamplingSettings, exact_continuations
+from flashspec.conformance.rounds import (
+    DraftCounts,
+    Drafting,
+    detectable_rounds,
+    rounds_law,
+    rounds_p_value,
+)
 from flashspec.conformance.stats import chi_square_gof, detectable_tv, holm, make_binning
 
 __all__ = ["Case", "run_case", "run_suite"]
@@ -53,6 +60,13 @@ class Case:
         distribution. A must-fail case that passes makes the suite invalid.
     options : dict
         Engine options, recorded in the report.
+    speculative : bool
+        The engine should accept drafts here. If it counts them and accepted none,
+        the suite is invalid, unless ``drafting`` shows that none is expected.
+        Implied by ``drafting``.
+    drafting : Drafting or None
+        How the engine drafts. With it, and if the sampler has ``draft_counts``, the
+        number of verification rounds is tested too (:mod:`~flashspec.conformance.rounds`).
     """
 
     name: str
@@ -61,10 +75,39 @@ class Case:
     control: bool = False
     options: tuple[tuple[str, str], ...] = ()
     must_fail: bool = False
+    speculative: bool = False
+    drafting: Drafting | None = None
 
     def __post_init__(self) -> None:
         if self.control and self.must_fail:
             raise ValueError(f"case {self.name!r} cannot be both a control and must_fail")
+
+
+def _draft_counts(sampler: Sampler) -> DraftCounts | None:
+    read = getattr(sampler, "draft_counts", None)
+    return read() if read is not None else None
+
+
+def _rounds_record(
+    case: Case, before: DraftCounts | None, after: DraftCounts | None, n: int, law: list[float]
+) -> dict[str, Any]:
+    """Compare the rounds the engine counted during a case with their exact law."""
+    record: dict[str, Any] = {"status": "not counted"}
+    if case.drafting is not None:
+        record["drafting"] = case.drafting.describe()
+    if before is None or after is None:
+        return record
+    total = after.rounds - before.rounds
+    record.update(total=total, per_request=total / n, accepted=after.accepted - before.accepted)
+    if case.drafting is None:
+        record["status"] = "not modelled"
+        return record
+    p = rounds_p_value(total, law, n)
+    expected = sum(r * x for r, x in enumerate(law))
+    record.update(status="untested" if p is None else "tested", expected=expected, law=law)
+    if p is not None:
+        record["p_value"] = p
+    return record
 
 
 def run_case(
@@ -76,14 +119,15 @@ def run_case(
     seed: int,
     progress: Callable[[str], None] | None = None,
     exact: Mapping[Continuation, float] | None = None,
+    law: list[float] | None = None,
 ) -> dict[str, Any]:
     """Run one case and return its result record.
 
-    ``exact`` is the reference distribution for ``case.settings``; it is
-    computed here when not given.
+    ``exact`` is the reference distribution for ``case.settings`` and ``law`` the
+    law of the rounds for ``case.drafting``; they are computed here when not given.
     """
+    eos = target.generation_config.eos_token_id
     if exact is None:
-        eos = target.generation_config.eos_token_id
         exact = exact_continuations(target, prompt_ids, new_tokens, case.settings, eos)
     binning = make_binning(exact, n)
     record: dict[str, Any] = {
@@ -100,6 +144,8 @@ def run_case(
     }
     try:
         sampler = case.sampler()
+        speculative = case.speculative or case.drafting is not None
+        before = _draft_counts(sampler) if speculative else None
         torch.manual_seed(seed)
         start = time.perf_counter()
         sample_many = getattr(sampler, "sample_many", None)
@@ -129,7 +175,42 @@ def run_case(
         gof=asdict(gof),
         passed_alone=gof.passed_alone,
     )
+    if speculative:
+        after = _draft_counts(sampler)
+        if case.drafting is not None and law is None:
+            law = rounds_law(target, prompt_ids, new_tokens, case.settings, case.drafting, eos)
+        record["rounds"] = _rounds_record(case, before, after, n, law or [])
     return record
+
+
+def _never_drafted(record: dict[str, Any]) -> bool:
+    """Whether a case accepted no draft although a working engine would have."""
+    rounds = record.get("rounds", {})
+    if rounds.get("accepted", 1) > 0:
+        return False
+    if rounds["status"] == "not modelled":
+        return True
+    # Where the law allows no or almost no accepted drafts, none is what it predicts.
+    return rounds["status"] == "tested" and rounds["p_value"] < 1e-3
+
+
+def _judge_rounds(ran: list[dict[str, Any]], alpha: float, n: int) -> dict[str, Any]:
+    """Apply Holm to the rounds tests of the test cases, as a family of their own."""
+    tested = [
+        r
+        for r in ran
+        if not r["control"] and not r["must_fail"] and r.get("rounds", {}).get("status") == "tested"
+    ]
+    failures = []
+    rejected = holm([r["rounds"]["p_value"] for r in tested], alpha)
+    for record, reject in zip(tested, rejected, strict=True):
+        rounds = record["rounds"]
+        rounds["verdict"] = "fail" if reject else "pass"
+        rounds["detectable"] = detectable_rounds(rounds["law"], n, alpha / len(tested))
+        if reject:
+            failures.append(record["name"])
+    verdict = "fail" if failures else ("pass" if tested else "not tested")
+    return {"verdict": verdict, "tests": len(tested), "failures": failures}
 
 
 def _versions() -> dict[str, str]:
@@ -167,18 +248,21 @@ def run_suite(
     -------
     dict
         The report: the pre-registered plan (alpha, n, seed, prompt, cases),
-        versions, one record per case and the suite verdict.
+        versions, one record per case and the suite verdict. ``verdict`` is about
+        the output; ``rounds`` has the separate verdict on the verification rounds.
+        Each of the two has its own false-alarm rate of about ``alpha``.
     """
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
     report: dict[str, Any] = {
-        "schema": 3,  # 2: must-fail controls, per-bin counts; 3: delta, untested
+        "schema": 4,  # 2: must-fail controls, per-bin counts; 3: delta, untested; 4: rounds
         "suite": name,
         "date": dt.date.today().isoformat(),
         "plan": {
             "alpha_familywise": alpha,
             "correction": "holm",
             "test": "one-sample Pearson chi-square, bins fixed from the exact pmf",
+            "rounds_test": "two-sided exact test of the total verification rounds, own Holm family",
             "n_per_case": n,
             "seed": seed,
             "new_tokens": new_tokens,
@@ -191,6 +275,7 @@ def run_suite(
     }
     eos = target.generation_config.eos_token_id
     references: dict[SamplingSettings, Mapping[Continuation, float]] = {}
+    laws: dict[tuple[SamplingSettings, Drafting], list[float]] = {}
     for index, case in enumerate(cases):
         if progress:
             progress(f"[{index + 1}/{len(cases)}] {case.name} ({case.settings.label()})")
@@ -198,6 +283,9 @@ def run_suite(
             references[case.settings] = exact_continuations(
                 target, prompt_ids, new_tokens, case.settings, eos
             )
+        key = (case.settings, case.drafting) if case.drafting is not None else None
+        if key is not None and key not in laws:
+            laws[key] = rounds_law(target, prompt_ids, new_tokens, *key, eos)
         report["cases"].append(
             run_case(
                 case,
@@ -208,6 +296,7 @@ def run_suite(
                 seed + index,
                 progress,
                 exact=references[case.settings],
+                law=laws[key] if key is not None else None,
             )
         )
         if checkpoint is not None:
@@ -268,6 +357,12 @@ def run_suite(
             f"{len(untested)} of {tests_ran} test cases cannot reject at n={n} "
             f"(one bin; use more samples): {', '.join(untested)}"
         )
+    invalid += [
+        f"no draft was accepted, speculation may be off: {r['name']}"
+        for r in ran
+        if family(r) == "test" and _never_drafted(r)
+    ]
+    report["rounds"] = _judge_rounds(ran, alpha, n)
     report["verdict"] = "invalid" if invalid else ("fail" if failures else "pass")
     report["invalid_reasons"] = invalid
     report["must_fail_alpha"] = must_fail_alpha

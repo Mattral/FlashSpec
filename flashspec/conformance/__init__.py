@@ -28,6 +28,7 @@ from flashspec.conformance.engines import (
 )
 from flashspec.conformance.oracle import OracleSpec, build_oracle_pair, save_oracle_pair
 from flashspec.conformance.reference import SamplingSettings, exact_continuations
+from flashspec.conformance.rounds import DraftCounts, Drafting
 from flashspec.conformance.stats import (
     GoodnessOfFit,
     chi_square_gof,
@@ -39,6 +40,8 @@ from flashspec.conformance.stats import (
 __all__ = [
     "VLLM_SEED_STRIDE",
     "Case",
+    "DraftCounts",
+    "Drafting",
     "GoodnessOfFit",
     "OracleSpec",
     "Sampler",
