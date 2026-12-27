@@ -11,6 +11,11 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Conformance kit: `run --suite vllm` and `run --suite sglang` start the engine, check
+  it with a draft model and other drafts, and shut it down. `--engine-arg KEY=VALUE`
+  passes arguments to the engine.
+- Conformance kit: `sglang_engine` warns if the engine uses n-gram drafts and
+  `flush_every` is not set.
 - Conformance kit: a second test compares the number of verification rounds with
   its exact distribution, for draft models with standard verification. It finds
   small errors in the acceptance step that the output test misses. Describe the

@@ -158,6 +158,52 @@ as something else.
 on a copy of the draft's config for each call, and each case records the options
 it ran with.
 
+### vLLM and SGLang
+
+The suites `vllm` and `sglang` start the engine themselves. Install flashspec into
+the environment that has the engine and run one command (needs a flashspec later
+than 0.6.0):
+
+```bash
+python -m flashspec.conformance run --suite vllm --out report.json
+```
+
+The suite saves an oracle pair to a temporary folder, starts one engine at a time
+from it and shuts each down before the next. It draws four new tokens, since both
+engines draw the first one without drafts, and uses a draft close to the target
+(`--draft-noise 0.1`), so that drafts are both kept and rejected.
+
+| Suite | Test cases | Must fail |
+|---|---|---|
+| `vllm` | a draft model that proposes its most likely token (6 settings) or samples (4 settings); block verification (1) | FLy, vLLM's lossy verification |
+| `sglang` | a `STANDALONE` draft model (4 settings); n-gram drafts with a cache flush every 128 requests (2) | the draft model with `speculative_accept_threshold_acc=0.5` |
+
+The rounds test covers the draft-model cases, except block verification.
+
+`--engine-arg KEY=VALUE` passes an argument to every `LLM(...)` or `Engine(...)` the
+suite builds, with the value as JSON, for example `--engine-arg enforce_eager=true`
+or `--engine-arg gpu_memory_utilization=0.5`. The report records these arguments and
+the engine's version. The suite refuses arguments that its cases set themselves,
+such as the model, the seed and the speculative options, and any `dtype` other than
+float32 and float16: the reference uses float32, and bfloat16 rounds too coarsely
+to match it.
+
+What to expect:
+
+- SGLang 1.0.1 fails the n-gram cases because of
+  [sgl-project/sglang#43725](https://github.com/sgl-project/sglang/issues/43725).
+- SGLang 1.0.1 should also fail the rounds test. Its `STANDALONE` draft model does not
+  see the first prompt token, as
+  [sgl-project/sglang#61392](https://github.com/sgl-project/sglang/pull/61392)
+  describes and proposes to fix. The output stays right; fewer drafts are accepted.
+- On a GPU, vLLM 0.35.0 and 0.36.0 can stop with "index out of bounds" (see
+  [Testing another engine](#testing-another-engine)). `--engine-arg enforce_eager=true` avoided it in our test of 0.35.0.
+- We have run the `vllm` suite only on a laptop CPU, with vLLM 0.35.0. On that CPU some
+  of vLLM's Triton kernels crash or give wrong results: we ran top-k and top-p with
+  vLLM's PyTorch code instead, and block verification fails there. The `sglang` suite
+  has so far run only against a stand-in for the engine. The [results](#results) below
+  come from separate scripts with more cases.
+
 ## Results
 
 <!-- BEGIN GENERATED: conformance (scripts/conformance_report.py) -->
@@ -672,11 +718,13 @@ that no token is close to; the comments in
 `seeded=False` leaves request seeds unset, as most users call SGLang.
 
 The adapter adds up the rounds and accepted drafts SGLang returns with each
-output. We have not yet compared its rounds with the exact law.
+output. In SGLang 1.0.1 they differ from the exact law of a draft model that sees the
+whole prompt (see [the `sglang` suite](#vllm-and-sglang)).
 
 N-gram speculation drafts from a store shared by all requests, so most
 requests of a large batch see a filled store. **For n-gram engines, set
-`flush_every`.** Without it, SGLang 1.0.1 passes although it has the bug above.
+`flush_every`.** Without it, SGLang 1.0.1 passes although it has the bug above, and
+the adapter warns.
 `flush_every=k` flushes SGLang's caches before every `k` requests; the runs
 above used 128. Requests of one call reach the scheduler one by one, so early
 ones can fill the store for later ones. The runs above therefore set the
@@ -696,7 +744,10 @@ SGLang's official image.
 
 ## Reading a report
 
-The command line exits with 0 only if the output passes and the rounds do not fail.
+The command line exits with 0 only if the output passes and the rounds do not fail,
+with 1 if a test fails or the suite is invalid, and with 2 if the arguments cannot be
+used. If vLLM or SGLang stops during their suites it exits with 3, and the file given
+with `--out` keeps the finished cases, without a verdict.
 A suite's `verdict` is `pass`, `fail` or `invalid`, and a case's is `pass`,
 `fail` or `untested`; `untested` also lists the untested test cases.
 `invalid_reasons` says why a suite is invalid, and `must_fail_not_run` lists must-fail controls that did not
@@ -736,7 +787,8 @@ has a single cause.
   compiled path is not covered there.
 - A pass is evidence at each case's `delta`, not proof: smaller deviations can
   go unnoticed at the chosen `N`.
-- The default continuation is 3 new tokens (`--new-tokens`), so a sequence
+- The default continuation is 3 new tokens, or 4 in the `vllm` and `sglang` suites
+  (`--new-tokens`), so a sequence
   spans only a few draft-and-verify rounds. Bugs that need many rounds, or a
   long rejected history, need a larger `--new-tokens` (the reference grows
   with the vocabulary to that power).

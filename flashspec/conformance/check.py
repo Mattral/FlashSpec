@@ -191,7 +191,7 @@ def _never_drafted(record: dict[str, Any]) -> bool:
     if rounds["status"] == "not modelled":
         return True
     # Where the law allows no or almost no accepted drafts, none is what it predicts.
-    return rounds["status"] == "tested" and rounds["p_value"] < 1e-3
+    return bool(rounds["status"] == "tested" and rounds["p_value"] < 1e-3)
 
 
 def _judge_rounds(ran: list[dict[str, Any]], alpha: float, n: int) -> dict[str, Any]:

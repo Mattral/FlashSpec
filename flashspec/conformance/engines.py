@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -592,4 +593,12 @@ def sglang_engine(
     """
     if flush_every is not None and flush_every < 1:
         raise ValueError(f"flush_every must be positive, got {flush_every}")
+    algorithm = getattr(getattr(engine, "server_args", None), "speculative_algorithm", None)
+    if flush_every is None and str(algorithm).upper().endswith("NGRAM"):
+        warnings.warn(
+            "n-gram drafts come from a store that all requests share: without flush_every "
+            "nearly every sample is drawn with a full store, and errors with an emptier one "
+            "go unnoticed",
+            stacklevel=2,
+        )
     return _SglangSampler(engine, seeded, eos_token_id, flush_every)
