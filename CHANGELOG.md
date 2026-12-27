@@ -25,10 +25,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   (`benchmarks/configs/conformance_vllm_4.yaml`,
   `notebooks/08_vllm_draft_temperature.ipynb`), detects no deviation in 41 test
   cases, 32 of them with a scale, on a Colab T4, with vLLM patched as in
-  `conformance_vllm_3`. The config
-  predicts how many drafts each case accepts (`scripts/draft_temperature_effect.py`),
-  and the controls run vLLM with a wrong draft temperature
-  (`scripts/vllm_mistakes.py`), which the test detects.
+  `conformance_vllm_3`. The config predicts how many drafts each case accepts
+  (`scripts/draft_temperature_effect.py`), and the controls run vLLM with a wrong
+  draft temperature (`scripts/vllm_mistakes.py`), which the test detects.
 - `scripts/conformance_false_alarms.py` simulates how often a correct sampler
   fails a sampling test in the finished vLLM and SGLang runs that stored their
   bins. `docs/conformance.md` lists the rates next to the nominal 1%.
@@ -42,6 +41,10 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   the first used a batch size whose draft graphs vLLM does not pad. The crashed
   trial logged no draft tokens, so its link to this cause is an inference. A third
   test (`vllm_stale_padding_3.yaml`) finds the same crash in vLLM 0.36.0.
+
+### Changed
+- The README leads with the conformance kit, and `docs/conformance.md` lists
+  related work and two more limits.
 
 ### Fixed
 - Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed

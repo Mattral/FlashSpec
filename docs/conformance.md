@@ -350,7 +350,9 @@ inside the pooled bin; combinations of settings other than the one in
 above the largest captured size (512 tokens there) without a graph and its log
 shows such batches; in those three runs, vLLM without the patch and the
 share of the draft model's batches on graphs; draft temperature scales other than those of
-`conformance_vllm_4`, which ran the `wide` pair only at scale 2; requests without a seed; other dtypes than
+`conformance_vllm_4`, which ran the `wide` pair only at scale 2; a draft temperature that is
+slightly wrong both for drawing and for verifying, which leaves the output exact and can move the
+accepted drafts by less than the allowed difference; requests without a seed; other dtypes than
 float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
 prompts and longer drafts, since the oracle has a small vocabulary and the
 runs use one prompt and a short horizon; FlashInfer's fused sampler inside
@@ -649,6 +651,9 @@ has a single cause.
   picks one). Re-running a stored report reproduces its numbers closely, not
   exactly, on a different setup; the draft also changed slightly when its
   noise scale became thread-independent.
+- One model architecture: the oracles are Llama models with full attention. Bugs in
+  other layers, such as the state rollback of hybrid models with linear attention
+  or Mamba layers, are out of reach.
 - Small vocabularies only: the reference enumerates every continuation.
   Bugs that only appear with large vocabularies or long contexts are out of
   reach of this method.
@@ -663,3 +668,29 @@ has a single cause.
 - Run time grows with `N` and the number of cases. At the default `N`, the
   stored reports' per-case seconds add up to about 13 minutes for the
   `flashspec` suite and about 30 for the `transformers` suite.
+
+## Related work
+
+Others test speculative decoding against exact references too:
+
+- Ding et al., [Testing Processor Contracts in Speculative Decoding
+  Engines](https://arxiv.org/abs/2611.04042) (preprint, November 2026), enumerate
+  the distribution of tiny random models and compare engines with speculation on
+  and off. They test `transformers`, llama-cpp-python and vLLM 0.8.5.
+- Yang, [The "Lossless" Illusion](https://www.alphaxiv.org/abs/2610.speculative-decoding-distribution-shifts)
+  (preprint, October 2026), loads lookup-table models with a known distribution
+  into vLLM and SGLang and reports seven bugs.
+
+Three tools cover cases this kit does not:
+
+- [probec](https://github.com/DiaaAj/probec) builds checkpoints with known
+  outputs for real architectures, including hybrid models, and runs them in vLLM
+  and SGLang.
+- [SpecSafe](https://github.com/sjennxienkdi/specsafe) compares outputs with and
+  without speculation on hybrid models.
+- [lossless](https://github.com/audenvenn/lossless) tests sampled output of real
+  models with large vocabularies, from the engine's reported probabilities.
+
+vLLM's own tests include a chi-square test of its rejection sampler with fixed
+probabilities. This kit runs whole engines, with draft models that sample, and
+reports the smallest deviation each test can detect.

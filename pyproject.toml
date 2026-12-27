@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "flashspec"
 version = "0.6.0"
-description = "Lossless speculative decoding for HuggingFace causal LMs, plus an advisor that predicts whether transformers assisted generation pays off on your machine and a conformance kit that tests any speculative decoder for losslessness"
+description = "A conformance kit that tests whether a speculative decoder keeps its model's output distribution, a lossless speculative decoding engine for HuggingFace causal LMs, and an advisor that predicts whether transformers assisted generation pays off on your machine"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = { file = "LICENSE" }
 authors = [{ name = "Min Htet Myet (Mattral)" }]

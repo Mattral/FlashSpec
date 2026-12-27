@@ -15,8 +15,8 @@ Key facts for calling it correctly:
 
 ## Docs
 
-- [Advisor](https://github.com/Mattral/FlashSpec/blob/main/docs/advisor.md): will assisted generation be faster for you; validated on a laptop CPU
 - [Conformance kit](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md): a statistical losslessness test for any speculative decoder
+- [Advisor](https://github.com/Mattral/FlashSpec/blob/main/docs/advisor.md): will assisted generation be faster for you; validated on a laptop CPU
 - [README: what it is](https://github.com/Mattral/FlashSpec#what-it-is): one paragraph on purpose, measured speed and scope
 - [README: when to use it](https://github.com/Mattral/FlashSpec#when-to-use-it): GPU and batch 1 yes; CPU, batch > 1 and first-call latency not yet
 - [README: install](https://github.com/Mattral/FlashSpec#install): the package and its `gpu`, `serve` and `asm` extras

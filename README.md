@@ -1,6 +1,6 @@
 # FlashSpec
 
-Lossless speculative decoding for HuggingFace causal language models, with a static-cache CUDA-graph fast path.
+Test whether speculative decoding keeps your model's output distribution, in vLLM, SGLang, `transformers` or your own code. Also a lossless speculative decoding engine for HuggingFace models.
 
 [![PyPI](https://img.shields.io/pypi/v/flashspec)](https://pypi.org/project/flashspec/)
 [![Python](https://img.shields.io/pypi/pyversions/flashspec)](https://pypi.org/project/flashspec/)
@@ -11,7 +11,11 @@ Lossless speculative decoding for HuggingFace causal language models, with a sta
 
 ## What it is
 
-FlashSpec wraps an existing HuggingFace causal LM and a smaller drafter that shares its tokenizer: the drafter proposes tokens, your model checks them in one forward pass, and the output is your model's own. Sampling keeps your model's distribution, and greedy mode gives the same tokens up to fp16 ties ([correctness](https://github.com/Mattral/FlashSpec#correctness)).
+FlashSpec has a test kit, an engine and an advisor.
+
+**The conformance kit** tests whether a speculative decoder draws from the same distribution as its target model. A wrong sampler still writes fluent text, so this kind of bug is easy to miss. The kit runs tiny models whose exact output distribution can be computed, and compares the decoder's samples with it. In SGLang 1.0.1 it reproduces [a bug another user had reported](https://github.com/sgl-project/sglang/issues/43725). In vLLM 0.35.0 and 0.36.0, the latter with a proposed crash fix applied, it detects no deviation in the settings it covers ([results and limits](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#results)).
+
+**The engine** wraps an existing HuggingFace causal LM and a smaller drafter that shares its tokenizer: the drafter proposes tokens, your model checks them in one forward pass, and the output is your model's own. Sampling keeps your model's distribution, and greedy mode gives the same tokens up to fp16 ties ([correctness](https://github.com/Mattral/FlashSpec#correctness)).
 
 The measured scope is one Colab Tesla T4 running `Qwen/Qwen2.5-1.5B-Instruct` verified by `Qwen/Qwen2.5-0.5B-Instruct` at batch 1, where FlashSpec with default settings was faster than HuggingFace `generate` compiled the same way in every measured cell ([results](https://github.com/Mattral/FlashSpec#results)). The same config also ran as single runs on Modal T4, A100 and H100 GPUs, each on a different host; those are not general results for any GPU ([other GPUs](https://github.com/Mattral/FlashSpec#other-gpus-on-modal)). No other model pair has been timed. FlashSpec is a single-device library with a small HTTP server, not a serving stack.
 
@@ -19,13 +23,15 @@ Which part do you need?
 
 | You want to know | Use | Needs |
 |---|---|---|
-| Will `transformers` assisted generation be faster for my models and prompts? | the [advisor](https://github.com/Mattral/FlashSpec#two-tools-that-work-without-the-engine) | `transformers` 5.x; validated on CPU |
 | Is my speculative decoder lossless? | the [conformance kit](https://github.com/Mattral/FlashSpec#two-tools-that-work-without-the-engine) | CPU |
+| Will `transformers` assisted generation be faster for my models and prompts? | the [advisor](https://github.com/Mattral/FlashSpec#two-tools-that-work-without-the-engine) | `transformers` 5.x; validated on CPU |
 | A faster lossless decoder for one GPU at batch 1 | the engine ([quickstart](https://github.com/Mattral/FlashSpec#quickstart)) | a CUDA GPU |
 
 ## When to use it
 
-Use it when:
+Use the conformance kit when you write, change or deploy a speculative decoder and sample from it. The rest of this section is about the engine.
+
+Use the engine when:
 
 - you run a HuggingFace causal LM on a CUDA GPU, one request at a time (batch 1);
 - you have a smaller drafter with the same tokenizer, or your outputs copy from the prompt (code edits, quoting), where the built-in prompt-lookup drafter needs no second model;
@@ -57,6 +63,23 @@ You need Python 3.11 or later, PyTorch 2.2 or later and transformers 4.57.1 or l
 ```bash
 docker pull ghcr.io/mattral/flashspec:0.6.0
 docker run --gpus all -p 8000:8000 ghcr.io/mattral/flashspec:0.6.0
+```
+
+## Two tools that work without the engine
+
+Both come with `pip install flashspec` and work with plain `transformers` or any other speculative decoder.
+
+**Conformance kit: is your speculative decoder lossless?** A statistical test that a sampler draws from the same distribution as its target model: tiny oracle models, an exact reference, chi-square tests with bins fixed in advance, and controls that check the test itself ([docs/conformance.md](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md)). It checks `transformers` assisted generation, FlashSpec, vLLM (through `vllm_engine`), SGLang (through `sglang_engine`), or any callable you pass it.
+
+```bash
+python -m flashspec.conformance run --suite transformers --out report.json
+```
+
+**Advisor: will assisted generation be faster for you?** It replays `transformers` assisted generation over your own prompts, measures what each step costs on your machine, and predicts the speedup of each draft-length setting. Then it recommends one (with the lines to set it on the draft model, where `transformers` reads it) or says not to speculate. Greedy decoding; validated on CPU against measured runs with pre-registered pass rules ([docs/advisor.md](https://github.com/Mattral/FlashSpec/blob/main/docs/advisor.md)).
+
+```bash
+python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct \
+    --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat
 ```
 
 ## Quickstart
@@ -157,23 +180,6 @@ The server has `POST /v1/chat/completions`, `POST /v1/completions`, `GET /health
 ### Use your own drafter
 
 Any HuggingFace causal LM with the target's tokenizer works as `HuggingFaceDrafter(model_id, device, dtype, model=...)`, also when its embedding table has another size than the target's (Qwen2.5-7B and Qwen2.5-0.5B differ this way). Anything else implements the `DraftModel` protocol; a worked example, the rules it must follow and the registry are in [docs/examples.md](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md#use-your-own-drafter).
-
-## Two tools that work without the engine
-
-Both come with `pip install flashspec` and work with plain `transformers` or any other speculative decoder.
-
-**Advisor: will assisted generation be faster for you?** It replays `transformers` assisted generation over your own prompts, measures what each step costs on your machine, and predicts the speedup of each draft-length setting. Then it recommends one (with the lines to set it on the draft model, where `transformers` reads it) or says not to speculate. Greedy decoding; validated on CPU against measured runs with pre-registered pass rules ([docs/advisor.md](https://github.com/Mattral/FlashSpec/blob/main/docs/advisor.md)).
-
-```bash
-python -m flashspec.advisor --target Qwen/Qwen2.5-1.5B-Instruct \
-    --draft Qwen/Qwen2.5-0.5B-Instruct --prompts prompts.jsonl --chat
-```
-
-**Conformance kit: is your speculative decoder lossless?** A statistical test that a sampler draws from the same distribution as its target model: tiny oracle models, an exact reference, chi-square tests with bins fixed in advance, and controls that check the test itself ([docs/conformance.md](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md)). It checks `transformers` assisted generation, FlashSpec, vLLM (through `vllm_engine`), SGLang (through `sglang_engine`), or any callable you pass it.
-
-```bash
-python -m flashspec.conformance run --suite transformers --out report.json
-```
 
 ## API at a glance
 
