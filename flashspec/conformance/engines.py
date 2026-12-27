@@ -12,13 +12,15 @@ import copy
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from transformers import PreTrainedModel
 
 from flashspec.conformance.reference import SamplingSettings
-from flashspec.utils.config import DrafterStrategy
+
+if TYPE_CHECKING:
+    from flashspec.utils.config import DrafterStrategy
 
 __all__ = [
     "ASSISTANT_OPTIONS",

@@ -43,6 +43,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   test (`vllm_stale_padding_3.yaml`) finds the same crash in vLLM 0.36.0.
 
 ### Changed
+- Importing `flashspec.conformance` no longer loads the engine. The public names of
+  `flashspec` load on first use.
 - The README leads with the conformance kit, and `docs/conformance.md` lists
   related work and two more limits.
 

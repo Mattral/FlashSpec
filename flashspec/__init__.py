@@ -24,10 +24,16 @@ References
    Bandit Draft Selection and Triton-Optimised Verification".
 """
 
-from flashspec.engine.drafter import get_drafter, list_drafters, register
-from flashspec.engine.speculative import GenerationResult, SpeculativeEngine
-from flashspec.kernels import TRITON_AVAILABLE
-from flashspec.utils.config import BanditConfig, FlashSpecConfig, MetricsConfig, SamplingConfig
+from __future__ import annotations
+
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from flashspec.engine.drafter import get_drafter, list_drafters, register
+    from flashspec.engine.speculative import GenerationResult, SpeculativeEngine
+    from flashspec.kernels import TRITON_AVAILABLE
+    from flashspec.utils.config import BanditConfig, FlashSpecConfig, MetricsConfig, SamplingConfig
 
 __all__ = [
     "BanditConfig",
@@ -44,3 +50,36 @@ __all__ = [
 
 __version__ = "0.6.0"
 __author__ = "Min Htet Myet (Mattral)"
+
+#: Where each public name lives. They load on first use, so that importing
+#: ``flashspec.conformance`` or ``flashspec.advisor`` does not load the engine.
+_HOME = {
+    "BanditConfig": "flashspec.utils.config",
+    "FlashSpecConfig": "flashspec.utils.config",
+    "GenerationResult": "flashspec.engine.speculative",
+    "MetricsConfig": "flashspec.utils.config",
+    "SamplingConfig": "flashspec.utils.config",
+    "SpeculativeEngine": "flashspec.engine.speculative",
+    "TRITON_AVAILABLE": "flashspec.kernels",
+    "get_drafter": "flashspec.engine.drafter",
+    "list_drafters": "flashspec.engine.drafter",
+    "register": "flashspec.engine.drafter",
+}
+#: Sub-packages that ``import flashspec`` used to load, still reachable as attributes.
+_SUBPACKAGES = frozenset({"bandit", "engine", "kernels", "metrics", "sampling", "utils"})
+
+
+def __getattr__(name: str) -> Any:  # noqa: ANN401
+    """Load a public name or sub-package on first use (PEP 562)."""
+    if name in _HOME:
+        value = getattr(import_module(_HOME[name]), name)
+        globals()[name] = value
+        return value
+    if name in _SUBPACKAGES:
+        return import_module(f"flashspec.{name}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """List the lazily loaded names too."""
+    return sorted({*globals(), *__all__, *_SUBPACKAGES})
