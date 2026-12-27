@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,12 @@ def apply(root: Path, patch: dict[str, Any]) -> bool:
         text = text.replace(edit["old"], edit["new"])
     if hashlib.sha256(text.encode()).hexdigest() != patch["sha256"]["after"]:
         raise SystemExit(f"{patch['file']}: the edits do not give the file the config names")
-    path.write_text(text)
+    # Installers such as uv hard-link packages from a cache. Writing in place would patch the cached
+    # copy too, and a reinstall would bring the patched file back.
+    new = path.with_name(path.name + ".patched")
+    new.write_text(text)
+    shutil.copymode(path, new)
+    new.replace(path)
     return True
 
 

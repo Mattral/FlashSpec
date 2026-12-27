@@ -45,7 +45,9 @@ from flashspec.conformance import (  # noqa: E402
     run_suite,
     vllm_engine,
 )
+from flashspec.conformance.engines import _request_seeds  # noqa: E402
 from flashspec.conformance.suites import DEFAULT_PROMPT  # noqa: E402
+from scripts.vllm_mistakes import EXTENSION  # noqa: E402
 from scripts.vllm_patch import require_patched  # noqa: E402
 
 
@@ -98,8 +100,15 @@ class Engines:
             spec = self.config["methods"][method]["spec"]
             if spec is not None:
                 kwargs["speculative_config"] = speculative_config(spec, eng, pair_dir)
+            mistake = self.config["methods"][method].get("mistake")
+            if mistake is not None:
+                if self.config["methods"][method]["family"] != "must_fail":
+                    raise ValueError(f"{method}: only a must-fail control may have a mistake")
+                kwargs["worker_extension_cls"] = EXTENSION
             _log(f"engine: building {method} for {pair_dir.name}")
             self.llm = LLM(**kwargs)
+            if mistake is not None:
+                self.llm.collective_rpc("draft_at_wrong_temperature", args=(mistake,))
             self.key = key
             if self.on_build is not None:
                 self.on_build(pair_dir, method, self.llm)
@@ -174,6 +183,41 @@ class Dropping:
         return list(self.sampler.sample_many(prompt_ids, new_tokens, off, n, seed))
 
 
+class Mixed:
+    """Send a request with other settings after each drawn one and drop its output.
+
+    vLLM keeps settings such as the draft temperature per request slot. When every request of
+    a case has the same settings, reading another request's slot changes nothing.
+    ``companions`` are the vLLM ``SamplingParams`` arguments of the added requests, in turn.
+    """
+
+    def __init__(self, sampler: Any, companions: list[dict[str, Any]]) -> None:  # noqa: ANN401
+        self.sampler, self.companions = sampler, companions
+
+    def sample_many(
+        self,
+        prompt_ids: torch.Tensor,
+        new_tokens: int,
+        settings: SamplingSettings,
+        n: int,
+        seed: int,
+    ) -> list[tuple[int, ...]]:
+        """Draw ``n`` samples with ``settings``; the companions use the next ``n`` seeds."""
+        from vllm import SamplingParams
+
+        seeds = _request_seeds(seed, 2 * n, True)
+        params = []
+        for i in range(n):
+            params.append(self.sampler._params(settings, new_tokens, seeds[i]))
+            other = self.companions[i % len(self.companions)]
+            params.append(
+                SamplingParams(
+                    n=1, max_tokens=new_tokens, seed=seeds[n + i], detokenize=False, **other
+                )
+            )
+        return list(self.sampler._draw(prompt_ids, params)[::2])
+
+
 class GraphBatches:
     """Count the target model's batches by the CUDA graph mode vLLM ran them in.
 
@@ -221,16 +265,31 @@ def graph_reasons(name: str, batches: dict[str, int], floor: dict[str, float] | 
     return [f"too few batches with graphs: {name} {batches}, needs shares {floor}"]
 
 
-def engine_info(llm: Any, enforce_eager: bool) -> dict[str, Any]:  # noqa: ANN401
-    """Read the CUDA graph mode vLLM resolved for a built engine."""
+def engine_info(
+    llm: Any,  # noqa: ANN401
+    enforce_eager: bool,
+    spec: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read the CUDA graph mode vLLM resolved for a built engine.
+
+    When ``spec`` sets ``draft_temperature_scale``, also read the scale in the engine's config.
+    That only shows that vLLM took the argument; ``expected_accept`` shows that it was used.
+    """
     config = getattr(getattr(llm, "llm_engine", None), "vllm_config", None)
     compilation = getattr(config, "compilation_config", None)
     mode = getattr(compilation, "cudagraph_mode", None)
-    return {
+    info = {
         "enforce_eager": enforce_eager,
         "cudagraph_mode": getattr(mode, "name", mode),
         "cudagraph_capture_sizes": getattr(compilation, "cudagraph_capture_sizes", None),
     }
+    if spec is not None and "draft_temperature_scale" in spec:
+        held = getattr(config, "speculative_config", None)
+        info["draft_temperature_scale"] = {
+            "config": spec["draft_temperature_scale"],
+            "engine": getattr(held, "draft_temperature_scale", None),
+        }
+    return info
 
 
 def weights_sha256(model: torch.nn.Module) -> str:
@@ -406,6 +465,36 @@ def _version(distribution: str) -> str | None:
         return None
 
 
+def band_reasons(
+    config: dict[str, Any], suite: dict[str, Any], counters: dict[str, Any], n: int
+) -> list[str]:
+    """Say which cases miss their predicted draft counts or predicted deviation.
+
+    ``expected_accept`` gives the accepted drafts per sample at each position, ``expected_tv``
+    the binned total variation of a must-fail control. The tolerances hold at ``n_per_case``;
+    a smaller trial gets wider ones.
+    """
+    wider = max(1.0, (config["statistics"]["n_per_case"] / n) ** 0.5)
+    reasons = []
+    for case in suite["cases"]:
+        _, method, _, setting = case["name"].split("/")
+        accept = config.get("expected_accept", {}).get(method, {}).get(setting)
+        if accept is not None:
+            tolerance = config["accept_tolerance"] * wider
+            counts = counters.get(case["name"], {}).get("accepted_tokens_per_pos", [])
+            got = [round(c / n, 4) for c in counts]
+            if len(got) != len(accept) or any(
+                abs(a - b) > tolerance for a, b in zip(got, accept, strict=True)
+            ):
+                reasons.append(f"accepted drafts not as predicted: {case['name']} {got}, {accept}")
+        tv = config.get("expected_tv", {}).get(method, {}).get(setting)
+        if tv is not None:
+            seen = (case.get("gof") or case).get("tv_binned")
+            if seen is None or abs(seen - tv) > config["tv_tolerance"] * wider:
+                reasons.append(f"deviation not as predicted: {case['name']} {seen}, {tv}")
+    return reasons
+
+
 def decide(
     suite: dict[str, Any],
     greedy: list[dict[str, Any]],
@@ -416,6 +505,7 @@ def decide(
     accept_floor: dict[str, list[float]] | None = None,
     engines: dict[str, dict[str, Any]] | None = None,
     graph_floor: dict[str, dict[str, float] | None] | None = None,
+    bands: list[str] | None = None,
 ) -> dict[str, Any]:
     """Apply the config's decision rule; return verdict and reasons.
 
@@ -426,9 +516,9 @@ def decide(
     names to the least number of drafts that must have been accepted at each draft position.
     ``engines`` maps engines to their :func:`engine_info`; one that was built to use CUDA
     graphs (``enforce_eager`` false) must report a graph mode. ``graph_floor`` maps case
-    names to the rule :func:`graph_reasons` checks.
+    names to the rule :func:`graph_reasons` checks. ``bands`` are the :func:`band_reasons`.
     """
-    reasons = list(suite.get("invalid_reasons", []))
+    reasons = list(suite.get("invalid_reasons", [])) + list(bands or [])
     planned = suite["plan"]["cases"]
     done = {c["name"]: c for c in suite["cases"]}
     for name in planned:
@@ -450,6 +540,9 @@ def decide(
     for name, info in sorted((engines or {}).items()):
         if not info["enforce_eager"] and info["cudagraph_mode"] in (None, "NONE"):
             reasons.append(f"no CUDA graphs: {name}")
+        scale = info.get("draft_temperature_scale")
+        if scale is not None and scale["engine"] != scale["config"]:
+            reasons.append(f"draft temperature scale not used: {name} {scale}")
     for name, shares in sorted((graph_floor or {}).items()):
         batches = counters.get(name, {}).get("batches_by_graph_mode", {})
         reasons += graph_reasons(name, batches, shares)
@@ -569,7 +662,9 @@ def main() -> None:
         return bool(overrides.get("enforce_eager", config["engine"]["enforce_eager"]))
 
     def run_greedy(pair_dir: Path, method: str, llm: Any) -> None:  # noqa: ANN401
-        built_engines[f"{pair_dir.name}/{method}"] = engine_info(llm, eager(method))
+        built_engines[f"{pair_dir.name}/{method}"] = engine_info(
+            llm, eager(method), config["methods"][method]["spec"]
+        )
         if graphs:
             graphs.attach(llm)
         family = config["methods"][method]["family"]
@@ -607,6 +702,8 @@ def main() -> None:
         inner: Any = vllm_engine(llm, seeded=seeded, requests_per_call=wave)
         if config["methods"][method].get("engine_drops"):
             inner = Dropping(inner, config["methods"][method]["engine_drops"])
+        if config["methods"][method].get("companions"):
+            inner = Mixed(inner, config["methods"][method]["companions"])
         return Counted(inner, llm, counters, case_name, fused, graphs)
 
     cases: list[Case] = []
@@ -683,6 +780,7 @@ def main() -> None:
             accept_floor,
             built_engines,
             graph_floor,
+            band_reasons(config, suite, counters, n),
         )
 
     def save(suite: dict[str, Any], finished: bool) -> None:

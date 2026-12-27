@@ -474,9 +474,26 @@ def test_vllm_docs_name_a_patched_vllm() -> None:
     from scripts.conformance_report import render_vllm
 
     runs = [x for x in render_vllm().splitlines() if x.startswith("**`conformance_vllm_")]
-    patched = [x.split("`")[1] for x in runs if "vLLM 0.35.0 (patched), torch" in x]
-    assert patched == ["conformance_vllm_3", "conformance_vllm_3a"]
+    patched = [x.split("`")[1] for x in runs if "(patched), torch" in x]
+    assert patched == ["conformance_vllm_3", "conformance_vllm_3a", "conformance_vllm_4"]
     assert len(runs) > len(patched)
+
+
+def test_vllm_docs_compare_draft_counts_with_the_prediction() -> None:
+    """The run that states predicted draft counts lists every test method with its difference."""
+    import yaml
+
+    from scripts.conformance_report import ROOT, render_vllm
+
+    config = yaml.safe_load((ROOT / "benchmarks/configs/conformance_vllm_4.yaml").read_text())
+    block = render_vllm().split("**`conformance_vllm_4` on")[1].split("\n\nAccepted drafts are")[0]
+    table = block.split("largest difference from the prediction")[1].splitlines()[2:]
+    rows = {x.split("`")[1]: x.split(" | ")[5] for x in table}
+    methods = {k for k, v in config["methods"].items() if v["family"] == "test"}
+    assert set(rows) == methods
+    stated = {k: float(v) for k, v in rows.items() if v != "none stated"}
+    assert set(stated) == set(config["expected_accept"]) == methods - {"plain"}
+    assert max(stated.values()) <= config["accept_tolerance"]
 
 
 def test_vllm_report_shows_graph_use() -> None:
@@ -502,3 +519,7 @@ def test_vllm_report_shows_graph_use() -> None:
     rows = [x for x in _vllm_methods(report, config, tests) if x.startswith("| `")]
     assert rows[0].endswith("| no drafts | 88.88% | 6 / 2 / 1 |")
     assert rows[1].endswith("| 0.4 / 0.2 | none recorded | 0 / 0 / 0 |")
+    config.update(accept_tolerance=0.03, expected_accept={"ngram": {"T1": [0.39, 0.22]}})
+    rows = [x for x in _vllm_methods(report, config, tests) if x.startswith("| `")]
+    assert rows[0].endswith("| no drafts | none stated | 88.88% | 6 / 2 / 1 |")
+    assert rows[1].endswith("| 0.4 / 0.2 | 0.02 | none recorded | 0 / 0 / 0 |")

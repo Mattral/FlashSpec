@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,18 @@ def test_patches_once_and_then_passes_the_check(tmp_path: Path, patch: dict[str,
     assert (tmp_path / "a.py").read_text() == "x = 1\ny = 3\n"
     assert require_patched(tmp_path, patch) == patch["sha256"]["after"]
     assert apply(tmp_path, patch) is False
+
+
+def test_leaves_a_hard_linked_copy_alone(tmp_path: Path, patch: dict[str, Any]) -> None:
+    """An installer's cache can share the file; a reinstall must still give the original."""
+    cache = tmp_path / "cache.py"
+    os.link(tmp_path / "a.py", cache)
+    (tmp_path / "a.py").chmod(0o640)
+    assert apply(tmp_path, patch) is True
+    assert (tmp_path / "a.py").read_text() == "x = 1\ny = 3\n"
+    assert cache.read_text() == "x = 1\ny = 2\n"
+    assert (tmp_path / "a.py").stat().st_mode & 0o777 == 0o640
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["a.py", "cache.py"]
 
 
 def test_refuses_another_file_or_another_result(tmp_path: Path, patch: dict[str, Any]) -> None:

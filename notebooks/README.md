@@ -28,9 +28,10 @@ script and `benchmarks/configs/vllm_stale_padding_2.yaml` into the runtime
 unchanged and downloads the results as a zip. The stored results are in
 `benchmarks/results/vllm_stale_padding/`.
 
-`06_vllm_graph_check.ipynb` and `07_vllm_graph_repeat.ipynb` run
-`scripts/conformance_vllm.py` on a free Colab T4 with
-`benchmarks/configs/conformance_vllm_3.yaml` and `conformance_vllm_3a.yaml`.
+`06_vllm_graph_check.ipynb`, `07_vllm_graph_repeat.ipynb` and
+`08_vllm_draft_temperature.ipynb` run `scripts/conformance_vllm.py` on a free
+Colab T4 with `benchmarks/configs/conformance_vllm_3.yaml`,
+`conformance_vllm_3a.yaml` and `conformance_vllm_4.yaml`.
 Each pins the commit it runs. The stored results are in
 `benchmarks/results/conformance_vllm/`.
 

@@ -294,18 +294,17 @@ class _VllmSampler:
         ``seed`` at start-up: engines built with the same seed give the same
         draws, so give each engine its own seed.
         """
-        return self._draw(prompt_ids, new_tokens, settings, _request_seeds(seed, n, self.seeded))
+        seeds = _request_seeds(seed, n, self.seeded)
+        return self._draw(prompt_ids, [self._params(settings, new_tokens, s) for s in seeds])
 
     def _draw(
         self,
         prompt_ids: torch.Tensor,
-        new_tokens: int,
-        settings: SamplingSettings,
-        seeds: list[int | None],
+        params: list[Any],
     ) -> list[tuple[int, ...]]:
+        """Send one request per entry of ``params`` and return their tokens in that order."""
         from vllm.inputs import TokensPrompt
 
-        params = [self._params(settings, new_tokens, s) for s in seeds]
         prompt = TokensPrompt(prompt_token_ids=[int(t) for t in prompt_ids.reshape(-1).tolist()])
         size = self.requests_per_call or len(params)
         outputs: list[Any] = []
@@ -313,7 +312,7 @@ class _VllmSampler:
             group = params[start : start + size]
             outputs += self.llm.generate([prompt] * len(group), group, use_tqdm=False)
         samples = [tuple(int(t) for t in out.outputs[0].token_ids) for out in outputs]
-        _check_lengths("vLLM", samples, new_tokens, self.eos_token_id)
+        _check_lengths("vLLM", samples, params[0].max_tokens, self.eos_token_id)
         return samples
 
     def __call__(
@@ -327,7 +326,7 @@ class _VllmSampler:
         # pool its samples with single calls.
         self._calls += 1
         seed = VLLM_SEED_STRIDE + self._calls if self.seeded else None
-        return self._draw(prompt_ids, new_tokens, settings, [seed])[0]
+        return self._draw(prompt_ids, [self._params(settings, new_tokens, seed)])[0]
 
 
 def vllm_engine(

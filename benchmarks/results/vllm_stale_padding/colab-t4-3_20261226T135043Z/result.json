@@ -1,0 +1,28 @@
+{
+ "config": "vllm_stale_padding_3",
+ "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+ "arms": {
+  "user": {
+   "end": "crash",
+   "returncode": 1,
+   "drafts": 0,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": null
+  },
+  "exact": {
+   "end": "ok",
+   "returncode": 0,
+   "drafts": 4,
+   "padded_drafts": 0,
+   "stale_drafts": 0,
+   "last_draft": {
+    "requests": 8,
+    "padded": 8,
+    "rows": []
+   }
+  }
+ },
+ "verdict": "CONFIRMED",
+ "reasons": []
+}

@@ -106,6 +106,10 @@
      "count": 307
     },
     {
+     "alpha": 0.00024390243902439024,
+     "count": 326
+    },
+    {
      "alpha": 0.00045454545454545455,
      "count": 587
     }
@@ -169,6 +173,10 @@
      "count": 257
     },
     {
+     "alpha": 0.00024390243902439024,
+     "count": 281
+    },
+    {
      "alpha": 0.00045454545454545455,
      "count": 516
     }
@@ -182,6 +190,17 @@
     {
      "alpha": 0.01,
      "count": 11189
+    }
+   ]
+  },
+  {
+   "n": 50000,
+   "df": 37,
+   "smallest_expected_count": 5.205020064985425,
+   "rejections": [
+    {
+     "alpha": 0.00024390243902439024,
+     "count": 357
     }
    ]
   }
@@ -284,6 +303,20 @@
    },
    "any_test": 0.011189000000000004,
    "standard_error": 0.00010518462948073734
+  },
+  {
+   "report": "benchmarks/results/conformance_vllm/colab-t4-4/20261226T152309Z/report.json",
+   "config": "conformance_vllm_4",
+   "started_utc": "2026-12-26T13:54:50Z",
+   "tests": 41,
+   "alpha_familywise": 0.01,
+   "tests_per_set": {
+    "7": 17,
+    "12": 17,
+    "14": 7
+   },
+   "any_test": 0.012738194590329988,
+   "standard_error": 0.00043369434306374027
   }
  ]
 }
