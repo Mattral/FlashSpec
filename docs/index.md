@@ -1,8 +1,11 @@
 # FlashSpec
 
 **Test whether speculative decoding keeps your model's output distribution, in
-vLLM, SGLang, `transformers` or your own code. Also a lossless speculative
-decoding engine for HuggingFace models.**
+vLLM, SGLang, `transformers` or your own code.**
+
+Start with the [conformance kit](conformance.md). The package also has an advisor
+and a speculative decoding engine; both get bug fixes, and no new features are
+planned for them.
 
 The engine was measured on one model pair, one Tesla T4, batch 1, with compile on; see
 [Benchmarks](benchmarks.md) and the README tables. The bandit draft

@@ -102,6 +102,8 @@ Simulated with 1,000,000 draws per set of bins ([`benchmarks/results/conformance
 
 ## The rounds test
 
+This test is newer than release 0.6.0.
+
 The output test can miss a small error in the acceptance step. For a draft model
 with standard verification, the kit therefore also tests how many verification
 rounds the engine needed. Each round adds its accepted drafts and one more
@@ -128,7 +130,9 @@ lead to other rounds.
 model's temperature, top-k, top-p and min-p twice
 ([huggingface/transformers#52027](https://github.com/huggingface/transformers/issues/52027)).
 The output stays right. The `transformers` suite declares this (`warp_twice`) for
-versions before 5.28, so it passes on 4.57.1 and 5.26, which we tested.
+versions before 5.28, so its draft-model cases pass on 4.57.1 and 5.26, which we tested.
+The whole suite needs 5.x: on 4.57.1 prompt lookup without an EOS token crashes inside
+`transformers`.
 
 The test does not cover block verification, token matching (draw from the target
 and accept a draft that is equal), n-gram drafts or draft trees. Leave out
@@ -160,11 +164,13 @@ it ran with.
 
 ### vLLM and SGLang
 
-The suites `vllm` and `sglang` start the engine themselves. Install flashspec into
-the environment that has the engine and run one command (needs a flashspec later
-than 0.6.0):
+The suites `vllm` and `sglang` start the engine themselves. They are newer than
+release 0.6.0, so install flashspec from GitHub into the environment that has the
+engine. pip would keep an installed 0.6.0 without `--force-reinstall`, because the
+development version has the same number.
 
 ```bash
+pip install --force-reinstall --no-deps "flashspec @ git+https://github.com/Mattral/FlashSpec"
 python -m flashspec.conformance run --suite vllm --out report.json
 ```
 
@@ -190,8 +196,10 @@ to match it.
 
 What to expect:
 
-- SGLang 1.0.1 fails the n-gram cases because of
-  [sgl-project/sglang#43725](https://github.com/sgl-project/sglang/issues/43725).
+- SGLang 1.0.1 should fail the n-gram cases, as in our GPU runs, because of
+  [sgl-project/sglang#43725](https://github.com/sgl-project/sglang/issues/43725). The
+  issue was closed for inactivity; the fix,
+  [sgl-project/sglang#43742](https://github.com/sgl-project/sglang/pull/43742), is still open.
 - SGLang 1.0.1 should also fail the rounds test. Its `STANDALONE` draft model does not
   see the first prompt token, as
   [sgl-project/sglang#61392](https://github.com/sgl-project/sglang/pull/61392)
@@ -547,7 +555,8 @@ counts against it changes no verdict (`tests/unit/test_conformance_sglang_driver
 
 `python -m flashspec.conformance export-oracle DIR` saves the target and draft
 with a word-level tokenizer (tokens `t0` to `t15`), so engines that load
-Hugging Face checkpoints can serve them. In Python, any callable
+Hugging Face checkpoints can serve them. In Python, any callable that decodes with
+these two models as
 `(prompt_ids, new_tokens, settings) -> tuple[int, ...]` can be checked:
 
 ```python
@@ -560,7 +569,7 @@ from flashspec.conformance.suites import DEFAULT_PROMPT
 target, draft = build_oracle_pair(OracleSpec())
 
 def my_engine(prompt_ids, new_tokens, settings):
-    ...  # generate new_tokens tokens with speculative decoding, return the ids
+    ...  # decode with your code from target and draft, return the new token ids
 
 report = run_suite(
     "mine",

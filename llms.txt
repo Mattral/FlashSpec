@@ -1,8 +1,8 @@
 # FlashSpec
 
-> FlashSpec is a Python library (`pip install flashspec`, Python 3.11+, PyTorch, transformers) for lossless speculative decoding of HuggingFace causal language models at batch 1. A drafter proposes tokens and the target model verifies them in one forward pass. Sampling follows Algorithm 1 of Leviathan et al. (2023), so the output keeps the target's distribution, and greedy mode (`SamplingConfig(temperature=0.0)`) returns the same tokens as `model.generate(do_sample=False)`, up to fp16 ties. On CUDA the default `compile="auto"` runs static KV caches with CUDA graphs. It was measured on one Tesla T4 with one model pair (Qwen2.5-1.5B-Instruct verified by Qwen2.5-0.5B-Instruct), where it was faster than compiled HuggingFace `generate`; CPU and batch > 1 are not its use case yet. The package also ships two tools that work with plain `transformers` (5.x), including on CPU: `python -m flashspec.advisor` predicts whether `generate(assistant_model=...)` is faster on the user's prompts and machine, and with which draft length; `python -m flashspec.conformance` tests whether a speculative decoder samples from its target's distribution.
+> FlashSpec (`pip install flashspec`, Python 3.11+, PyTorch, transformers) tests whether a speculative decoder keeps its target model's output distribution: `python -m flashspec.conformance run --suite transformers --samples 1000 --out report.json` runs on a CPU in about 90 seconds, and a decoder that can run its tiny Llama models can be tested from Python. The package also has a lossless speculative decoding engine for HuggingFace causal language models at batch 1 and an advisor; both get bug fixes only. In the engine, a drafter proposes tokens and the target model verifies them in one forward pass. Sampling follows Algorithm 1 of Leviathan et al. (2023), so the output keeps the target's distribution, and greedy mode (`SamplingConfig(temperature=0.0)`) returns the same tokens as `model.generate(do_sample=False)`, up to fp16 ties. On CUDA the default `compile="auto"` runs static KV caches with CUDA graphs. It was measured on one Tesla T4 with one model pair (Qwen2.5-1.5B-Instruct verified by Qwen2.5-0.5B-Instruct), where it was faster than compiled HuggingFace `generate`; CPU and batch > 1 are not its use case yet. The advisor and the kit work with plain `transformers` (5.x), including on CPU: `python -m flashspec.advisor` predicts whether `generate(assistant_model=...)` is faster on the user's prompts and machine, and with which draft length.
 
-Key facts for calling it correctly:
+Key facts for calling the engine correctly:
 
 - Build `TargetModel(model_id, device, dtype, model=module)` and `HuggingFaceDrafter(model_id, device, dtype, model=module)` from modules you load with `AutoModelForCausalLM.from_pretrained`; without `model=`, `TargetModel` needs `accelerate` (the `serve` extra installs it).
 - `SpeculativeEngine(config, drafters, target, bandit=None, arms=None)`. The default `FlashSpecConfig.drafter_strategy="auto"` runs `"composite-g6-f2"` (prompt lookup when the context has a match, else the model drafter; an `NgramDrafter` is added for you) when you pass one model drafter, and one arm per drafter otherwise; calls at batch > 1 use the model drafter. `drafter_strategy="bandit"` is the 0.2.0 behaviour. The `bandit` selector argument is optional with one arm; with several arms pass `UCB1Selector(n_arms=k)` or `ThompsonSelector(n_arms=k)`. If you pass a `BanditConfig`, its `n_arms` must equal the number of arms (it defaults to 2).
@@ -17,8 +17,9 @@ Key facts for calling it correctly:
 
 - [Conformance kit](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md): a statistical losslessness test for any speculative decoder
 - [Advisor](https://github.com/Mattral/FlashSpec/blob/main/docs/advisor.md): will assisted generation be faster for you; validated on a laptop CPU
-- [README: what it is](https://github.com/Mattral/FlashSpec#what-it-is): one paragraph on purpose, measured speed and scope
-- [README: when to use it](https://github.com/Mattral/FlashSpec#when-to-use-it): GPU and batch 1 yes; CPU, batch > 1 and first-call latency not yet
+- [README: what it is](https://github.com/Mattral/FlashSpec#what-it-is): the kit's purpose, what it found, and which part to use
+- [README: test a speculative decoder](https://github.com/Mattral/FlashSpec#test-a-speculative-decoder): the kit's first command, what its result means, vLLM and SGLang
+- [README: when to use the engine](https://github.com/Mattral/FlashSpec#when-to-use-the-engine): GPU and batch 1 yes; CPU, batch > 1 and first-call latency not yet
 - [README: install](https://github.com/Mattral/FlashSpec#install): the package and its `gpu`, `serve` and `asm` extras
 - [README: API at a glance](https://github.com/Mattral/FlashSpec#api-at-a-glance): the main public objects with one-line descriptions and the defaults that change behaviour, generated from the code (fields and server flags are in the API reference)
 - [README: results](https://github.com/Mattral/FlashSpec#results): the measured Colab T4 table (rounded; full tables in docs/benchmarks.md) and the single-run Modal T4, A100 and H100 results
@@ -35,7 +36,7 @@ Key facts for calling it correctly:
 
 ## Examples
 
-- [README: quickstart](https://github.com/Mattral/FlashSpec#quickstart): load a target and a drafter, generate greedily, print the text and tok/s
+- [README: engine quickstart](https://github.com/Mattral/FlashSpec#engine-quickstart): load a target and a drafter, generate greedily, print the text and tok/s
 - [README: recipes](https://github.com/Mattral/FlashSpec#recipes): choose a drafter (model, prompt lookup, composite), greedy or sampling, compile off, the OpenAI-compatible server, and pointers to your own drafter and the container image in docs/examples.md
 - [Examples page](https://github.com/Mattral/FlashSpec/blob/main/docs/examples.md): a CPU example with `load_drafters`
 - [Notebooks](https://github.com/Mattral/FlashSpec/tree/main/notebooks): quickstart, bandit regret analysis, kernel profiling, GPU measurement

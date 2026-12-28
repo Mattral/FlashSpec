@@ -12,7 +12,7 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ### Added
 - Conformance kit: `run --suite vllm` and `run --suite sglang` start the engine, check
-  it with a draft model and other drafts, and shut it down. `--engine-arg KEY=VALUE`
+  it and shut it down: vLLM with a draft model, SGLang also with n-gram drafts. `--engine-arg KEY=VALUE`
   passes arguments to the engine.
 - Conformance kit: `sglang_engine` warns if the engine uses n-gram drafts and
   `flush_every` is not set.
@@ -57,8 +57,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 ### Changed
 - Importing `flashspec.conformance` no longer loads the engine. The public names of
   `flashspec` load on first use.
-- The README leads with the conformance kit, and `docs/conformance.md` lists
-  related work and two more limits.
+- The README starts with the conformance kit and a first run of about 90 seconds, and
+  `docs/conformance.md` lists related work and two more limits. The engine and the
+  advisor get bug fixes; no new features are planned for them.
 
 ### Fixed
 - Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed
