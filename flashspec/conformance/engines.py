@@ -4,21 +4,31 @@ An adapter is a callable ``(prompt_ids, new_tokens, settings) -> tuple``
 returning the generated token ids. Adapters raise :class:`UnsupportedSettingError`
 for settings their engine cannot express, so a run records "not
 supported" instead of testing something else by accident.
+
+An adapter may have a method ``draft_counts()`` that returns the engine's running
+totals as :class:`~flashspec.conformance.rounds.DraftCounts`, or None if the engine
+does not report them.
 """
 
 from __future__ import annotations
 
 import copy
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
-from transformers import PreTrainedModel
+import transformers
+from packaging.version import Version
+from transformers import PreTrainedModel, StoppingCriteria, StoppingCriteriaList
 
 from flashspec.conformance.reference import SamplingSettings
-from flashspec.utils.config import DrafterStrategy
+from flashspec.conformance.rounds import DraftCounts
+
+if TYPE_CHECKING:
+    from flashspec.utils.config import DrafterStrategy
 
 __all__ = [
     "ASSISTANT_OPTIONS",
@@ -54,11 +64,40 @@ ASSISTANT_OPTIONS = (
 )
 
 
+#: Before this version, assisted generation also asks the stopping criteria about the
+#: drafts of each round, before it verifies them.
+_ASKS_ONCE_PER_ROUND = Version("5.18.dev0")
+
+
+class _RoundCounter(StoppingCriteria):
+    """Never stops; counts how often the target's ``generate`` asks it."""
+
+    calls = 0
+
+    def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+        self.calls += 1
+        return torch.zeros(input_ids.shape[0], dtype=torch.bool, device=input_ids.device)
+
+
 @dataclass
 class _TransformersSampler:
     target: PreTrainedModel
     draft: PreTrainedModel | None
     options: dict[str, Any] = field(default_factory=dict)
+    _rounds: int = 0
+    _accepted: int = 0
+
+    def draft_counts(self) -> DraftCounts:
+        """Return the totals so far; every round adds its accepted drafts and one token."""
+        return DraftCounts(self._rounds, self._accepted)
+
+    def _count(self, tokens: tuple[int, ...], counter: _RoundCounter) -> tuple[int, ...]:
+        drafts = self.draft is not None or self.options.get("prompt_lookup_num_tokens")
+        twice = drafts and Version(transformers.__version__) < _ASKS_ONCE_PER_ROUND
+        rounds = counter.calls // 2 if twice else counter.calls
+        self._rounds += rounds
+        self._accepted += len(tokens) - rounds
+        return tokens
 
     def __call__(
         self, prompt_ids: torch.Tensor, new_tokens: int, settings: SamplingSettings
@@ -79,6 +118,10 @@ class _TransformersSampler:
             "repetition_penalty": settings.repetition_penalty,
             **self.options,
         }
+        counter = _RoundCounter()
+        kwargs["stopping_criteria"] = StoppingCriteriaList(
+            [*(kwargs.get("stopping_criteria") or ()), counter]
+        )
         assistant = {k: kwargs.pop(k) for k in ASSISTANT_OPTIONS if k in kwargs}
         if assistant and self.draft is None:
             raise ValueError(f"{sorted(assistant)} need an assistant model")
@@ -89,7 +132,7 @@ class _TransformersSampler:
         if self.draft is None:
             with torch.no_grad():
                 output = model.generate(prompt, attention_mask=mask, **kwargs)
-            return _new_tokens(output, prompt.shape[1], eos)
+            return self._count(_new_tokens(output, prompt.shape[1], eos), counter)
         # transformers reads the draft-length settings from the assistant's own
         # generation_config and ignores them as generate() arguments. A fresh
         # copy per call also undoes the "heuristic" schedule's write-back.
@@ -104,7 +147,7 @@ class _TransformersSampler:
                 )
         finally:
             self.draft.generation_config = saved
-        return _new_tokens(output, prompt.shape[1], eos)
+        return self._count(_new_tokens(output, prompt.shape[1], eos), counter)
 
 
 def transformers_plain(target: PreTrainedModel, **options: Any) -> Sampler:  # noqa: ANN401
@@ -237,6 +280,26 @@ class _VllmSampler:
     eos_token_id: int | None = None
     requests_per_call: int | None = None
     _calls: int = 0
+
+    def draft_counts(self) -> DraftCounts | None:
+        """Read vLLM's own counters; None if the ``LLM`` was built without statistics.
+
+        Without a ``speculative_config`` vLLM has no such counters, so the totals are 0.
+
+        ``LLM`` turns them off by default: pass ``disable_log_stats=False``. The counters
+        belong to the process, so nothing else may send requests during a case.
+        """
+        try:
+            metrics = self.llm.get_metrics()
+        except AssertionError:  # vLLM's answer when statistics are off
+            return None
+        totals = {m.name: 0 for m in metrics}
+        for metric in metrics:
+            totals[metric.name] += int(getattr(metric, "value", 0))
+        return DraftCounts(
+            totals.get("vllm:spec_decode_num_drafts", 0),
+            totals.get("vllm:spec_decode_num_accepted_tokens", 0),
+        )
 
     def _params(self, settings: SamplingSettings, new_tokens: int, seed: int | None) -> Any:  # noqa: ANN401
         from vllm import SamplingParams
@@ -382,6 +445,22 @@ class _SglangSampler:
     eos_token_id: int | None = None
     flush_every: int | None = None
     _calls: int = 0
+    _counts: DraftCounts = DraftCounts(0, 0)
+
+    def draft_counts(self) -> DraftCounts:
+        """Return the sum of the counts that came with the outputs.
+
+        SGLang leaves them out where it verified no draft, so that adds nothing.
+        """
+        return self._counts
+
+    def _count(self, meta: dict[str, Any]) -> None:
+        if "spec_verify_ct" not in meta:  # no speculation, or no round before EOS
+            return
+        self._counts = DraftCounts(
+            self._counts.rounds + int(meta["spec_verify_ct"]),
+            self._counts.accepted + int(meta.get("spec_num_correct_drafts", 0)),
+        )
 
     def _params(
         self, settings: SamplingSettings, new_tokens: int, seed: int | None
@@ -465,6 +544,8 @@ class _SglangSampler:
             group = params[start : start + size]
             outputs = self.engine.generate(input_ids=[prompt] * len(group), sampling_params=group)
             samples += [tuple(int(t) for t in out["output_ids"]) for out in outputs]
+            for out in outputs:
+                self._count(out.get("meta_info") or {})
         _check_lengths("SGLang", samples, new_tokens, self.eos_token_id)
         return samples
 
@@ -512,4 +593,12 @@ def sglang_engine(
     """
     if flush_every is not None and flush_every < 1:
         raise ValueError(f"flush_every must be positive, got {flush_every}")
+    algorithm = getattr(getattr(engine, "server_args", None), "speculative_algorithm", None)
+    if flush_every is None and str(algorithm).upper().endswith("NGRAM"):
+        warnings.warn(
+            "n-gram drafts come from a store that all requests share: without flush_every "
+            "nearly every sample is drawn with a full store, and errors with an emptier one "
+            "go unnoticed",
+            stacklevel=2,
+        )
     return _SglangSampler(engine, seeded, eos_token_id, flush_every)

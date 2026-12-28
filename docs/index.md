@@ -1,9 +1,13 @@
 # FlashSpec
 
-**Lossless speculative decoding for HuggingFace causal language models,
-with a static-cache CUDA-graph fast path.**
+**Test whether speculative decoding keeps your model's output distribution, in
+vLLM, SGLang, `transformers` or your own code.**
 
-Measured on one model pair, one Tesla T4, batch 1, with compile on; see
+Start with the [conformance kit](conformance.md). The package also has an advisor
+and a speculative decoding engine; both get bug fixes, and no new features are
+planned for them.
+
+The engine was measured on one model pair, one Tesla T4, batch 1, with compile on; see
 [Benchmarks](benchmarks.md) and the README tables. The bandit draft
 selector is experimental (measured once over seven arms, in Phase 6, where
 it did not beat the best fixed arm), and the Triton and assembly kernels
@@ -13,8 +17,8 @@ are experimental and not on the generation critical path.
 
 ## Navigation
 
-- **[Advisor](advisor.md)** — will `transformers` assisted generation be faster for your models, prompts and machine? Works without the engine, on CPU
 - **[Conformance kit](conformance.md)** — is a speculative decoder lossless? A statistical test for any implementation
+- **[Advisor](advisor.md)** — will `transformers` assisted generation be faster for your models, prompts and machine? Works without the engine, on CPU
 - **[Install](install.md)** — every install route, platform notes, requirements
 - **[Examples](examples.md)** — a CPU example with `load_drafters`, your own drafter, and the server's container image; the README has the quickstart and recipes
 - **[Architecture](architecture.md)** — system design, sequence diagram, correctness guarantee

@@ -65,8 +65,11 @@ def _blocks(path: Path, language: str) -> list[str]:
 
 
 def _section(text: str, heading: str) -> str:
-    start = text.index(f"\n## {heading}\n")
-    end = text.find("\n## ", start + 1)
+    found = re.search(rf"^(##+) {re.escape(heading)}$", text, flags=re.M)
+    assert found, heading
+    start, level = found.start(), len(found[1])
+    following = re.compile(rf"^#{{2,{level}}} ", flags=re.M).search(text, found.end())
+    end = following.start() if following else -1
     return text[start : end if end != -1 else len(text)]
 
 
@@ -146,6 +149,7 @@ def test_readme_python_blocks_run_on_cpu(tiny_hub: list[str]) -> None:
     """Quickstart and every recipe, in order, on tiny models."""
     namespace, printed = _run(README)
     assert set(tiny_hub) == {"Qwen/Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-0.5B-Instruct"}
+    assert printed.startswith("fail\n")  # the conformance example has a mistake on purpose
     assert "tok/s, acceptance" in printed
     # The sampling recipe's engine ran and produced every token.
     assert namespace["result"].n_tokens_generated == 64
@@ -153,6 +157,20 @@ def test_readme_python_blocks_run_on_cpu(tiny_hub: list[str]) -> None:
     assert "label='composite-g6-f2', fallback=0, fallback_gamma=2" in printed
     assert namespace["lookup"].arms[0].fallback is None
     assert "False |" in printed  # the compile-off recipe printed its decision
+
+
+@pytest.mark.parametrize(("line", "verdict"), [("wrong", "fail"), ("right", "pass")])
+def test_readme_decoder_fails_until_its_mistake_is_corrected(line: str, verdict: str) -> None:
+    """The kit finds the mistake in the README's decoder and passes the corrected one."""
+    example = _blocks(README, "python")[0]
+    if line == "right":
+        wrong, right = "torch.multinomial(p, 1)", "torch.multinomial((p - q).clamp(min=0), 1)"
+        assert example.count(wrong) == 1 and "right: (p - q).clamp(min=0)" in example
+        example = example.replace(wrong, right)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        exec(compile(example, "README decoder", "exec"), {"__name__": "readme"})  # noqa: S102
+    assert out.getvalue().strip() == verdict
 
 
 def test_examples_page_runs_on_cpu(tiny_hub: list[str]) -> None:
@@ -175,7 +193,7 @@ def test_python_blocks_with_real_checkpoints() -> None:
 
 def test_quickstart_is_short() -> None:
     """The quickstart is one copy-paste block of at most 20 lines."""
-    quickstart = _blocks(README, "python")[0]
+    quickstart = _blocks(README, "python")[1]
     assert "engine.generate" in quickstart
     assert len(quickstart.splitlines()) <= 20
 
@@ -387,15 +405,10 @@ def test_readme_order_follows_the_audiences() -> None:
     headings = re.findall(r"^## (.+)$", text, flags=re.M)
     assert headings == [
         "What it is",
-        "When to use it",
+        "Test a speculative decoder",
         "Install",
-        "Quickstart",
-        "Recipes",
-        "Two tools that work without the engine",
-        "API at a glance",
-        "Results",
-        "How it works",
-        "Correctness",
+        "Advisor",
+        "Engine",
         "Status and limitations",
         "Citing",
         "Contributing",
@@ -496,7 +509,7 @@ def test_container_commands_name_this_version_and_parse() -> None:
 
 def test_quickstart_auto_runs_composite_and_matches_hf_greedy(tiny_hub: list[str]) -> None:
     """No BanditConfig: the arm count follows the drafters (composite-g6-f2, HF-exact greedy)."""
-    quickstart = _blocks(README, "python")[0]
+    quickstart = _blocks(README, "python")[1]
     assert "BanditConfig" not in quickstart
     # 0.3.1: the selector is optional with one arm, so the quickstart passes none.
     assert "UCB1Selector" not in quickstart and "flashspec.bandit" not in quickstart

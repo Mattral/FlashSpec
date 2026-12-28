@@ -100,6 +100,52 @@ before calling it a bug.
 Simulated with 1,000,000 draws per set of bins ([`benchmarks/results/conformance_false_alarms.json`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_false_alarms.json), written by `scripts/conformance_false_alarms.py`).
 <!-- END GENERATED: false-alarms -->
 
+## The rounds test
+
+This test is newer than release 0.6.0.
+
+The output test can miss a small error in the acceptance step. For a draft model
+with standard verification, the kit therefore also tests how many verification
+rounds the engine needed. Each round adds its accepted drafts and one more
+token, so for a given output length fewer rounds mean more accepted drafts.
+Drafts beyond the last token or beyond EOS do not change the number of rounds.
+
+The probability of each number of rounds is computed from the same exact
+distributions as the reference, and the total over a case is tested against it
+(two-sided, exact p-value, Holm over the test cases at the same `alpha`). The
+result is separate from the output's: `report["rounds"]["verdict"]`, and per
+case `rounds` with the `expected` and observed rounds per request, the `p_value`
+and `detectable`, the shift found with about 90% probability. With both tests, a
+correct engine fails one of them by chance with a probability of up to about
+`2 * alpha`.
+
+What a failure means depends on the output test. If the output passes, the engine
+accepts drafts at another rate than standard verification of the declared drafts
+would: the draft model may sample from another distribution than declared, which
+only costs speed, or the acceptance step has an error too small for the output
+test. If the output fails too, look at the output first, since other tokens also
+lead to other rounds.
+
+`transformers` 5.26 is an example of the first kind. It applies the draft
+model's temperature, top-k, top-p and min-p twice
+([huggingface/transformers#52027](https://github.com/huggingface/transformers/issues/52027)).
+The output stays right. The `transformers` suite declares this (`warp_twice`) for
+versions before 5.28, so its draft-model cases pass on 4.57.1 and 5.26, which we tested.
+The whole suite needs 5.x: on 4.57.1 prompt lookup without an EOS token crashes inside
+`transformers`.
+
+The test does not cover block verification, token matching (draw from the target
+and accept a draft that is equal), n-gram drafts or draft trees. Leave out
+`drafting` for those and set `speculative=True`; they then report `not modelled`.
+With scikit-learn installed, `transformers` changes its confidence threshold
+between rounds, so the two cases that use one are not modelled either. An error limited to the last output position cannot show,
+because one token follows either way.
+
+A suite is `invalid` if a case marked `speculative` accepted no draft at all,
+unless the exact distribution predicts that: its output test would pass without
+testing speculative decoding. This needs an engine that counts its drafts; where
+it does not, the case reports `not counted` and nothing is checked.
+
 ## Suites
 
 | suite | what it runs |
@@ -115,6 +161,56 @@ as something else.
 `generate()` arguments they are ignored (up to at least 5.26). The suite sets them
 on a copy of the draft's config for each call, and each case records the options
 it ran with.
+
+### vLLM and SGLang
+
+The suites `vllm` and `sglang` start the engine themselves. They are newer than
+release 0.6.0, so install flashspec from GitHub into the environment that has the
+engine. pip would keep an installed 0.6.0 without `--force-reinstall`, because the
+development version has the same number.
+
+```bash
+pip install --force-reinstall --no-deps "flashspec @ git+https://github.com/Mattral/FlashSpec"
+python -m flashspec.conformance run --suite vllm --out report.json
+```
+
+The suite saves an oracle pair to a temporary folder, starts one engine at a time
+from it and shuts each down before the next. It draws four new tokens, since both
+engines draw the first one without drafts, and uses a draft close to the target
+(`--draft-noise 0.1`), so that drafts are both kept and rejected.
+
+| Suite | Test cases | Must fail |
+|---|---|---|
+| `vllm` | a draft model that proposes its most likely token (6 settings) or samples (4 settings); block verification (1) | FLy, vLLM's lossy verification |
+| `sglang` | a `STANDALONE` draft model (4 settings); n-gram drafts with a cache flush every 128 requests (2) | the draft model with `speculative_accept_threshold_acc=0.5` |
+
+The rounds test covers the draft-model cases, except block verification.
+
+`--engine-arg KEY=VALUE` passes an argument to every `LLM(...)` or `Engine(...)` the
+suite builds, with the value as JSON, for example `--engine-arg enforce_eager=true`
+or `--engine-arg gpu_memory_utilization=0.5`. The report records these arguments and
+the engine's version. The suite refuses arguments that its cases set themselves,
+such as the model, the seed and the speculative options, and any `dtype` other than
+float32 and float16: the reference uses float32, and bfloat16 rounds too coarsely
+to match it.
+
+What to expect:
+
+- SGLang 1.0.1 should fail the n-gram cases, as in our GPU runs, because of
+  [sgl-project/sglang#43725](https://github.com/sgl-project/sglang/issues/43725). The
+  issue was closed for inactivity; the fix,
+  [sgl-project/sglang#43742](https://github.com/sgl-project/sglang/pull/43742), is still open.
+- SGLang 1.0.1 should also fail the rounds test. Its `STANDALONE` draft model does not
+  see the first prompt token, as
+  [sgl-project/sglang#61392](https://github.com/sgl-project/sglang/pull/61392)
+  describes and proposes to fix. The output stays right; fewer drafts are accepted.
+- On a GPU, vLLM 0.35.0 and 0.36.0 can stop with "index out of bounds" (see
+  [Testing another engine](#testing-another-engine)). `--engine-arg enforce_eager=true` avoided it in our test of 0.35.0.
+- We have run the `vllm` suite only on a laptop CPU, with vLLM 0.35.0. On that CPU some
+  of vLLM's Triton kernels crash or give wrong results: we ran top-k and top-p with
+  vLLM's PyTorch code instead, and block verification fails there. The `sglang` suite
+  has so far run only against a stand-in for the engine. The [results](#results) below
+  come from separate scripts with more cases.
 
 ## Results
 
@@ -350,7 +446,9 @@ inside the pooled bin; combinations of settings other than the one in
 above the largest captured size (512 tokens there) without a graph and its log
 shows such batches; in those three runs, vLLM without the patch and the
 share of the draft model's batches on graphs; draft temperature scales other than those of
-`conformance_vllm_4`, which ran the `wide` pair only at scale 2; requests without a seed; other dtypes than
+`conformance_vllm_4`, which ran the `wide` pair only at scale 2; a draft temperature that is
+slightly wrong both for drawing and for verifying, which leaves the output exact and can move the
+accepted drafts by less than the allowed difference; requests without a seed; other dtypes than
 float32, other GPUs, batch shapes and vLLM versions; real vocabularies, longer
 prompts and longer drafts, since the oracle has a small vocabulary and the
 runs use one prompt and a short horizon; FlashInfer's fused sampler inside
@@ -457,7 +555,8 @@ counts against it changes no verdict (`tests/unit/test_conformance_sglang_driver
 
 `python -m flashspec.conformance export-oracle DIR` saves the target and draft
 with a word-level tokenizer (tokens `t0` to `t15`), so engines that load
-Hugging Face checkpoints can serve them. In Python, any callable
+Hugging Face checkpoints can serve them. In Python, any callable that decodes with
+these two models as
 `(prompt_ids, new_tokens, settings) -> tuple[int, ...]` can be checked:
 
 ```python
@@ -470,7 +569,7 @@ from flashspec.conformance.suites import DEFAULT_PROMPT
 target, draft = build_oracle_pair(OracleSpec())
 
 def my_engine(prompt_ids, new_tokens, settings):
-    ...  # generate new_tokens tokens with speculative decoding, return the ids
+    ...  # decode with your code from target and draft, return the new token ids
 
 report = run_suite(
     "mine",
@@ -483,6 +582,14 @@ print(report["verdict"], report["cases"][0]["gof"])
 A sampler may also offer `sample_many(prompt_ids, new_tokens, settings, n,
 seed)`, which returns all `n` continuations of a case at once; `run_case` uses
 it when present, so batched engines are checked as they are normally used.
+
+For [the rounds test](#the-rounds-test), describe how the engine drafts with
+`Case(..., drafting=Drafting(draft, tokens=4, settings=SamplingSettings(temperature=0.7)))`,
+where `settings` are the draft model's, and give the sampler a method
+`draft_counts()` that returns the engine's running totals as
+`DraftCounts(rounds, accepted)`. Set `first_token_alone=True` if the engine draws
+the first token before it drafts. The adapters for `transformers`, vLLM and SGLang
+have `draft_counts()`; FlashSpec's engine does not yet.
 
 ### vLLM
 
@@ -533,6 +640,27 @@ GPU, start vLLM's workers with `VLLM_WORKER_MULTIPROC_METHOD=spawn`.
 
 `requests_per_call=k` (needs a flashspec later than 0.6.0) sends at most `k`
 requests per `generate` call.
+
+For the rounds test, add `disable_log_stats=False` to the `LLM(...)` call, since
+vLLM counts its rounds only then, and describe the drafts:
+
+```python
+from flashspec.conformance import Drafting
+
+draft = AutoModelForCausalLM.from_pretrained("oracle/draft").float().eval()
+case = Case(
+    "vllm-draft-T1", lambda: vllm_engine(llm), SamplingSettings(),
+    drafting=Drafting(
+        draft, tokens=2, settings=SamplingSettings(), greedy=True, first_token_alone=True,
+    ),
+)
+```
+
+vLLM gives its draft model the temperature and no other setting. It proposes the
+most likely token by default; with `"draft_sample_method": "probabilistic"` in the
+`speculative_config`, leave out `greedy`. The counters belong to the process:
+nothing else may send requests during a case. A request that vLLM preempts loses
+its drafts and changes the count.
 
 With a draft model and CUDA graphs, vLLM 0.35.0 and 0.36.0 can stop with "index out of
 bounds" when a batch in which every request finishes is followed by a smaller
@@ -598,9 +726,14 @@ that no token is close to; the comments in
 
 `seeded=False` leaves request seeds unset, as most users call SGLang.
 
+The adapter adds up the rounds and accepted drafts SGLang returns with each
+output. In SGLang 1.0.1 they differ from the exact law of a draft model that sees the
+whole prompt (see [the `sglang` suite](#vllm-and-sglang)).
+
 N-gram speculation drafts from a store shared by all requests, so most
 requests of a large batch see a filled store. **For n-gram engines, set
-`flush_every`.** Without it, SGLang 1.0.1 passes although it has the bug above.
+`flush_every`.** Without it, SGLang 1.0.1 passes although it has the bug above, and
+the adapter warns.
 `flush_every=k` flushes SGLang's caches before every `k` requests; the runs
 above used 128. Requests of one call reach the scheduler one by one, so early
 ones can fill the store for later ones. The runs above therefore set the
@@ -620,6 +753,10 @@ SGLang's official image.
 
 ## Reading a report
 
+The command line exits with 0 only if the output passes and the rounds do not fail,
+with 1 if a test fails or the suite is invalid, and with 2 if the arguments cannot be
+used. If vLLM or SGLang stops during their suites it exits with 3, and the file given
+with `--out` keeps the finished cases, without a verdict.
 A suite's `verdict` is `pass`, `fail` or `invalid`, and a case's is `pass`,
 `fail` or `untested`; `untested` also lists the untested test cases.
 `invalid_reasons` says why a suite is invalid, and `must_fail_not_run` lists must-fail controls that did not
@@ -649,6 +786,9 @@ has a single cause.
   picks one). Re-running a stored report reproduces its numbers closely, not
   exactly, on a different setup; the draft also changed slightly when its
   noise scale became thread-independent.
+- One model architecture: the oracles are Llama models with full attention. Bugs in
+  other layers, such as the state rollback of hybrid models with linear attention
+  or Mamba layers, are out of reach.
 - Small vocabularies only: the reference enumerates every continuation.
   Bugs that only appear with large vocabularies or long contexts are out of
   reach of this method.
@@ -656,10 +796,37 @@ has a single cause.
   compiled path is not covered there.
 - A pass is evidence at each case's `delta`, not proof: smaller deviations can
   go unnoticed at the chosen `N`.
-- The default continuation is 3 new tokens (`--new-tokens`), so a sequence
+- The default continuation is 3 new tokens, or 4 in the `vllm` and `sglang` suites
+  (`--new-tokens`), so a sequence
   spans only a few draft-and-verify rounds. Bugs that need many rounds, or a
   long rejected history, need a larger `--new-tokens` (the reference grows
   with the vocabulary to that power).
 - Run time grows with `N` and the number of cases. At the default `N`, the
   stored reports' per-case seconds add up to about 13 minutes for the
   `flashspec` suite and about 30 for the `transformers` suite.
+
+## Related work
+
+Others test speculative decoding against exact references too:
+
+- Ding et al., [Testing Processor Contracts in Speculative Decoding
+  Engines](https://arxiv.org/abs/2611.04042) (preprint, November 2026), enumerate
+  the distribution of tiny random models and compare engines with speculation on
+  and off. They test `transformers`, llama-cpp-python and vLLM 0.8.5.
+- Yang, [The "Lossless" Illusion](https://www.alphaxiv.org/abs/2610.speculative-decoding-distribution-shifts)
+  (preprint, October 2026), loads lookup-table models with a known distribution
+  into vLLM and SGLang and reports seven bugs.
+
+Three tools cover cases this kit does not:
+
+- [probec](https://github.com/DiaaAj/probec) builds checkpoints with known
+  outputs for real architectures, including hybrid models, and runs them in vLLM
+  and SGLang.
+- [SpecSafe](https://github.com/sjennxienkdi/specsafe) compares outputs with and
+  without speculation on hybrid models.
+- [lossless](https://github.com/audenvenn/lossless) tests sampled output of real
+  models with large vocabularies, from the engine's reported probabilities.
+
+vLLM's own tests include a chi-square test of its rejection sampler with fixed
+probabilities. This kit runs whole engines, with draft models that sample, and
+reports the smallest deviation each test can detect.

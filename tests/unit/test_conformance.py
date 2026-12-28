@@ -236,6 +236,7 @@ def test_cli_prints_must_fail_and_invalid_lines(
         ],
         "invalid_reasons": ["no test case ran"],
         "must_fail_not_run": ["mf-2"],
+        "rounds": {"verdict": "not tested", "tests": 0, "failures": []},
     }
     monkeypatch.setattr(cli, "run_suite", lambda *a, **k: dict(report))
     code = main(["run", "--suite", "flashspec", "--only", "flashspec-auto-T1", "--samples", "10"])
@@ -247,6 +248,33 @@ def test_cli_prints_must_fail_and_invalid_lines(
     assert "invalid: no test case ran" in err
     assert "must-fail control not run: mf-2" in err
     assert "suite verdict: invalid" in err
+
+
+@pytest.mark.parametrize(("rounds", "expected"), [("pass", 0), ("fail", 1), ("not tested", 0)])
+def test_cli_exit_code_covers_the_rounds(
+    rounds: str,
+    expected: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A suite whose output passes still exits with 1 if the rounds fail."""
+    import flashspec.conformance.__main__ as cli
+
+    failed = rounds == "fail"
+    case = {"name": "a", "status": "ran", "verdict": "pass", "gof": {"p_value": 0.5}}
+    if rounds != "not tested":
+        case["rounds"] = {"status": "tested", "verdict": rounds, "p_value": 0.25}
+    report = {
+        "verdict": "pass",
+        "cases": [case],
+        "rounds": {"verdict": rounds, "failures": ["a"] if failed else []},
+    }
+    monkeypatch.setattr(cli, "run_suite", lambda *a, **k: dict(report))
+    assert main(["run", "--suite", "flashspec", "--only", "a"]) == expected
+    err = capsys.readouterr().err
+    assert f"rounds verdict: {rounds}" in err and "suite verdict: pass" in err
+    assert ("rounds differ from standard verification of the declared drafts: a" in err) is failed
+    assert (f"rounds: {rounds} p=0.25" in err) is (rounds != "not tested")
 
 
 def test_cli_export_oracle(tmp_path: Path) -> None:

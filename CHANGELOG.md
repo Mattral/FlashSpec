@@ -11,6 +11,18 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Conformance kit: `run --suite vllm` and `run --suite sglang` start the engine, check
+  it and shut it down: vLLM with a draft model, SGLang also with n-gram drafts. `--engine-arg KEY=VALUE`
+  passes arguments to the engine.
+- Conformance kit: `sglang_engine` warns if the engine uses n-gram drafts and
+  `flush_every` is not set.
+- Conformance kit: a second test compares the number of verification rounds with
+  its exact distribution, for draft models with standard verification. It finds
+  small errors in the acceptance step that the output test misses. Describe the
+  drafts with `Case(..., drafting=Drafting(...))`; the `transformers` suite does.
+  `run` now also exits nonzero if this test fails.
+- Conformance kit: a suite is invalid if a case marked `speculative` accepted no
+  draft, because its output test would not have tested speculative decoding.
 - Conformance kit: `vllm_engine(llm, requests_per_call=k)` sends at most `k`
   requests per `generate` call and waits for them before the next call. The
   request seeds stay the same.
@@ -25,10 +37,9 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   (`benchmarks/configs/conformance_vllm_4.yaml`,
   `notebooks/08_vllm_draft_temperature.ipynb`), detects no deviation in 41 test
   cases, 32 of them with a scale, on a Colab T4, with vLLM patched as in
-  `conformance_vllm_3`. The config
-  predicts how many drafts each case accepts (`scripts/draft_temperature_effect.py`),
-  and the controls run vLLM with a wrong draft temperature
-  (`scripts/vllm_mistakes.py`), which the test detects.
+  `conformance_vllm_3`. The config predicts how many drafts each case accepts
+  (`scripts/draft_temperature_effect.py`), and the controls run vLLM with a wrong
+  draft temperature (`scripts/vllm_mistakes.py`), which the test detects.
 - `scripts/conformance_false_alarms.py` simulates how often a correct sampler
   fails a sampling test in the finished vLLM and SGLang runs that stored their
   bins. `docs/conformance.md` lists the rates next to the nominal 1%.
@@ -42,6 +53,13 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   the first used a batch size whose draft graphs vLLM does not pad. The crashed
   trial logged no draft tokens, so its link to this cause is an inference. A third
   test (`vllm_stale_padding_3.yaml`) finds the same crash in vLLM 0.36.0.
+
+### Changed
+- Importing `flashspec.conformance` no longer loads the engine. The public names of
+  `flashspec` load on first use.
+- The README starts with the conformance kit and a first run of about 90 seconds, and
+  `docs/conformance.md` lists related work and two more limits. The engine and the
+  advisor get bug fixes; no new features are planned for them.
 
 ### Fixed
 - Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed

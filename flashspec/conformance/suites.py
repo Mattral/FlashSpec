@@ -7,8 +7,11 @@ reference before any engine is judged against it.
 
 from __future__ import annotations
 
+from importlib.util import find_spec
 from typing import Any
 
+import transformers
+from packaging.version import Version
 from transformers import CompileConfig, PreTrainedModel
 
 from flashspec.conformance.check import Case
@@ -18,11 +21,22 @@ from flashspec.conformance.engines import (
     transformers_plain,
 )
 from flashspec.conformance.reference import SamplingSettings
+from flashspec.conformance.rounds import Drafting
 
 __all__ = ["SUITES", "build_suite"]
 
 # Repeats a pattern so prompt-lookup drafting finds matches.
 DEFAULT_PROMPT = (0, 3, 7, 11, 3, 7, 11, 3)
+
+#: First ``transformers`` version that applies the draft model's temperature, top-k, top-p
+#: and min-p once (huggingface/transformers issue 52027). Development versions of 5.28
+#: from before the fix still do it twice, and fail the rounds test for that reason.
+_WARPS_ONCE = Version("5.28.dev0")
+#: What ``transformers`` uses when the assistant's config does not set them.
+_DRAFT_DEFAULTS: dict[str, Any] = {
+    "num_assistant_tokens": 20,
+    "assistant_confidence_threshold": 0.4,
+}
 
 _SETTINGS = {
     "T1": SamplingSettings(),
@@ -42,11 +56,24 @@ def _assisted(
     **options: Any,  # noqa: ANN401
 ) -> Case:
     """Build an assisted-generation case that records exactly the options it runs with."""
+    drafts = _DRAFT_DEFAULTS | options
+    threshold = drafts["assistant_confidence_threshold"]
+    drafting = Drafting(
+        draft,
+        drafts["num_assistant_tokens"],
+        settings,
+        min_confidence=threshold,
+        warp_twice=Version(transformers.__version__) < _WARPS_ONCE,
+    )
+    # With scikit-learn, transformers changes the threshold between rounds.
+    modelled = not (threshold and find_spec("sklearn"))
     return Case(
         name,
         lambda: transformers_assisted(target, draft, **options),
         settings,
         options=tuple((key, repr(value)) for key, value in sorted(options.items())),
+        speculative=True,
+        drafting=drafting if modelled else None,
     )
 
 
@@ -97,6 +124,7 @@ def _transformers(target: PreTrainedModel, draft: PreTrainedModel) -> list[Case]
             lambda: transformers_plain(target, prompt_lookup_num_tokens=3),
             s["T1"],
             options=(("prompt_lookup_num_tokens", "3"),),
+            speculative=True,
         ),
     ]
     return cases
