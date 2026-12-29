@@ -14,6 +14,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - Conformance kit: `run --suite vllm` and `run --suite sglang` start the engine, check
   it and shut it down: vLLM with a draft model, SGLang also with n-gram drafts. `--engine-arg KEY=VALUE`
   passes arguments to the engine.
+  On a Colab T4 (`benchmarks/configs/conformance_live_1.yaml`), vLLM 0.36.0 passes and
+  SGLang 1.0.1 fails where its two known bugs predict.
 - Conformance kit: `sglang_engine` warns if the engine uses n-gram drafts and
   `flush_every` is not set.
 - Conformance kit: a second test compares the number of verification rounds with

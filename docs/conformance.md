@@ -196,21 +196,30 @@ to match it.
 
 What to expect:
 
-- SGLang 1.0.1 should fail the n-gram cases, as in our GPU runs, because of
+- SGLang 1.0.1 fails the n-gram cases because of
   [sgl-project/sglang#43725](https://github.com/sgl-project/sglang/issues/43725). The
   issue was closed for inactivity; the fix,
   [sgl-project/sglang#43742](https://github.com/sgl-project/sglang/pull/43742), is still open.
-- SGLang 1.0.1 should also fail the rounds test. Its `STANDALONE` draft model does not
+- SGLang 1.0.1 also fails the rounds test. Its `STANDALONE` draft model does not
   see the first prompt token, as
   [sgl-project/sglang#61392](https://github.com/sgl-project/sglang/pull/61392)
   describes and proposes to fix. The output stays right; fewer drafts are accepted.
 - On a GPU, vLLM 0.35.0 and 0.36.0 can stop with "index out of bounds" (see
   [Testing another engine](#testing-another-engine)). `--engine-arg enforce_eager=true` avoided it in our test of 0.35.0.
-- We have run the `vllm` suite only on a laptop CPU, with vLLM 0.35.0. On that CPU some
-  of vLLM's Triton kernels crash or give wrong results: we ran top-k and top-p with
-  vLLM's PyTorch code instead, and block verification fails there. The `sglang` suite
-  has so far run only against a stand-in for the engine. The [results](#results) below
-  come from separate scripts with more cases.
+- Both suites have run on a Colab T4 with the default 20,000 samples per case. The plan,
+  written before the run, is
+  [`conformance_live_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/conformance_live_1.yaml);
+  the reports are in
+  [`conformance_live/colab-t4-1`](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/conformance_live/colab-t4-1).
+  vLLM 0.36.0 with `enforce_eager=true` passes both tests. SGLang 1.0.1 fails the two
+  n-gram cases and the rounds test of all four draft-model cases; everything else in that
+  suite passes. Both lossy controls fail, as they must.
+- A third run, without `enforce_eager=true` and with 4,000 samples per case, passed on vLLM
+  0.36.0 and did not hit the crash above. That does not show that the crash is gone.
+- On a laptop CPU, with vLLM 0.35.0, some of vLLM's Triton kernels crash or give wrong
+  results: we ran top-k and top-p with vLLM's PyTorch code instead, and block
+  verification fails there.
+- The [results](#results) below come from separate scripts with more cases.
 
 ## Results
 

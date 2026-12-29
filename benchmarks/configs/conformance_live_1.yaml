@@ -1,0 +1,44 @@
+# The README's commands for vLLM and SGLang, run on a GPU as a user would run them. Written
+# before the run. Neither command had run on a GPU with a released engine and the default
+# sample size: the vllm suite had run on a laptop CPU only, the sglang suite on a T4 with a
+# development version of SGLang and 4,000 samples per case.
+#
+# Runner: benchmarks/configs/conformance_live_1.sh, on a free Colab T4.
+
+name: conformance_live_1
+gpu: Tesla T4
+flashspec: 2e8b82834162              # main; installed with the README's pip command
+install: newest release from PyPI, dependencies as pip resolves them
+samples: 20000                       # the suite's default
+seed: 0
+
+arms:
+  vllm:
+    engine: vllm 0.36.0
+    command: run --suite vllm --engine-arg enforce_eager=true
+    expected: >
+      Exit code 0. All cases tested, none unsupported or invalid. Every case passes except
+      draft-lossy-T1, which must fail. The rounds test passes.
+  sglang:
+    engine: sglang 1.0.1
+    command: run --suite sglang
+    expected: >
+      Exit code 1, as docs/conformance.md says. ngram-T1 and ngram-topk6 fail
+      (sgl-project/sglang#43725). The outputs of the four draft cases pass, their rounds test
+      fails (sgl-project/sglang#61392). The controls pass and draft-lossy-T1 fails.
+  vllm-graphs:                       # not scored
+    engine: vllm 0.36.0
+    command: run --suite vllm --samples 4000
+    expected: >
+      Either the crash of vllm-project/vllm#76906 or the result of the vllm arm. Only
+      reported.
+
+rule:
+  confirmed: the arm did what "expected" says, in every point.
+  repeat: >
+    If one or more cases of a scored arm differ from "expected" while the arm finished, that arm
+    runs once more with seed 1. A case counts as different only if it differs in both runs.
+  otherwise: >
+    The difference is explained before the README, the docs or a release say anything about
+    the suite. An arm that does not install or stops early is a problem of the README's
+    instructions until shown otherwise.
