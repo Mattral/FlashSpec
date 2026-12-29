@@ -83,8 +83,8 @@ python -m flashspec.conformance run --suite vllm --engine-arg enforce_eager=true
 
 - Without `--force-reinstall`, pip keeps an installed 0.6.0, because the development version has the same number. `--no-deps` leaves the other packages alone.
 - Without `enforce_eager=true`, vLLM 0.35.0 and 0.36.0 can crash on a GPU ([proposed fix](https://github.com/vllm-project/vllm/pull/76906)). With it, CUDA graphs are not tested.
-- We have run the `vllm` suite only on a laptop CPU, where block verification fails because Triton compiles it wrongly for that CPU.
-- We have run the `sglang` suite only against a stand-in for the engine. SGLang 1.0.1 should fail it, because of the bug above.
+- We ran both commands on a Colab T4 with the default 20,000 samples per case ([plan](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/conformance_live_1.yaml), [reports](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/conformance_live/colab-t4-1)). vLLM 0.36.0 passes in about 10 minutes. SGLang 1.0.1 takes about 26 minutes and fails, as expected, because of the bug above and because its draft model does not see the first prompt token ([proposed fix](https://github.com/sgl-project/sglang/pull/61392)).
+- On our laptop CPU the `vllm` suite fails in block verification, because Triton compiles it wrongly for that CPU.
 
 The GPU results come from longer scripts. [What each suite covers](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#vllm-and-sglang).
 
