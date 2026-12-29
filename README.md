@@ -78,12 +78,12 @@ Engines that load Hugging Face checkpoints or generate in batches: [testing anot
 
 ### vLLM and SGLang
 
-These two suites start the engine, check it and shut it down: vLLM with a draft model, SGLang with a draft model and n-gram drafts. Install FlashSpec into the environment that has the engine, then run its suite:
+These two suites start the engine, check it and shut it down: vLLM with a draft model, SGLang with a draft model and n-gram drafts. Install FlashSpec into the environment that has the engine, then run the suite for that engine:
 
 ```bash
 pip install "flashspec>=0.7.0"
 python -m flashspec.conformance run --suite vllm --engine-arg enforce_eager=true --out report.json
-python -m flashspec.conformance run --suite sglang --out report.json  # in SGLang's environment
+python -m flashspec.conformance run --suite sglang --out report.json
 ```
 
 - Without `enforce_eager=true`, vLLM 0.35.0 and 0.36.0 can crash on a GPU ([proposed fix](https://github.com/vllm-project/vllm/pull/76906)). With it, CUDA graphs are not tested.
