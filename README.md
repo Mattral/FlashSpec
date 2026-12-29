@@ -13,7 +13,7 @@ Test whether speculative decoding keeps your model's output distribution, in vLL
 
 Speculative decoding should give the same output distribution as sampling from the target model alone. A wrong sampler still writes fluent text, so a bug here is easy to miss. FlashSpec's **conformance kit** runs a decoder on tiny models whose exact output distribution can be computed, and tests its samples against it.
 
-In SGLang 1.0.1 the kit reproduces [a bug another user had reported](https://github.com/sgl-project/sglang/issues/43725); the issue was closed for inactivity, and [the fix](https://github.com/sgl-project/sglang/pull/43742) is still open. In vLLM 0.35.0 and 0.36.0 the kit detects no deviation in the settings it covers. All runs of 0.36.0 and some of 0.35.0 had a proposed crash fix applied ([results and limits](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#results)).
+In SGLang 1.0.1 the kit reproduces [a bug another user had reported](https://github.com/sgl-project/sglang/issues/43725); the issue was closed for inactivity, and [the fix](https://github.com/sgl-project/sglang/pull/43742) is still open. In vLLM 0.35.0 and 0.36.0 the kit detects no deviation in the settings it covers. Some of these runs had a proposed crash fix applied ([results and limits](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#results)).
 
 The package also has an advisor and an engine. Both get bug fixes, and no new features are planned for them.
 
@@ -35,12 +35,16 @@ python -m flashspec.conformance run --suite transformers --samples 1000 --out re
 The end of its output:
 
 ```text
-           pass  assisted-static-rep1.3           p=0.124  delta=0.12
-           pass  prompt-lookup-T1                 p=0.527  delta=0.118
+           pass  assisted-static-rep1.3           p=0.124  delta=0.12  rounds: pass p=0.207
+           pass  assisted-static-compiled-T1      p=0.0677  delta=0.118  rounds: pass p=0.944
+           pass  prompt-lookup-T1                 p=0.527  delta=0.118  rounds: not modelled
 suite verdict: pass
+rounds verdict: pass
 ```
 
 `delta` is the smallest total variation distance from the exact distribution that the test finds with about 90% probability. In this quick run it is 0.11 to 0.13 ([stored run](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance_first_try/transformers-2026-12-28.json)). Without `--samples 1000`, the test draws 20,000 samples per case and finds errors three to four times smaller; that took about 30 minutes ([stored run](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/results/conformance/transformers-2026-12-06.json)). A pass means that no deviation of that size was detected. Smaller errors can go unnoticed, and so can bugs that need a large vocabulary or a long context ([limits](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#limits)).
+
+The second verdict comes from the [rounds test](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#the-rounds-test). It compares how many verification rounds the decoder needed with the number calculated for these drafts, where the kit can calculate it. If only this test fails, either the drafts differ from what was declared, which costs speed, or the acceptance step has an error too small for the output test. The command exits with 1 if either test fails.
 
 ### Your own decoder
 
@@ -74,18 +78,19 @@ Engines that load Hugging Face checkpoints or generate in batches: [testing anot
 
 ### vLLM and SGLang
 
-These two suites start the engine, check it and shut it down: vLLM with a draft model, SGLang with a draft model and n-gram drafts. Install FlashSpec into the environment that has the engine:
+These two suites start the engine, check it and shut it down: vLLM with a draft model, SGLang with a draft model and n-gram drafts. Install FlashSpec into the environment that has the engine, then run its suite:
 
 ```bash
 pip install "flashspec>=0.7.0"
 python -m flashspec.conformance run --suite vllm --engine-arg enforce_eager=true --out report.json
+python -m flashspec.conformance run --suite sglang --out report.json  # in SGLang's environment
 ```
 
 - Without `enforce_eager=true`, vLLM 0.35.0 and 0.36.0 can crash on a GPU ([proposed fix](https://github.com/vllm-project/vllm/pull/76906)). With it, CUDA graphs are not tested.
-- We ran both commands on a Colab T4 with the default 20,000 samples per case ([plan](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/conformance_live_1.yaml), [reports](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/conformance_live/colab-t4-1)). vLLM 0.36.0 passes in about 10 minutes. SGLang 1.0.1 takes about 26 minutes and fails, as expected, because of the bug above and because its draft model does not see the first prompt token ([proposed fix](https://github.com/sgl-project/sglang/pull/61392)).
-- On our laptop CPU the `vllm` suite fails in block verification, because Triton compiles it wrongly for that CPU.
+- We ran both suites on a Colab T4 with the default 20,000 samples per case ([plan](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/conformance_live_1.yaml), [reports](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/conformance_live/colab-t4-1)). vLLM 0.36.0 passes in about 10 minutes. SGLang 1.0.1 takes about 26 minutes and fails, as expected, because of the bug above and because its draft model does not see the first prompt token ([proposed fix](https://github.com/sgl-project/sglang/pull/61392)).
+- Use a GPU for the `vllm` suite. On our laptop CPU, some of vLLM 0.35.0's Triton kernels crash or give wrong results.
 
-The GPU results come from longer scripts. [What each suite covers](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#vllm-and-sglang).
+The other vLLM and SGLang results in the docs come from longer scripts. [What each suite covers](https://github.com/Mattral/FlashSpec/blob/main/docs/conformance.md#vllm-and-sglang).
 
 ## Install
 

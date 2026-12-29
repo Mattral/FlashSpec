@@ -209,6 +209,7 @@ What to expect:
   [`conformance_live_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/conformance_live_1.yaml);
   the reports are in
   [`conformance_live/colab-t4-1`](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/conformance_live/colab-t4-1).
+  They name flashspec 0.6.0, because they ran commit `2e8b828`, from before the version changed.
   vLLM 0.36.0 with `enforce_eager=true` passes both tests. SGLang 1.0.1 fails the two
   n-gram cases and the rounds test of all four draft-model cases; everything else in that
   suite passes. Both lossy controls fail, as they must.
@@ -772,8 +773,8 @@ run. Each case records its settings, `delta`, `pooled_prob`, `p_value`,
 sample, and whether it was drawn as one batch (`batched`). `observed` and
 `bin_probs` hold the per-bin counts and probabilities, so a case can be
 re-scored without its samples; impossible samples are not in `observed`.
-Reports written before a field existed lack it: no stored report has `delta`,
-and the `transformers`, `flashspec` and first vLLM reports have no bin counts. The
+Reports written before a field existed lack it. The report's `schema` tells which: 2
+added the bin counts and the must-fail controls, 3 `delta`, 4 the rounds. The
 report gives `must_fail_alpha`, the bar for must-fail controls. The `plan`
 block records alpha, the correction, `N`, the seed, the prompt and the case
 list, all fixed before any sampling.
