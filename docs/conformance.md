@@ -102,7 +102,7 @@ Simulated with 1,000,000 draws per set of bins ([`benchmarks/results/conformance
 
 ## The rounds test
 
-This test is newer than release 0.6.0.
+This test needs flashspec 0.7.0 or later.
 
 The output test can miss a small error in the acceptance step. For a draft model
 with standard verification, the kit therefore also tests how many verification
@@ -164,13 +164,11 @@ it ran with.
 
 ### vLLM and SGLang
 
-The suites `vllm` and `sglang` start the engine themselves. They are newer than
-release 0.6.0, so install flashspec from GitHub into the environment that has the
-engine. pip would keep an installed 0.6.0 without `--force-reinstall`, because the
-development version has the same number.
+The suites `vllm` and `sglang` start the engine themselves. They need flashspec 0.7.0
+or later, installed into the environment that has the engine.
 
 ```bash
-pip install --force-reinstall --no-deps "flashspec @ git+https://github.com/Mattral/FlashSpec"
+pip install "flashspec>=0.7.0"
 python -m flashspec.conformance run --suite vllm --out report.json
 ```
 
@@ -647,7 +645,7 @@ as the reference defines them are reported as unsupported: temperature 0
 above 2, and `min_p` together with `top_p` (vLLM applies `min_p` first). On a
 GPU, start vLLM's workers with `VLLM_WORKER_MULTIPROC_METHOD=spawn`.
 
-`requests_per_call=k` (needs a flashspec later than 0.6.0) sends at most `k`
+`requests_per_call=k` (needs flashspec 0.7.0 or later) sends at most `k`
 requests per `generate` call.
 
 For the rounds test, add `disable_log_stats=False` to the `LLM(...)` call, since

@@ -10,6 +10,8 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-30 — Rounds test, one command for vLLM and SGLang
+
 ### Added
 - Conformance kit: `run --suite vllm` and `run --suite sglang` start the engine, check
   it and shut it down: vLLM with a draft model, SGLang also with n-gram drafts. `--engine-arg KEY=VALUE`

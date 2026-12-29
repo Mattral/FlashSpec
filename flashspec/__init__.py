@@ -48,7 +48,7 @@ __all__ = [
     "register",
 ]
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __author__ = "Min Htet Myet (Mattral)"
 
 #: Where each public name lives. They load on first use, so that importing
