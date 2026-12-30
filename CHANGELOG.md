@@ -10,24 +10,47 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-30 — Rounds test, one command for vLLM and SGLang
+
 ### Added
 - Conformance kit: `run --suite vllm` and `run --suite sglang` start the engine, check
   it and shut it down: vLLM with a draft model, SGLang also with n-gram drafts. `--engine-arg KEY=VALUE`
-  passes arguments to the engine.
+  passes arguments to the engine. `run` exits with 2 if the arguments cannot be used
+  and with 3 if the engine stops during the suite.
   On a Colab T4 (`benchmarks/configs/conformance_live_1.yaml`), vLLM 0.36.0 passes and
   SGLang 1.0.1 fails where its two known bugs predict.
-- Conformance kit: `sglang_engine` warns if the engine uses n-gram drafts and
-  `flush_every` is not set.
 - Conformance kit: a second test compares the number of verification rounds with
   its exact distribution, for draft models with standard verification. It finds
   small errors in the acceptance step that the output test misses. Describe the
   drafts with `Case(..., drafting=Drafting(...))`; the `transformers` suite does.
-  `run` now also exits nonzero if this test fails.
-- Conformance kit: a suite is invalid if a case marked `speculative` accepted no
-  draft, because its output test would not have tested speculative decoding.
+- Conformance kit: `sglang_engine` warns if the engine uses n-gram drafts and
+  `flush_every` is not set.
 - Conformance kit: `vllm_engine(llm, requests_per_call=k)` sends at most `k`
   requests per `generate` call and waits for them before the next call. The
   request seeds stay the same.
+
+### Changed
+- `run` now also exits with 1 if the rounds test fails, so a check that passed with 0.6.0
+  can fail on the same decoder. Reports have `schema` 4, with a `rounds` block for the
+  suite and for each case.
+- Conformance kit: a suite is invalid if a case marked `speculative` accepted no
+  draft, because its output test would not have tested speculative decoding. The
+  `transformers` suite with `--new-tokens 1` is therefore invalid: one token leaves no room
+  for a draft.
+- Importing `flashspec.conformance` no longer loads the engine. The public names of
+  `flashspec` load on first use.
+- The README starts with the conformance kit and a first run of about 90 seconds, and
+  `docs/conformance.md` lists related work and two more limits. The engine and the
+  advisor get bug fixes; no new features are planned for them.
+
+### Fixed
+- Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed
+  block per call. vLLM derives draft seeds in a way that maps some blocks onto
+  each other, so calls far apart could share draft seeds. They now take
+  consecutive seeds from one block. `run_case` uses `sample_many` and was not
+  affected.
+
+### Scripts and results, not in the package
 - `scripts/conformance_vllm.py` can count the target model's batches by CUDA
   graph mode and void a run in which too few used a graph. The pre-registered
   run `benchmarks/configs/conformance_vllm_3.yaml` detects no deviation in 22
@@ -55,22 +78,6 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
   the first used a batch size whose draft graphs vLLM does not pad. The crashed
   trial logged no draft tokens, so its link to this cause is an inference. A third
   test (`vllm_stale_padding_3.yaml`) finds the same crash in vLLM 0.36.0.
-
-### Changed
-- Importing `flashspec.conformance` no longer loads the engine. The public names of
-  `flashspec` load on first use.
-- The README starts with the conformance kit and a first run of about 90 seconds, and
-  `docs/conformance.md` lists related work and two more limits. The engine and the
-  advisor get bug fixes; no new features are planned for them.
-
-### Fixed
-- Conformance kit: single calls of a seeded `vllm_engine` sampler took one seed
-  block per call. vLLM derives draft seeds in a way that maps some blocks onto
-  each other, so calls far apart could share draft seeds. They now take
-  consecutive seeds from one block. `run_case` uses `sample_many` and was not
-  affected.
-- `scripts/vllm_patch.py` no longer patches the copy in an installer's cache.
-  uv hard-links packages, so a reinstall brought the patched file back.
 - `gpu_runs/modal_conformance_vllm.py` stops a run whose vLLM engine process
   died instead of holding the GPU until the time limit.
 

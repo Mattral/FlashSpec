@@ -48,7 +48,7 @@ __all__ = [
     "register",
 ]
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __author__ = "Min Htet Myet (Mattral)"
 
 #: Where each public name lives. They load on first use, so that importing
@@ -69,8 +69,8 @@ _HOME = {
 _SUBPACKAGES = frozenset({"bandit", "engine", "kernels", "metrics", "sampling", "utils"})
 
 
-def __getattr__(name: str) -> Any:  # noqa: ANN401
-    """Load a public name or sub-package on first use (PEP 562)."""
+def _load(name: str) -> Any:  # noqa: ANN401
+    """Load a public name or sub-package on first use."""
     if name in _HOME:
         value = getattr(import_module(_HOME[name]), name)
         globals()[name] = value
@@ -78,6 +78,10 @@ def __getattr__(name: str) -> Any:  # noqa: ANN401
     if name in _SUBPACKAGES:
         return import_module(f"flashspec.{name}")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:  # a visible module __getattr__ would hide misspelled names from type checkers
+    __getattr__ = _load  # PEP 562
 
 
 def __dir__() -> list[str]:

@@ -102,7 +102,7 @@ Simulated with 1,000,000 draws per set of bins ([`benchmarks/results/conformance
 
 ## The rounds test
 
-This test is newer than release 0.6.0.
+This test needs flashspec 0.7.0 or later.
 
 The output test can miss a small error in the acceptance step. For a draft model
 with standard verification, the kit therefore also tests how many verification
@@ -164,13 +164,11 @@ it ran with.
 
 ### vLLM and SGLang
 
-The suites `vllm` and `sglang` start the engine themselves. They are newer than
-release 0.6.0, so install flashspec from GitHub into the environment that has the
-engine. pip would keep an installed 0.6.0 without `--force-reinstall`, because the
-development version has the same number.
+The suites `vllm` and `sglang` start the engine themselves. They need flashspec 0.7.0
+or later, installed into the environment that has the engine.
 
 ```bash
-pip install --force-reinstall --no-deps "flashspec @ git+https://github.com/Mattral/FlashSpec"
+pip install "flashspec>=0.7.0"
 python -m flashspec.conformance run --suite vllm --out report.json
 ```
 
@@ -211,6 +209,7 @@ What to expect:
   [`conformance_live_1.yaml`](https://github.com/Mattral/FlashSpec/blob/main/benchmarks/configs/conformance_live_1.yaml);
   the reports are in
   [`conformance_live/colab-t4-1`](https://github.com/Mattral/FlashSpec/tree/main/benchmarks/results/conformance_live/colab-t4-1).
+  They name flashspec 0.6.0, because they ran commit `2e8b828`, from before the version changed.
   vLLM 0.36.0 with `enforce_eager=true` passes both tests. SGLang 1.0.1 fails the two
   n-gram cases and the rounds test of all four draft-model cases; everything else in that
   suite passes. Both lossy controls fail, as they must.
@@ -647,7 +646,7 @@ as the reference defines them are reported as unsupported: temperature 0
 above 2, and `min_p` together with `top_p` (vLLM applies `min_p` first). On a
 GPU, start vLLM's workers with `VLLM_WORKER_MULTIPROC_METHOD=spawn`.
 
-`requests_per_call=k` (needs a flashspec later than 0.6.0) sends at most `k`
+`requests_per_call=k` (needs flashspec 0.7.0 or later) sends at most `k`
 requests per `generate` call.
 
 For the rounds test, add `disable_log_stats=False` to the `LLM(...)` call, since
@@ -774,8 +773,8 @@ run. Each case records its settings, `delta`, `pooled_prob`, `p_value`,
 sample, and whether it was drawn as one batch (`batched`). `observed` and
 `bin_probs` hold the per-bin counts and probabilities, so a case can be
 re-scored without its samples; impossible samples are not in `observed`.
-Reports written before a field existed lack it: no stored report has `delta`,
-and the `transformers`, `flashspec` and first vLLM reports have no bin counts. The
+Reports written before a field existed lack it. The report's `schema` tells which: 2
+added the bin counts and the must-fail controls, 3 `delta`, 4 the rounds. The
 report gives `must_fail_alpha`, the bar for must-fail controls. The `plan`
 block records alpha, the correction, `N`, the seed, the prompt and the case
 list, all fixed before any sampling.
